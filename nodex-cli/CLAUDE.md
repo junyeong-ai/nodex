@@ -69,9 +69,10 @@ reads and their rustdoc. Keep these invariants when extending that substrate:
   staged index, a diff's after side, a history step) refuses a duplicate id as
   a working tree does; a step's refusal is `history_unread`. A prior state (the
   baseline, the `--introduced` ref, a diff's before side) is read against the
-  judged project's graph (`Judged`; a write seam builds the working tree only
-  when the baseline needs it), and `baseline_inert` names what it leaves
-  without a node.
+  judged project's graph (`Judged`; a write seam reads it as `Prior` and builds
+  the working tree only when the baseline needs it), states its reach but not
+  the config's fit, which is the judged build's to report, and
+  `baseline_inert` names what it leaves without a node.
 - `baseline_graph` builds the baseline under the judged config and retains its
   warnings. `diff_against_ref` / `baseline_diff` use that graph for reads;
   `write_baseline` passes it into `BaselineBinding::snapshot` for locks. Preserve

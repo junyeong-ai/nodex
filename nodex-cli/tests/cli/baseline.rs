@@ -2396,6 +2396,77 @@ fn a_baseline_that_carries_the_project_and_scans_nothing_says_so_on_both_planes(
     }
 }
 
+/// A prior state is read under the judged project's config only to compare
+/// against, so whether that config fits a tree is the judged build's to say.
+/// The ref's own answer would repeat it, name a document the project no longer
+/// holds, and call dead a declaration the change put to use — on the baseline,
+/// the `--introduced` ref, a diff's before side and a write seam's baseline.
+#[test]
+fn a_prior_read_leaves_the_configs_fit_to_the_judged_project() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [kinds]\nallowed = [\"generic\", \"spec\", \"runbook\"]\n\
+         [statuses]\nallowed = [\"active\", \"archived\"]\nterminal = [\"archived\"]\n\
+         initial = \"active\"\n\
+         [[identity.kind_rules]]\nglob = \"docs/specs/**\"\nkind = \"spec\"\n\
+         [[identity.kind_rules]]\nglob = \"docs/runbooks/**\"\nkind = \"runbook\"\n\
+         [rules]\nimmutable_baseline = \"HEAD\"\n\
+         [[rules.body_immutable]]\nname = \"frozen\"\nmode = \"frozen\"\n\
+         trigger = \"terminal\"\nkinds = [\"generic\"]\n",
+    )
+    .unwrap();
+    write_doc(root, "docs/specs/s.md", "---\ntitle: S\n---\n# S\n");
+    write_doc(root, "docs/loose.md", "---\ntitle: Loose\n---\n# L\n");
+    write_doc(root, "docs/gone.md", "---\ntitle: Gone\n---\n# G\n");
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    fs::remove_file(root.join("docs/gone.md")).unwrap();
+    write_doc(root, "docs/runbooks/r.md", "---\ntitle: R\n---\n# R\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "change"]);
+
+    for args in [
+        &["check", "--baseline", "HEAD~1"][..],
+        &["check", "--since", "HEAD~1", "--introduced"],
+        &["diff", "HEAD~1", "HEAD"],
+        &[
+            "scaffold",
+            "--kind",
+            "generic",
+            "--title",
+            "New",
+            "--path",
+            "docs/new.md",
+            "--dry-run",
+            "--baseline",
+            "HEAD~1",
+        ],
+    ] {
+        let env = run_envelope(nodex(root).args(args));
+        let messages: Vec<&str> = env
+            .get("warnings")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(warning_msg).collect())
+            .unwrap_or_default();
+        let naming = |needle: &str| messages.iter().filter(|m| m.contains(needle)).count();
+        assert_eq!(
+            (
+                naming("\"docs/loose.md\""),
+                naming("\"docs/gone.md\""),
+                naming("\"docs/runbooks/**\"")
+            ),
+            (1, 0, 0),
+            "{args:?}: the judged project's unclassified document once, and nothing \
+             the ref alone says about the config: {messages:?}"
+        );
+    }
+}
+
 /// A file that is both symlinked and would be refused reports the symlink,
 /// because the write discipline is decided before any verdict is asked for: a
 /// path that must never be written through cannot be made writable by a lock

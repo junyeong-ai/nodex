@@ -179,8 +179,9 @@ pub enum Judged<'a> {
     /// The project's graph, built before its baseline is read.
     Graph(&'a nodex_core::Graph),
     /// The working tree, not graphed yet: a write seam takes its baseline
-    /// before it builds anything, so the working tree is graphed for it only
-    /// when the baseline holds a duplicate id.
+    /// before it builds anything, so it reads the baseline as
+    /// [`RefRead::Prior`] and graphs the working tree only when the baseline
+    /// holds a duplicate id.
     WorkingTree,
 }
 
@@ -223,7 +224,7 @@ pub fn baseline_graph(
     let working_tree;
     let before_result = match judged {
         Judged::Graph(graph) => checkout.graph(&tree, config, RefRead::PriorOf(graph))?,
-        Judged::WorkingTree => match checkout.graph(&tree, config, RefRead::Project) {
+        Judged::WorkingTree => match checkout.graph(&tree, config, RefRead::Prior) {
             Err(e)
                 if matches!(
                     e.downcast_ref::<CoreError>(),

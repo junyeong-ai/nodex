@@ -119,7 +119,16 @@ impl std::fmt::Display for DuplicateId {
 }
 
 /// What a ref build reads its tree as, which decides what becomes of an id
-/// more than one of the tree's documents claims.
+/// more than one of the tree's documents claims, and whether the build judges
+/// the config against the tree.
+///
+/// A prior read states its reach — a scan that read nothing, a link it did not
+/// descend — and nothing more. Whether a declaration selects anything and
+/// whether a document is classified (`scope_coverage`) judge the config
+/// against the project it governs, which is the judged one: asked of a prior,
+/// the answer repeats the judged build's where the trees agree, names a
+/// document the project no longer holds where they do not, and tells the
+/// operator to remove a declaration the judged project still uses.
 #[derive(Clone, Copy)]
 pub enum RefRead<'a> {
     /// A project in its own right, read as a working-tree build reads one:
@@ -128,6 +137,13 @@ pub enum RefRead<'a> {
     /// build (`DUPLICATE_ID`): a step reads every record where its commit
     /// held it, and the other two are what the operator is to correct.
     Project,
+    /// The prior state of a judged project not yet built — a write seam's
+    /// baseline, which builds the working tree only when it must. A duplicate
+    /// id refuses the build as under [`RefRead::Project`], since there is no
+    /// record of the judged project's to pair a claimant with; the caller that
+    /// meets one builds the judged project and reads again with
+    /// [`RefRead::PriorOf`].
+    Prior,
     /// The prior state of the judged project, read under its config rather
     /// than the tree's own: a baseline, the ref `--introduced` subtracts, the
     /// `diff` / `impact` before side. A duplicate id there is a fact about a
@@ -325,6 +341,13 @@ fn build_inner(
         } => Some(judged),
         _ => None,
     };
+    let prior = matches!(
+        mode,
+        BuildMode::Ref {
+            read: RefRead::Prior | RefRead::PriorOf(_),
+            ..
+        }
+    );
 
     // 1. Scan scope. The scan is the single scope authority: overlay
     // paths participate exactly as if their proposed bytes were on
@@ -482,10 +505,11 @@ fn build_inner(
             .iter()
             .map(|(path, _, digest)| (path, digest))
             .collect();
-        // What a duplicate id does is part of the outcome, so the judged
-        // project it was read against is part of the key: an outcome read
-        // against one never answers a read that must refuse duplicates, or
-        // one against another project.
+        // What a duplicate id does and whether the config is judged are part
+        // of the outcome, so the read is part of the key: an outcome read
+        // against a judged project never answers a read that must refuse
+        // duplicates, or one against another project, and a prior's never
+        // answers the project's own.
         let judged: Option<Vec<(&str, &Path, &str)>> = prior_of.map(|judged| {
             judged
                 .nodes()
@@ -495,6 +519,7 @@ fn build_inner(
         });
         let inputs = serde_json::to_vec(&(
             env!("CARGO_PKG_VERSION"),
+            prior,
             judged,
             config,
             &contents,
@@ -685,7 +710,6 @@ fn build_inner(
     // Its path binds to the id where a claimant is graphed under it, so a
     // reference that reached it reads as reaching the record there, and one
     // that no longer does reads as the change it is.
-    let mut ungraphed = Vec::new();
     let mut claimed_paths = Vec::new();
     if !duplicate_ids.is_empty() {
         let graphed: BTreeMap<&str, Option<&str>> = duplicate_ids
@@ -697,9 +721,10 @@ fn build_inner(
                 *graphed != Some(crate::path_guard::forward_string(path).as_str())
             })
         };
-        (ungraphed, all_nodes) = all_nodes
+        let (ungraphed, kept): (Vec<_>, Vec<_>) = all_nodes
             .into_iter()
             .partition(|(id, node)| leaves(id, &node.path));
+        all_nodes = kept;
         all_raw_edges.retain(|(id, path, _)| !leaves(id, path));
         all_raw_annotations.retain(|(id, path, _)| !leaves(id, path));
         all_raw_body_line_matches.retain(|(id, path, _)| !leaves(id, path));
@@ -806,17 +831,17 @@ fn build_inner(
     // before they do their own work, so naming any one of their jobs would be
     // a foreign verb in the other four.
     //
-    // Coverage is asked of every document the build read, the claimants a
-    // duplicate id left ungraphed included: what they lack is a record, not a
-    // kind or a path a declaration could have reached.
-    let read: Vec<&Node> = node_map
-        .values()
-        .chain(ungraphed.iter().map(|(_, node)| node))
-        .collect();
+    // A prior read states its reach and does not judge the config against
+    // the tree ([`RefRead`]).
+    let config_fit = if prior {
+        Vec::new()
+    } else {
+        scope_coverage_warnings(config, &selected, &excludes_applied, &node_map)
+    };
     let mut warnings: Vec<Warning> = empty_scan
         .into_iter()
         .chain(
-            scope_coverage_warnings(config, &selected, &excludes_applied, &read)
+            config_fit
                 .into_iter()
                 .map(|m| Warning::new(WarningCode::ScopeCoverage, m)),
         )
@@ -918,7 +943,7 @@ fn scope_coverage_warnings(
     config: &Config,
     selected: &[PathBuf],
     excludes_applied: &std::collections::BTreeSet<usize>,
-    nodes: &[&Node],
+    nodes: &IndexMap<String, Node>,
 ) -> Vec<String> {
     // With nothing scanned every declaration trivially matches nothing, so
     // listing each would be pure noise over the one fact that explains them
@@ -1057,7 +1082,7 @@ fn scope_coverage_warnings(
             continue;
         }
         let glob = rule.glob.as_deref().map(matcher);
-        let applies = nodes.iter().any(|n| {
+        let applies = nodes.values().any(|n| {
             (rule.kind == "*" || rule.kind == n.kind.as_str())
                 && glob
                     .as_ref()
@@ -1083,7 +1108,7 @@ fn scope_coverage_warnings(
             .map(|rule| matcher(&rule.glob))
             .collect();
         let mut unclassified: Vec<String> = nodes
-            .iter()
+            .values()
             .filter(|n| n.kind.as_str() == crate::parser::identity::FALLBACK_KIND)
             .map(|n| crate::path_guard::forward_string(&n.path))
             .filter(|path| !kind_matchers.iter().any(|m| m.is_match(path)))
@@ -1477,14 +1502,6 @@ mod tests {
             may_be_empty: false,
         }];
         config.parser.wikilink_enabled = true;
-        // A declaration only the claimants fall under still reached documents
-        // the build read.
-        config.identity.id_rules = vec![IdRule {
-            kind: "*".into(),
-            glob: Some("docs/**/shared.md".into()),
-            template: "{kind}-{stem}".into(),
-            may_be_empty: false,
-        }];
         let doc = |id: &str, body: &str| {
             format!("---\nid: {id}\ntitle: T\nkind: generic\nstatus: active\n---\n{body}\n")
         };
@@ -1553,7 +1570,6 @@ mod tests {
             "only the graphed claimant's own references remain, and every \
              reference to a claimant reaches the record"
         );
-        assert!(continued.warnings.is_empty(), "{:?}", continued.warnings);
 
         // It holds the id nowhere: the record left, and the path-lesser
         // claimant stands for it, so what reached it reads as reaching it.
@@ -1603,6 +1619,66 @@ mod tests {
                         && first == Path::new("docs/b/shared.md")
                         && second == Path::new("docs/shared.md")
             ));
+        }
+    }
+
+    #[test]
+    fn a_prior_read_states_its_reach_and_leaves_the_configs_fit_to_the_judged_build() {
+        let mut config = config_with(vec![], vec!["generic", "spec"]);
+        config.scope.include = vec![ScopePattern {
+            glob: "docs/**/*.md".into(),
+            may_be_empty: false,
+        }];
+        config.identity.kind_rules = vec![kind_rule("docs/specs/**", "spec")];
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/loose.md"), "---\ntitle: L\n---\n").unwrap();
+        let fit = |outcome: &BuildOutcome| -> Vec<String> {
+            outcome
+                .warnings
+                .iter()
+                .map(|w| w.message.clone())
+                .filter(|m| {
+                    m.contains("docs/loose.md") || m.contains("\"docs/specs/**\" (kind \"spec\")")
+                })
+                .collect()
+        };
+        let judged = build_with_overlay(root, &config, &[]).unwrap();
+        assert_eq!(fit(&judged).len(), 2, "{:?}", judged.warnings);
+
+        // One session, the same bytes, each read in turn: an outcome that judged
+        // the config never answers a prior read, nor the other way round.
+        let mut session = BuildSession::default();
+        for (read, judges) in [
+            (RefRead::Project, true),
+            (RefRead::Prior, false),
+            (RefRead::PriorOf(&judged.graph), false),
+            (RefRead::Project, true),
+        ] {
+            let outcome = session.build_of_ref(root, root, &config, read).unwrap();
+            assert_eq!(
+                fit(&outcome),
+                if judges { fit(&judged) } else { Vec::new() },
+                "{:?}",
+                outcome.warnings
+            );
+        }
+
+        // What a prior read could not read is still its to state.
+        let empty = tempfile::tempdir().unwrap();
+        std::fs::create_dir(empty.path().join("notes")).unwrap();
+        std::fs::write(empty.path().join("notes/a.md"), "# A\n").unwrap();
+        for read in [RefRead::Prior, RefRead::PriorOf(&judged.graph)] {
+            let outcome = build_of_ref(empty.path(), empty.path(), &config, read).unwrap();
+            assert!(
+                outcome
+                    .warnings
+                    .iter()
+                    .any(|w| w.message.contains("scope matched no files")),
+                "{:?}",
+                outcome.warnings
+            );
         }
     }
 
@@ -1811,12 +1887,7 @@ mod tests {
 
         let paths = vec![PathBuf::from("docs/a.md")];
         let nodes = build_map(vec![node("a", "generic")]);
-        let messages = scope_coverage_warnings(
-            &config,
-            &paths,
-            &Default::default(),
-            &nodes.values().collect::<Vec<_>>(),
-        );
+        let messages = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
         assert_eq!(
             messages,
             vec!["scope.include pattern \"unreachable/**/*.md\" matched no files".to_string()],
@@ -1885,12 +1956,7 @@ mod tests {
 
         let paths = vec![PathBuf::from("docs/a.md")];
         let nodes = build_map(vec![node("a", "generic")]);
-        let messages = scope_coverage_warnings(
-            &config,
-            &paths,
-            &Default::default(),
-            &nodes.values().collect::<Vec<_>>(),
-        );
+        let messages = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
         assert_eq!(
             messages,
             vec![
@@ -2124,12 +2190,7 @@ mod tests {
         config.identity.kind_rules = vec![kind_rule("specs/**", "spec")];
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
-        let warnings = scope_coverage_warnings(
-            &config,
-            &paths,
-            &Default::default(),
-            &nodes.values().collect::<Vec<_>>(),
-        );
+        let warnings = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
         assert!(
             warnings.iter().any(
                 |w| w.contains("loose.md") && w.contains("no identity.kind_rules glob matches")
@@ -2145,12 +2206,7 @@ mod tests {
         let config = config_with(vec![], vec!["generic"]);
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
-        let warnings = scope_coverage_warnings(
-            &config,
-            &paths,
-            &Default::default(),
-            &nodes.values().collect::<Vec<_>>(),
-        );
+        let warnings = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
         assert!(
             warnings.is_empty(),
             "expected no warnings, got {warnings:?}"
@@ -2165,12 +2221,7 @@ mod tests {
         config.identity.kind_rules = vec![kind_rule("**/*.md", "generic")];
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
-        let warnings = scope_coverage_warnings(
-            &config,
-            &paths,
-            &Default::default(),
-            &nodes.values().collect::<Vec<_>>(),
-        );
+        let warnings = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
         assert!(
             warnings.is_empty(),
             "expected no warnings, got {warnings:?}"
@@ -2187,15 +2238,7 @@ mod tests {
     fn empty_scan_warns_once_so_a_mis_scoped_project_is_not_a_silent_false_pass() {
         let config = config_with(vec![], vec!["generic"]);
         let nodes = build_map(vec![]);
-        assert!(
-            scope_coverage_warnings(
-                &config,
-                &[],
-                &Default::default(),
-                &nodes.values().collect::<Vec<_>>()
-            )
-            .is_empty()
-        );
+        assert!(scope_coverage_warnings(&config, &[], &Default::default(), &nodes).is_empty());
 
         let warning = scanner::coverage_warning(&scanner::ScopeScan::default(), "graph")
             .expect("an empty scan is disclosed by the scan itself");
