@@ -11,14 +11,14 @@ repository = "https://github.com/junyeong-ai/nodex"
 
 [workspace.dependencies]
 # Serialization
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 yaml_serde = "0.10.7"
 toml = "1.2.3"
 
 # Collections / hashing
-indexmap = { version = "2.14.2", features = ["serde"] }
-sha2 = "0.11.2"
+indexmap = { version = "2.15.0", features = ["serde"] }
+sha2 = "0.11.3"
 
 # Errors
 thiserror = "2.0.21"
@@ -33,7 +33,7 @@ regex-automata = { version = "0.4.19", default-features = false, features = ["st
 globset = "0.4.22"
 
 # Time
-chrono = { version = "0.4.45", default-features = false, features = ["serde", "clock"] }
+chrono = { version = "0.4.46", default-features = false, features = ["serde", "clock"] }
 
 # Parallelism
 rayon = "1.12.0"
