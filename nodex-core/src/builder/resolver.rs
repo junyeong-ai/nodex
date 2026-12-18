@@ -14,6 +14,8 @@ use crate::model::{Edge, RawEdge, ResolvedTarget, UnresolvedCause};
 pub struct Bindings {
     path_index: BTreeMap<String, String>,
     id_set: BTreeMap<String, ()>,
+    /// Paths the reading read and could not graph: its parse failures.
+    unparsed: std::collections::BTreeSet<String>,
 }
 
 impl Bindings {
@@ -27,7 +29,17 @@ impl Bindings {
             path_index.insert(crate::path_guard::forward_string(path), id.to_string());
             id_set.insert(id.to_string(), ());
         }
-        Self { path_index, id_set }
+        Self {
+            path_index,
+            id_set,
+            unparsed: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// These bindings, knowing the documents the reading could not graph.
+    pub(crate) fn with_unparsed<'a>(mut self, paths: impl IntoIterator<Item = &'a str>) -> Self {
+        self.unparsed = paths.into_iter().map(str::to_string).collect();
+        self
     }
 
     /// The document standing at `path`, if this reading holds one.
@@ -51,6 +63,7 @@ impl Bindings {
                 .iter()
                 .map(|(id, node)| (node.path.as_path(), id.as_str())),
         )
+        .with_unparsed(graph.parse_failures().iter().map(|f| f.path.as_str()))
     }
 }
 
@@ -66,14 +79,36 @@ pub fn resolve_edges(
     raw_edges
         .into_iter()
         .map(|raw| {
-            let target = resolve_target(
+            let target = match resolve_target(
                 raw.syntax,
                 &raw.target_path,
                 &raw.relation,
                 source_dir,
                 bindings,
                 extensions,
-            );
+            ) {
+                // A document the build read and could not graph is named by
+                // the reference all the same. Recorded on the edge, so the
+                // edge says what it reached, and a diff tells a reference
+                // that reached one from a reference that reaches nothing.
+                ResolvedTarget::Unresolved {
+                    raw: unbound,
+                    cause: UnresolvedCause::Missing,
+                } if sought_names(
+                    raw.syntax,
+                    &raw.target_path,
+                    &raw.relation,
+                    Some(source_path),
+                    extensions,
+                )
+                .paths()
+                .iter()
+                .any(|path| bindings.unparsed.contains(path)) =>
+                {
+                    ResolvedTarget::unresolved(&unbound, UnresolvedCause::TargetUnparsed)
+                }
+                target => target,
+            };
             Edge {
                 references: vec![crate::model::edge::Reference {
                     source: source.to_string(),
@@ -241,10 +276,11 @@ pub(crate) fn resolve_target(
         return ResolvedTarget::resolved(target);
     }
 
-    // `Missing` is the build-time base classification for a path the
-    // index does not contain — the resolver never stats the disk. The
-    // unresolved-edge classifier refines it (`target_unparsed` /
-    // `excluded_from_scope`) through its probes at query time.
+    // `Missing` is the base classification for a path the index does not
+    // contain. The build refines it to `target_unparsed` where the path is
+    // a document it could not graph (`resolve_edges`), and the
+    // unresolved-edge classifier to `excluded_from_scope` where something
+    // stands on disk, the one probe that stats it.
     ResolvedTarget::unresolved(target, UnresolvedCause::Missing)
 }
 

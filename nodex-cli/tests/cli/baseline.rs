@@ -12,6 +12,43 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
+/// A reference into a document the baseline holds but cannot parse reached
+/// something there. Once the change deletes that document it reaches nothing,
+/// which is a change to the document holding the reference, so `--since`
+/// keeps its finding rather than reading the two as the same broken link.
+#[test]
+fn check_since_keeps_a_link_into_a_baseline_parse_failure_the_change_removed() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n",
+    )
+    .unwrap();
+    write_doc(root, "docs/broken.md", "---\ntitle: [unclosed\n---\n# B\n");
+    write_doc(
+        root,
+        "docs/d.md",
+        "---\nid: d\ntitle: D\nstatus: active\n---\n[b](broken.md)\n",
+    );
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    fs::remove_file(root.join("docs/broken.md")).unwrap();
+    nodex(root).arg("build").assert().success();
+
+    let envelope = reported(nodex(root).args(["check", "--since", "HEAD"]));
+    assert!(
+        envelope["data"]["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["rule_id"] == "unresolved_reference" && v["node_id"] == "d"),
+        "{envelope}"
+    );
+}
+
 #[test]
 fn check_since_surfaces_a_baseline_parse_warning() {
     // A document unparseable AT the baseline vanishes from the before

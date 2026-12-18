@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Annotation, BodyStructure, Edge, Graph, Node, ResolvedTarget};
+use crate::model::{Annotation, BodyStructure, Edge, Graph, Node, ResolvedTarget, UnresolvedCause};
 use crate::query::NodeRef;
 
 /// A structural delta between graph A (the "before" snapshot) and
@@ -430,19 +430,24 @@ struct EdgeKey {
     source: String,
     target_kind: u8, // 0=resolved, 1=unresolved
     target_payload: String,
+    /// An unresolved edge's cause is part of what it reached: a reference
+    /// into a document the build could not graph is not the same reference
+    /// once it reaches nothing.
+    cause: Option<UnresolvedCause>,
     relation: String,
 }
 
 impl EdgeKey {
     fn from_edge(e: &Edge) -> Self {
-        let (target_kind, target_payload) = match &e.target {
-            ResolvedTarget::Resolved { id } => (0u8, id.clone()),
-            ResolvedTarget::Unresolved { raw, .. } => (1u8, raw.clone()),
+        let (target_kind, target_payload, cause) = match &e.target {
+            ResolvedTarget::Resolved { id } => (0u8, id.clone(), None),
+            ResolvedTarget::Unresolved { raw, cause } => (1u8, raw.clone(), Some(*cause)),
         };
         Self {
             source: e.source.clone(),
             target_kind,
             target_payload,
+            cause,
             relation: e.relation.clone(),
         }
     }

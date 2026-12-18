@@ -36,7 +36,9 @@ pub mod categories {
 /// string derives from.
 ///
 /// [`Display`]: std::fmt::Display
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum UnresolvedCause {
     /// An id relation (`supersedes` / `superseded_by` / `implements` /
@@ -44,8 +46,9 @@ pub enum UnresolvedCause {
     IdNotFound,
     /// A document reference no rung of the ladder bound — neither a path
     /// in scope nor a node id. The build records every unbound reference
-    /// with this cause (it never stats the disk); a *reported* `Missing`
-    /// has additionally survived the classifier's probes, so no file on
+    /// with this cause but one naming a document it could not graph
+    /// (`TargetUnparsed`), and never stats the disk; a *reported* `Missing`
+    /// has additionally survived the classifier's disk probe, so no file on
     /// disk under the project root answers it either.
     Missing,
     /// A reference whose file is in scope but failed to parse and so has

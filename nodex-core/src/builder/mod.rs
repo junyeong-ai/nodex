@@ -720,7 +720,8 @@ fn build_inner(
                     .iter()
                     .map(|(path, id)| (path.as_path(), id.as_str())),
             ),
-    );
+    )
+    .with_unparsed(parse_failures.iter().map(|f| f.path.as_str()));
 
     // 7. Resolve edges
     let mut edges = Vec::new();

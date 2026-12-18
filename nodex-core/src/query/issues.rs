@@ -14,7 +14,7 @@ use std::path::Path;
 
 use crate::config::{Config, UnresolvedPolicyRuleConfig, UnresolvedSeverity};
 use crate::model::{
-    Edge, Graph, Node, ParseFailure, ResolvedTarget, TargetHistory, TargetRecord, UnresolvedCause,
+    Edge, Graph, Node, ResolvedTarget, TargetHistory, TargetRecord, UnresolvedCause,
 };
 use crate::rules::{RuleCoverage, SkippedRule, Violation, check_with_unresolved};
 
@@ -272,7 +272,6 @@ fn unresolved_from(
     let cause = classify_unresolved(
         *cause,
         sought.paths(),
-        graph.parse_failures(),
         files,
         crate::model::edge::is_path_only_relation(&edge.relation),
     );
@@ -367,37 +366,25 @@ fn assign_policy(
     (UnresolvedSeverity::Warning, None)
 }
 
-/// Refine the resolver-recorded [`UnresolvedCause`]. Only the
-/// path-shaped [`UnresolvedCause::Missing`] — the build-time base for a
-/// path the index does not contain — is refined, through two probes: a
-/// candidate recorded in [`Graph::parse_failures`] is an in-scope
-/// document that dropped (`TargetUnparsed`, never `ExcludedFromScope` —
-/// the file is not excluded by design); content that exists on disk is
-/// exclusion (most commonly `conditional_exclude` — and for the
-/// path-only relation, a covered directory, which is out-of-graph by
-/// nature); the fall-through remains `Missing`. Every other cause is
-/// final at the refusal site.
+/// Refine the build-recorded [`UnresolvedCause`]. Only the path-shaped
+/// [`UnresolvedCause::Missing`] — a path that is no document of the graph,
+/// graphed or not (the build records an unparsed one as `TargetUnparsed`) —
+/// is refined, through the one probe that stats the disk: content that
+/// exists there is exclusion (most commonly `conditional_exclude` — and for
+/// the path-only relation, a covered directory, which is out-of-graph by
+/// nature); the fall-through remains `Missing`. Every other cause is final
+/// at the refusal site.
 fn classify_unresolved(
     cause: UnresolvedCause,
     candidates: &[String],
-    parse_failures: &[ParseFailure],
     files: crate::builder::scanner::ProjectFiles<'_>,
     admit_dirs: bool,
 ) -> UnresolvedCause {
     match cause {
-        UnresolvedCause::Missing => {
-            if candidates
-                .iter()
-                .any(|c| parse_failures.iter().any(|f| &f.path == c))
-            {
-                UnresolvedCause::TargetUnparsed
-            } else if target_exists_on_disk(candidates, files, admit_dirs) {
-                UnresolvedCause::ExcludedFromScope
-            } else {
-                UnresolvedCause::Missing
-            }
+        UnresolvedCause::Missing if target_exists_on_disk(candidates, files, admit_dirs) => {
+            UnresolvedCause::ExcludedFromScope
         }
-        final_cause => final_cause,
+        cause => cause,
     }
 }
 
@@ -570,7 +557,6 @@ mod tests {
         classify_unresolved(
             cause,
             &candidates,
-            &[],
             crate::builder::scanner::ProjectFiles::working_tree(root),
             !document_ref,
         )
@@ -605,7 +591,6 @@ mod tests {
             classify_unresolved(
                 UnresolvedCause::Missing,
                 &candidates,
-                &[],
                 crate::builder::scanner::ProjectFiles::proposed(root.path(), overlay),
                 false,
             )
@@ -635,7 +620,6 @@ mod tests {
             classify_unresolved(
                 UnresolvedCause::Missing,
                 &candidates,
-                &[],
                 crate::builder::scanner::ProjectFiles::proposed(
                     root.path(),
                     &[(
@@ -1346,33 +1330,25 @@ mod tests {
 
     #[test]
     fn parse_failed_target_classifies_target_unparsed() {
-        // The target exists on disk AND is recorded in
-        // `Graph::parse_failures` — it is an in-scope document that
-        // dropped, never `ExcludedFromScope` (the default info row must
-        // not file a genuinely broken reference out of the total).
+        // The target exists on disk AND failed to parse — it is an in-scope
+        // document that dropped, never `ExcludedFromScope` (the default info
+        // row must not file a genuinely broken reference out of the total).
         let root = tempfile::tempdir().expect("tempdir");
         std::fs::create_dir_all(root.path().join("docs")).unwrap();
         std::fs::write(root.path().join("docs/broken.md"), "---\nbad").unwrap();
-
-        let mut map = IndexMap::new();
-        let n = node("a");
-        map.insert(n.id.clone(), n);
-        let graph = Graph::new(
-            map,
-            vec![dangling("a", "docs/broken.md", "references")],
-            vec![],
-            vec![],
-            vec![ParseFailure {
-                path: "docs/broken.md".into(),
-                message: "parse error".into(),
-                content_hash: "abc".into(),
-            }],
-            GraphMeta::default(),
-        );
+        std::fs::write(
+            root.path().join("docs/a.md"),
+            "---\nid: a\ntitle: A\n---\n[b](broken.md)\n",
+        )
+        .unwrap();
+        let config = Config::default();
+        let graph = crate::builder::build(root.path(), &config, true)
+            .unwrap()
+            .graph;
 
         let report = find_issues(
             &graph,
-            &Config::default(),
+            &config,
             root.path(),
             &crate::rules::UNMEASURED,
             None,
@@ -1383,7 +1359,7 @@ mod tests {
         let edge = report
             .unresolved_edges
             .iter()
-            .find(|e| e.raw_target == "docs/broken.md")
+            .find(|e| e.raw_target == "broken.md")
             .expect("edge reported");
         assert_eq!(edge.cause, UnresolvedCause::TargetUnparsed);
         // No default row matches it → counted fallthrough, like Missing.
