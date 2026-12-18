@@ -246,6 +246,24 @@ pub(crate) fn lock_skip_reason(config: &Config) -> String {
     }
 }
 
+/// How much a rule stood over and did not judge: `standing`, what no step in
+/// the walk could answer, and `answered_elsewhere`, what this rule alone had
+/// nothing to judge at a step. Only the second is taken back by another step
+/// judging the same record — a record whose step this rule had no question
+/// for was answered there by the rule that did, while a gap in the walk's own
+/// reading leaves nothing behind but this count.
+pub(crate) fn unjudged<T: Ord>(
+    answered_elsewhere: impl Iterator<Item = T>,
+    judged: &std::collections::BTreeSet<T>,
+    standing: std::collections::BTreeSet<T>,
+) -> usize {
+    answered_elsewhere
+        .filter(|id| !judged.contains(id))
+        .chain(standing)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
+
 fn lock_population(
     ctx: &RuleContext<'_>,
     lock: crate::config::LockArming<'_>,
@@ -388,7 +406,11 @@ fn lock_steps(
     if ctx.since.is_none() {
         return run;
     }
-    let (mut guarded, mut unknown) = lock_population(ctx, lock);
+    // A record the baseline holds no node for is answered by a step that
+    // judges it; one a step could not read stays counted however a later
+    // step judges it (`unjudged`).
+    let (mut guarded, authored_since) = lock_population(ctx, lock);
+    let mut standing = std::collections::BTreeSet::new();
     let armed = |node: &crate::model::Node| {
         lock_holds(ctx.config, lock, node.kind.as_str(), node.status.as_str())
     };
@@ -402,7 +424,7 @@ fn lock_steps(
                 lock_priors(ctx.config, lock, step, node, &replaced, &same_payload);
             if !known {
                 if lock_holds(ctx.config, lock, node.kind.as_str(), node.status.as_str()) {
-                    unknown.insert(node.id.clone());
+                    standing.insert(node.id.clone());
                 }
                 continue;
             }
@@ -422,7 +444,6 @@ fn lock_steps(
                     continue;
                 }
                 guarded.insert(node.id.clone());
-                unknown.remove(&node.id);
                 if before.id == node.id
                     && ((!before.content_hash.is_empty()
                         && before.path == node.path
@@ -478,7 +499,7 @@ fn lock_steps(
         }
     }
     run.subjects = guarded.len();
-    run.unjudged = unknown.difference(&guarded).count();
+    run.unjudged = unjudged(authored_since.into_iter(), &guarded, standing);
     run
 }
 

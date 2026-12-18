@@ -36,7 +36,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
-use super::{Rule, RuleContext, RuleRun, Severity, SubjectUnit, Violation, ViolationDetails};
+use super::{
+    Rule, RuleContext, RuleRun, Severity, SubjectUnit, Violation, ViolationDetails, unjudged,
+};
 use crate::ancestry::{Position, Priors, Step};
 use crate::config::StatusFlowConfig;
 use crate::diff::Touched;
@@ -102,24 +104,6 @@ fn uncarried<'a>(
     selected(ctx.graph, flow)
         .filter(|id| ends_at.is_none_or(|step| step.child.at(id).is_empty()))
         .collect()
-}
-
-/// How much a rule stood over and did not judge: `standing`, what no step in
-/// the walk could answer, and `answered_elsewhere`, what this rule alone had
-/// nothing to judge at a step. Only the second is taken back by another step
-/// judging the same record — a record whose step this rule had no question
-/// for was answered there by the rule that did, while a gap in the walk's own
-/// reading leaves nothing behind but this count.
-fn unjudged<'a>(
-    answered_elsewhere: impl Iterator<Item = &'a str>,
-    judged: &BTreeSet<&str>,
-    standing: BTreeSet<&'a str>,
-) -> usize {
-    answered_elsewhere
-        .filter(|id| !judged.contains(id))
-        .chain(standing)
-        .collect::<BTreeSet<_>>()
-        .len()
 }
 
 /// The moves `statuses.flow` declares out of `from`.

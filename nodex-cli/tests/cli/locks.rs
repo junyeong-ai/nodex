@@ -2254,6 +2254,61 @@ fn an_unbound_lock_does_not_judge_an_unreadable_historical_graph() {
     );
 }
 
+/// A step whose parent the build could not read leaves its records counted
+/// rather than judged, and a later step judging the same record does not take
+/// that count back: what the record did across the unread step was judged by
+/// nothing, and the count is all that says so.
+#[test]
+fn a_record_an_unread_step_carried_stays_unjudged_where_a_later_step_judges_it() {
+    let tmp = scratch();
+    let root = tmp.path();
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [[rules.body_immutable]]\nname = \"frozen\"\nmode = \"frozen\"\n\
+         trigger = \"creation\"\n",
+    )
+    .unwrap();
+    let git = git_runner(root);
+    git(&["init", "-q"]);
+    write_doc(
+        root,
+        "docs/old.md",
+        "---\nid: old\ntitle: O\nstatus: active\n---\nold\n",
+    );
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "base"]);
+    let base = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout).unwrap();
+    let record = |body: &str| format!("---\nid: new\ntitle: N\nstatus: active\n---\n{body}\n");
+    write_doc(root, "docs/new.md", &record("new"));
+    write_doc(root, "docs/a.md", "---\nid: dup\ntitle: A\n---\na\n");
+    write_doc(root, "docs/b.md", "---\nid: dup\ntitle: B\n---\nb\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "a frozen record, beside a duplicate id"]);
+    fs::remove_file(root.join("docs/b.md")).unwrap();
+    write_doc(root, "docs/new.md", &record("new, rewritten"));
+    git(&["add", "-A"]);
+    git(&[
+        "commit",
+        "-qm",
+        "repair the duplicate and rewrite the frozen record",
+    ]);
+    nodex(root).arg("build").assert().success();
+
+    let envelope = run_envelope(nodex(root).args(["check", "--since", base.trim()]));
+    let coverage = envelope["data"]["rule_coverage"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|rule| rule["rule_id"] == "body_immutable/frozen")
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        coverage["unjudged"], 3,
+        "the step after the unread commit carried old, new and dup: {envelope}"
+    );
+}
+
 #[test]
 fn document_identity_cannot_bypass_an_armed_lock() {
     let tmp = scratch();
