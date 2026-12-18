@@ -395,8 +395,13 @@ fn resolve_staged_target(
     let mut config = nodex_core::Config::load(&files)?;
     args.baseline.apply_to(&mut config);
     nodex_core::preflight(&config, root)?;
-    let outcome = nodex_core::builder::build_of_ref(&files, checkout.dir(), &config)
-        .context("graph build failed")?;
+    let outcome = nodex_core::builder::build_of_ref(
+        &files,
+        checkout.dir(),
+        &config,
+        nodex_core::builder::RefRead::Project,
+    )
+    .context("graph build failed")?;
     let current = outcome.graph;
     let (diff, steps, narrowed, carried, baseline_warnings) = resolve_diff(
         root,
@@ -785,6 +790,7 @@ fn resolve_diff(
             config,
             diff.is_some(),
             root,
+            current.graph,
             today,
         )?),
         _ => None,

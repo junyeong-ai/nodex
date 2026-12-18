@@ -96,7 +96,7 @@ pub enum WarningCode {
     /// A git ref was leaned on and had nothing at the point it was asked
     /// about, in one of three shapes: a configured immutability baseline that
     /// could not engage at all (the root is not a git work tree, the ref does
-    /// not carry the project), so no lock was enforced; a single document the
+    /// not carry the project), so no lock was enforced; a document the
     /// baseline holds no node for, so the locks are inert for that document
     /// while engaged over the rest; or, on the comparison plane (`diff` /
     /// `impact`, where no immutability baseline is in play), a path the ref

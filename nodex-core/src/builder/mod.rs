@@ -80,6 +80,61 @@ pub struct BuildOutcome {
     /// path the operator can read that the graph does not carry needs an
     /// explanation.
     pub aliased_paths: Vec<AliasedPath>,
+    /// Each id more than one document claims, in a [`RefRead::PriorOf`]
+    /// build, and which of them the graph holds as that id's record. Always
+    /// empty for every other build, which refuses such an id instead.
+    pub duplicate_ids: Vec<DuplicateId>,
+}
+
+/// An id several documents of one tree claim: the documents claiming it, in
+/// path order, and the one graphed as its record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateId {
+    pub id: String,
+    pub paths: Vec<String>,
+    /// The claimant graphed under the id: the one at the path where the judged
+    /// project holds the id, else the one whose bytes it holds there (a move
+    /// that changed nothing else, the path-lesser where several match), or
+    /// the path-lesser one where it holds the id nowhere. `None` where it
+    /// holds the id elsewhere with other bytes, because then no claimant is
+    /// known to be the record it continues. Every other claimant has no node,
+    /// and its path binds to the id, so a reference to it reads as reaching
+    /// the record, as it did in the tree.
+    pub graphed: Option<String>,
+}
+
+impl std::fmt::Display for DuplicateId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (last, rest) = self
+            .paths
+            .split_last()
+            .expect("a duplicate id is claimed by more than one path");
+        write!(
+            f,
+            "duplicate node id {:?} at {} and {last}",
+            self.id,
+            rest.join(", ")
+        )
+    }
+}
+
+/// What a ref build reads its tree as, which decides what becomes of an id
+/// more than one of the tree's documents claims.
+#[derive(Clone, Copy)]
+pub enum RefRead<'a> {
+    /// A project in its own right, read as a working-tree build reads one:
+    /// the staged index, the `diff` / `impact` after side whose config is the
+    /// lens, each commit history steps through. A duplicate id refuses the
+    /// build (`DUPLICATE_ID`): a step reads every record where its commit
+    /// held it, and the other two are what the operator is to correct.
+    Project,
+    /// The prior state of the judged project, read under its config rather
+    /// than the tree's own: a baseline, the ref `--introduced` subtracts, the
+    /// `diff` / `impact` before side. A duplicate id there is a fact about a
+    /// commit no present change can correct, so it is read against the
+    /// judged project instead of refused: [`DuplicateId::graphed`] names the
+    /// claimant graphed as its record.
+    PriorOf(&'a Graph),
 }
 
 /// One name the scan holds a document under but does not use, and the one it
@@ -133,7 +188,10 @@ enum BuildMode<'a> {
     /// the boundary rather than the project root: a project inside a larger
     /// repository may link to a tracked sibling outside itself, and the ref
     /// records that sibling.
-    Ref { checkout: &'a Path },
+    Ref {
+        checkout: &'a Path,
+        read: RefRead<'a>,
+    },
 }
 
 /// Invocation-local reuse keyed by actual file bytes, paths, configuration
@@ -162,8 +220,9 @@ impl BuildSession {
         root: &Path,
         checkout: &Path,
         config: &Config,
+        read: RefRead<'_>,
     ) -> Result<BuildOutcome> {
-        build_inner(root, config, BuildMode::Ref { checkout }, Some(self))
+        build_inner(root, config, BuildMode::Ref { checkout, read }, Some(self))
     }
 }
 
@@ -176,8 +235,16 @@ pub fn build(root: &Path, config: &Config, full_rebuild: bool) -> Result<BuildOu
 /// else. Used wherever a ref is checked out and read (a baseline, both sides
 /// of `diff` and `impact`, each commit the step rules judge), so those reads
 /// cannot silently include content the ref does not carry. See [`scanner::scan_ref`] for what confinement buys.
-pub fn build_of_ref(root: &Path, checkout: &Path, config: &Config) -> Result<BuildOutcome> {
-    BuildSession::default().build_of_ref(root, checkout, config)
+///
+/// `read` says whether the tree is the project judged or a prior state of it,
+/// which decides what a duplicate id does: [`RefRead`].
+pub fn build_of_ref(
+    root: &Path,
+    checkout: &Path,
+    config: &Config,
+    read: RefRead<'_>,
+) -> Result<BuildOutcome> {
+    BuildSession::default().build_of_ref(root, checkout, config, read)
 }
 
 /// Hash of the graph-shaping config surface, recorded as
@@ -251,13 +318,20 @@ fn build_inner(
         BuildMode::WorkingTree { .. } | BuildMode::Ref { .. } => &[],
     };
     let persist_cache = matches!(mode, BuildMode::WorkingTree { .. });
+    let prior_of = match mode {
+        BuildMode::Ref {
+            read: RefRead::PriorOf(judged),
+            ..
+        } => Some(judged),
+        _ => None,
+    };
 
     // 1. Scan scope. The scan is the single scope authority: overlay
     // paths participate exactly as if their proposed bytes were on
     // disk (membership, conditional excludes), so an overlay graph and
     // the real post-write build can never disagree about scope.
     let scan = match mode {
-        BuildMode::Ref { checkout } => scanner::scan_ref(root, checkout, config)?,
+        BuildMode::Ref { checkout, .. } => scanner::scan_ref(root, checkout, config)?,
         _ => scanner::scan_scope_with_overlay(root, config, overlay)?,
     };
     let empty_scan = scanner::coverage_warning(&scan, "graph");
@@ -408,8 +482,20 @@ fn build_inner(
             .iter()
             .map(|(path, _, digest)| (path, digest))
             .collect();
+        // What a duplicate id does is part of the outcome, so the judged
+        // project it was read against is part of the key: an outcome read
+        // against one never answers a read that must refuse duplicates, or
+        // one against another project.
+        let judged: Option<Vec<(&str, &Path, &str)>> = prior_of.map(|judged| {
+            judged
+                .nodes()
+                .iter()
+                .map(|(id, node)| (id.as_str(), node.path.as_path(), node.content_hash.as_str()))
+                .collect()
+        });
         let inputs = serde_json::to_vec(&(
             env!("CARGO_PKG_VERSION"),
+            judged,
             config,
             &contents,
             &parse_failures,
@@ -474,16 +560,16 @@ fn build_inner(
 
     let mut all_nodes: Vec<(String, Node)> = Vec::new();
     let mut all_raw_edges: Vec<(String, std::path::PathBuf, Vec<RawEdge>)> = Vec::new();
-    let mut all_raw_annotations: Vec<(String, Vec<RawAnnotation>)> = Vec::new();
-    let mut all_raw_body_line_matches: Vec<(String, Vec<RawBodyLineMatch>)> = Vec::new();
+    let mut all_raw_annotations: Vec<(String, PathBuf, Vec<RawAnnotation>)> = Vec::new();
+    let mut all_raw_body_line_matches: Vec<(String, PathBuf, Vec<RawBodyLineMatch>)> = Vec::new();
 
     // Collect cached results
     for (node, raw_edges, raw_annotations, raw_body_line_matches) in cached_results {
         let id = node.id.clone();
         let path = node.path.clone();
+        all_raw_annotations.push((id.clone(), path.clone(), raw_annotations));
+        all_raw_body_line_matches.push((id.clone(), path.clone(), raw_body_line_matches));
         all_raw_edges.push((id.clone(), path, raw_edges));
-        all_raw_annotations.push((id.clone(), raw_annotations));
-        all_raw_body_line_matches.push((id.clone(), raw_body_line_matches));
         all_nodes.push((id, node));
     }
 
@@ -512,9 +598,13 @@ fn build_inner(
                 );
                 let id = doc.node.id.clone();
                 let path = doc.node.path.clone();
+                all_raw_annotations.push((id.clone(), path.clone(), doc.raw_annotations));
+                all_raw_body_line_matches.push((
+                    id.clone(),
+                    path.clone(),
+                    doc.raw_body_line_matches,
+                ));
                 all_raw_edges.push((id.clone(), path, doc.raw_edges));
-                all_raw_annotations.push((id.clone(), doc.raw_annotations));
-                all_raw_body_line_matches.push((id.clone(), doc.raw_body_line_matches));
                 all_nodes.push((id, doc.node));
             }
             Err(err) => {
@@ -556,28 +646,80 @@ fn build_inner(
     // tie-break so two nodes sharing an id still order deterministically.
     all_nodes.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.path.cmp(&b.1.path)));
 
-    // 5. Check for duplicate ids. `all_nodes` is sorted, so a colliding
-    // pair is adjacent and `first` is the path-lesser of the two —
-    // deterministic regardless of which file the cache served.
-    {
-        let mut seen: BTreeMap<&str, &Path> = BTreeMap::new();
-        for (id, node) in &all_nodes {
-            if let Some(&first_path) = seen.get(id.as_str()) {
-                return Err(Error::DuplicateId {
-                    id: id.clone(),
-                    first: first_path.to_path_buf(),
-                    second: node.path.clone(),
-                });
-            }
-            seen.insert(id.as_str(), &node.path);
-        }
+    // 5. Duplicate ids. `all_nodes` is sorted, so the documents claiming one
+    // id are adjacent and in path order — the refusal names the path-lesser
+    // two, deterministic regardless of which file the cache served.
+    let mut duplicate_ids = Vec::new();
+    for claim in all_nodes.chunk_by(|a, b| a.0 == b.0) {
+        let [(id, first), (_, second), ..] = claim else {
+            continue;
+        };
+        let Some(judged) = prior_of else {
+            return Err(Error::DuplicateId {
+                id: id.clone(),
+                first: first.path.clone(),
+                second: second.path.clone(),
+            });
+        };
+        let graphed = match judged.node(id) {
+            Some(held) => claim
+                .iter()
+                .find(|(_, node)| node.path == held.path)
+                .or_else(|| {
+                    claim.iter().find(|(_, node)| {
+                        !held.content_hash.is_empty() && node.content_hash == held.content_hash
+                    })
+                }),
+            None => claim.first(),
+        };
+        duplicate_ids.push(DuplicateId {
+            id: id.clone(),
+            paths: claim
+                .iter()
+                .map(|(_, node)| crate::path_guard::forward_string(&node.path))
+                .collect(),
+            graphed: graphed.map(|(_, node)| crate::path_guard::forward_string(&node.path)),
+        });
+    }
+    // Every claimant but the graphed one leaves, with everything it authored.
+    // Its path binds to the id where a claimant is graphed under it, so a
+    // reference that reached it reads as reaching the record there, and one
+    // that no longer does reads as the change it is.
+    let mut ungraphed = Vec::new();
+    let mut claimed_paths = Vec::new();
+    if !duplicate_ids.is_empty() {
+        let graphed: BTreeMap<&str, Option<&str>> = duplicate_ids
+            .iter()
+            .map(|duplicate| (duplicate.id.as_str(), duplicate.graphed.as_deref()))
+            .collect();
+        let leaves = |id: &str, path: &Path| {
+            graphed.get(id).is_some_and(|graphed| {
+                *graphed != Some(crate::path_guard::forward_string(path).as_str())
+            })
+        };
+        (ungraphed, all_nodes) = all_nodes
+            .into_iter()
+            .partition(|(id, node)| leaves(id, &node.path));
+        all_raw_edges.retain(|(id, path, _)| !leaves(id, path));
+        all_raw_annotations.retain(|(id, path, _)| !leaves(id, path));
+        all_raw_body_line_matches.retain(|(id, path, _)| !leaves(id, path));
+        claimed_paths = ungraphed
+            .iter()
+            .filter(|(id, _)| graphed.get(id.as_str()).is_some_and(Option::is_some))
+            .map(|(id, node)| (node.path.clone(), id.clone()))
+            .collect();
     }
 
     // 6. Build resolution indices
     let bindings = Bindings::of(
         all_nodes
             .iter()
-            .map(|(id, node)| (node.path.as_path(), id.as_str())),
+            .map(|(id, node)| (node.path.as_path(), id.as_str()))
+            .chain(
+                claimed_paths
+                    .iter()
+                    .map(|(path, id)| (path.as_path(), id.as_str())),
+            ),
     );
 
     // 7. Resolve edges
@@ -638,13 +780,18 @@ fn build_inner(
     // `Node::matches_kinds`. (Any kind change busts the cache — per-entry
     // `content_hash` or wholesale `config_hash` — so there is no
     // stale-kind-from-cache case to defend.)
-    let annotations = materialise_annotations(&node_map, &all_raw_annotations, config);
+    // The path each raw match came from has done its work: step 5 kept only
+    // the graphed claimant's, so the source id now names one document.
+    fn by_source<T>(raw: Vec<(String, PathBuf, Vec<T>)>) -> Vec<(String, Vec<T>)> {
+        raw.into_iter().map(|(id, _, raws)| (id, raws)).collect()
+    }
+    let annotations = materialise_annotations(&node_map, &by_source(all_raw_annotations), config);
 
     // 10b. Materialise body-line matches: same shape as annotations.
     // Per-block `kinds` is honoured here; enum validation is
     // a check-time concern owned by `BodyLineRule`.
     let body_line_matches =
-        materialise_body_line_matches(&node_map, &all_raw_body_line_matches, config);
+        materialise_body_line_matches(&node_map, &by_source(all_raw_body_line_matches), config);
 
     // 11. Clean cache and save. `retain_paths` keeps only this pass's
     // successfully parsed files; a failed doc's entry is dropped and
@@ -657,10 +804,18 @@ fn build_inner(
     // `check`, `report`, `scaffold`, `diff` and `impact` each graph the corpus
     // before they do their own work, so naming any one of their jobs would be
     // a foreign verb in the other four.
+    //
+    // Coverage is asked of every document the build read, the claimants a
+    // duplicate id left ungraphed included: what they lack is a record, not a
+    // kind or a path a declaration could have reached.
+    let read: Vec<&Node> = node_map
+        .values()
+        .chain(ungraphed.iter().map(|(_, node)| node))
+        .collect();
     let mut warnings: Vec<Warning> = empty_scan
         .into_iter()
         .chain(
-            scope_coverage_warnings(config, &selected, &excludes_applied, &node_map)
+            scope_coverage_warnings(config, &selected, &excludes_applied, &read)
                 .into_iter()
                 .map(|m| Warning::new(WarningCode::ScopeCoverage, m)),
         )
@@ -735,6 +890,7 @@ fn build_inner(
                 named: crate::path_guard::forward_string(named),
             })
             .collect(),
+        duplicate_ids,
     };
     if let (Some(previous), Some(key)) = (previous, snapshot_key) {
         *previous = Some((key, outcome.clone()));
@@ -761,7 +917,7 @@ fn scope_coverage_warnings(
     config: &Config,
     selected: &[PathBuf],
     excludes_applied: &std::collections::BTreeSet<usize>,
-    nodes: &IndexMap<String, Node>,
+    nodes: &[&Node],
 ) -> Vec<String> {
     // With nothing scanned every declaration trivially matches nothing, so
     // listing each would be pure noise over the one fact that explains them
@@ -900,7 +1056,7 @@ fn scope_coverage_warnings(
             continue;
         }
         let glob = rule.glob.as_deref().map(matcher);
-        let applies = nodes.values().any(|n| {
+        let applies = nodes.iter().any(|n| {
             (rule.kind == "*" || rule.kind == n.kind.as_str())
                 && glob
                     .as_ref()
@@ -926,7 +1082,7 @@ fn scope_coverage_warnings(
             .map(|rule| matcher(&rule.glob))
             .collect();
         let mut unclassified: Vec<String> = nodes
-            .values()
+            .iter()
             .filter(|n| n.kind.as_str() == crate::parser::identity::FALLBACK_KIND)
             .map(|n| crate::path_guard::forward_string(&n.path))
             .filter(|path| !kind_matchers.iter().any(|m| m.is_match(path)))
@@ -1273,9 +1429,13 @@ mod tests {
         std::fs::write(root.join("docs/a.md"), a).unwrap();
         std::fs::write(root.join("docs/b.md"), b).unwrap();
         let mut session = BuildSession::default();
-        let initial = session.build_of_ref(root, root, &config).unwrap();
+        let initial = session
+            .build_of_ref(root, root, &config, RefRead::Project)
+            .unwrap();
         assert_eq!(initial.stats.parsed, 2);
-        let replay = session.build_of_ref(root, root, &config).unwrap();
+        let replay = session
+            .build_of_ref(root, root, &config, RefRead::Project)
+            .unwrap();
         assert_eq!((replay.stats.cached, replay.stats.parsed), (2, 0));
         assert_eq!(
             serde_json::to_value(&initial.graph).unwrap(),
@@ -1290,8 +1450,10 @@ mod tests {
                 Some(content) => std::fs::write(root.join("docs/b.md"), content).unwrap(),
                 None => std::fs::remove_file(root.join("docs/b.md")).unwrap(),
             }
-            let reused = session.build_of_ref(root, root, &config).unwrap();
-            let fresh = build_of_ref(root, root, &config).unwrap();
+            let reused = session
+                .build_of_ref(root, root, &config, RefRead::Project)
+                .unwrap();
+            let fresh = build_of_ref(root, root, &config, RefRead::Project).unwrap();
             assert_eq!(
                 serde_json::to_value(&reused.graph).unwrap(),
                 serde_json::to_value(&fresh.graph).unwrap()
@@ -1304,6 +1466,143 @@ mod tests {
             }
         }
         assert!(!root.join(&config.output.dir).exists());
+    }
+
+    #[test]
+    fn a_prior_read_graphs_the_claimant_the_judged_project_continues() {
+        let mut config = Config::default();
+        config.scope.include = vec![ScopePattern {
+            glob: "docs/**/*.md".into(),
+            may_be_empty: false,
+        }];
+        config.parser.wikilink_enabled = true;
+        // A declaration only the claimants fall under still reached documents
+        // the build read.
+        config.identity.id_rules = vec![IdRule {
+            kind: "*".into(),
+            glob: Some("docs/**/shared.md".into()),
+            template: "{kind}-{stem}".into(),
+            may_be_empty: false,
+        }];
+        let doc = |id: &str, body: &str| {
+            format!("---\nid: {id}\ntitle: T\nkind: generic\nstatus: active\n---\n{body}\n")
+        };
+        let project = |files: &[(&str, String)]| {
+            let tmp = tempfile::tempdir().unwrap();
+            for (path, content) in files {
+                let path = tmp.path().join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, content).unwrap();
+            }
+            tmp
+        };
+        let tree = project(&[
+            ("docs/shared.md", doc("shared", "[k](keep.md)")),
+            ("docs/b/shared.md", doc("shared", "[k](../keep.md)")),
+            (
+                "docs/keep.md",
+                doc("keep", "[[shared]] [a](shared.md) [b](b/shared.md)"),
+            ),
+        ]);
+        let root = tree.path();
+        let judged = |files: &[(&str, String)]| {
+            let tmp = project(files);
+            build(tmp.path(), &config, true).unwrap().graph
+        };
+        let keep = ("docs/keep.md", doc("keep", ""));
+        let mut session = BuildSession::default();
+        let mut read = |judged: &Graph| {
+            session
+                .build_of_ref(root, root, &config, RefRead::PriorOf(judged))
+                .unwrap()
+        };
+        let reached = |outcome: &BuildOutcome| -> Vec<(String, Option<String>)> {
+            outcome
+                .graph
+                .edges()
+                .iter()
+                .map(|edge| (edge.source.clone(), edge.target.id().map(str::to_string)))
+                .collect()
+        };
+
+        // The judged project holds the id at one claimant's path: that claimant
+        // is the record, and a reference to either path reaches it.
+        let continued = read(&judged(&[
+            ("docs/shared.md", doc("shared", "")),
+            ("docs/b/shared.md", doc("renumbered", "")),
+            keep.clone(),
+        ]));
+        assert_eq!(
+            continued.duplicate_ids,
+            vec![DuplicateId {
+                id: "shared".into(),
+                paths: vec!["docs/b/shared.md".into(), "docs/shared.md".into()],
+                graphed: Some("docs/shared.md".into()),
+            }]
+        );
+        assert_eq!(
+            continued.graph.node("shared").unwrap().path,
+            Path::new("docs/shared.md")
+        );
+        assert_eq!(
+            reached(&continued),
+            [("keep", "shared"), ("shared", "keep")]
+                .map(|(source, target)| (source.to_string(), Some(target.to_string())))
+                .to_vec(),
+            "only the graphed claimant's own references remain, and every \
+             reference to a claimant reaches the record"
+        );
+        assert!(continued.warnings.is_empty(), "{:?}", continued.warnings);
+
+        // It holds the id nowhere: the record left, and the path-lesser
+        // claimant stands for it, so what reached it reads as reaching it.
+        let left = read(&judged(std::slice::from_ref(&keep)));
+        assert_eq!(
+            left.duplicate_ids[0].graphed.as_deref(),
+            Some("docs/b/shared.md")
+        );
+        assert!(reached(&left).contains(&("keep".into(), Some("shared".into()))));
+
+        // It moved the record and changed nothing else: the claimant whose
+        // bytes it carries is the record.
+        let moved = read(&judged(&[
+            ("docs/moved.md", doc("shared", "[k](keep.md)")),
+            keep.clone(),
+        ]));
+        assert_eq!(
+            moved.duplicate_ids[0].graphed.as_deref(),
+            Some("docs/shared.md")
+        );
+
+        // It holds the id at another path with other bytes: no claimant is
+        // known to be the record it continues, so none is graphed and nothing
+        // binds to it.
+        let rewritten = read(&judged(&[
+            ("docs/moved.md", doc("shared", "rewritten")),
+            keep.clone(),
+        ]));
+        assert_eq!(rewritten.duplicate_ids[0].graphed, None);
+        assert!(rewritten.graph.node("shared").is_none());
+        assert!(
+            reached(&rewritten)
+                .iter()
+                .all(|(_, target)| target.is_none())
+        );
+
+        // The same session, the same bytes: a read that must refuse is not
+        // answered by an outcome read against a judged project.
+        for project in [
+            session.build_of_ref(root, root, &config, RefRead::Project),
+            build(root, &config, true),
+        ] {
+            assert!(matches!(
+                project,
+                Err(Error::DuplicateId { ref id, ref first, ref second })
+                    if id == "shared"
+                        && first == Path::new("docs/b/shared.md")
+                        && second == Path::new("docs/shared.md")
+            ));
+        }
     }
 
     #[test]
@@ -1328,7 +1627,9 @@ mod tests {
             },
         ];
         let mut session = BuildSession::default();
-        let initial = session.build_of_ref(root, root, &config).unwrap();
+        let initial = session
+            .build_of_ref(root, root, &config, RefRead::Project)
+            .unwrap();
         let initial_graph_hash = graph_config_hash(&config);
         assert!(
             initial
@@ -1338,8 +1639,10 @@ mod tests {
         );
         config.scope.include[1].may_be_empty = true;
         assert_eq!(graph_config_hash(&config), initial_graph_hash);
-        let refreshed = session.build_of_ref(root, root, &config).unwrap();
-        let fresh = build_of_ref(root, root, &config).unwrap();
+        let refreshed = session
+            .build_of_ref(root, root, &config, RefRead::Project)
+            .unwrap();
+        let fresh = build_of_ref(root, root, &config, RefRead::Project).unwrap();
         assert_eq!((refreshed.stats.cached, refreshed.stats.parsed), (1, 0));
         assert_eq!(
             serde_json::to_value(&refreshed.warnings).unwrap(),
@@ -1357,10 +1660,14 @@ mod tests {
         config.scope.exclude = vec!["docs/drafts/**".into()];
         std::fs::create_dir(root.join("docs/drafts")).unwrap();
         std::fs::write(root.join("docs/drafts/d.md"), "# D\n").unwrap();
-        let excluding = session.build_of_ref(root, root, &config).unwrap();
+        let excluding = session
+            .build_of_ref(root, root, &config, RefRead::Project)
+            .unwrap();
         std::fs::remove_dir_all(root.join("docs/drafts")).unwrap();
-        let idle = session.build_of_ref(root, root, &config).unwrap();
-        let fresh = build_of_ref(root, root, &config).unwrap();
+        let idle = session
+            .build_of_ref(root, root, &config, RefRead::Project)
+            .unwrap();
+        let fresh = build_of_ref(root, root, &config, RefRead::Project).unwrap();
         let messages = |warnings: &[Warning]| serde_json::to_value(warnings).unwrap();
         assert_eq!(messages(&idle.warnings), messages(&fresh.warnings));
         assert_ne!(messages(&excluding.warnings), messages(&idle.warnings));
@@ -1388,7 +1695,9 @@ mod tests {
             enums: BTreeMap::from([("value".into(), vec!["approved".into()])]),
         }];
         let mut session = BuildSession::default();
-        let initial = session.build_of_ref(root, root, &config).unwrap();
+        let initial = session
+            .build_of_ref(root, root, &config, RefRead::Project)
+            .unwrap();
         assert_eq!(initial.stats.body_line_matches, 1);
         let initial_parse = parser::ParseConfig::new(&config).cache_key();
         let initial_graph = graph_config_hash(&config);
@@ -1402,7 +1711,9 @@ mod tests {
         config.rules.body_line[0].kinds = vec!["spec".into()];
         assert_eq!(parser::ParseConfig::new(&config).cache_key(), initial_parse);
         assert_ne!(graph_config_hash(&config), initial_graph);
-        let filtered = session.build_of_ref(root, root, &config).unwrap();
+        let filtered = session
+            .build_of_ref(root, root, &config, RefRead::Project)
+            .unwrap();
         assert_eq!(
             (
                 filtered.stats.cached,
@@ -1414,7 +1725,7 @@ mod tests {
         config.rules.body_line[0].pattern = r"Other: (?P<value>\w+)".into();
         assert_eq!(
             session
-                .build_of_ref(root, root, &config)
+                .build_of_ref(root, root, &config, RefRead::Project)
                 .unwrap()
                 .stats
                 .parsed,
@@ -1499,7 +1810,12 @@ mod tests {
 
         let paths = vec![PathBuf::from("docs/a.md")];
         let nodes = build_map(vec![node("a", "generic")]);
-        let messages = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
+        let messages = scope_coverage_warnings(
+            &config,
+            &paths,
+            &Default::default(),
+            &nodes.values().collect::<Vec<_>>(),
+        );
         assert_eq!(
             messages,
             vec!["scope.include pattern \"unreachable/**/*.md\" matched no files".to_string()],
@@ -1568,7 +1884,12 @@ mod tests {
 
         let paths = vec![PathBuf::from("docs/a.md")];
         let nodes = build_map(vec![node("a", "generic")]);
-        let messages = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
+        let messages = scope_coverage_warnings(
+            &config,
+            &paths,
+            &Default::default(),
+            &nodes.values().collect::<Vec<_>>(),
+        );
         assert_eq!(
             messages,
             vec![
@@ -1802,7 +2123,12 @@ mod tests {
         config.identity.kind_rules = vec![kind_rule("specs/**", "spec")];
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
-        let warnings = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
+        let warnings = scope_coverage_warnings(
+            &config,
+            &paths,
+            &Default::default(),
+            &nodes.values().collect::<Vec<_>>(),
+        );
         assert!(
             warnings.iter().any(
                 |w| w.contains("loose.md") && w.contains("no identity.kind_rules glob matches")
@@ -1818,7 +2144,12 @@ mod tests {
         let config = config_with(vec![], vec!["generic"]);
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
-        let warnings = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
+        let warnings = scope_coverage_warnings(
+            &config,
+            &paths,
+            &Default::default(),
+            &nodes.values().collect::<Vec<_>>(),
+        );
         assert!(
             warnings.is_empty(),
             "expected no warnings, got {warnings:?}"
@@ -1833,7 +2164,12 @@ mod tests {
         config.identity.kind_rules = vec![kind_rule("**/*.md", "generic")];
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
-        let warnings = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
+        let warnings = scope_coverage_warnings(
+            &config,
+            &paths,
+            &Default::default(),
+            &nodes.values().collect::<Vec<_>>(),
+        );
         assert!(
             warnings.is_empty(),
             "expected no warnings, got {warnings:?}"
@@ -1850,7 +2186,15 @@ mod tests {
     fn empty_scan_warns_once_so_a_mis_scoped_project_is_not_a_silent_false_pass() {
         let config = config_with(vec![], vec!["generic"]);
         let nodes = build_map(vec![]);
-        assert!(scope_coverage_warnings(&config, &[], &Default::default(), &nodes).is_empty());
+        assert!(
+            scope_coverage_warnings(
+                &config,
+                &[],
+                &Default::default(),
+                &nodes.values().collect::<Vec<_>>()
+            )
+            .is_empty()
+        );
 
         let warning = scanner::coverage_warning(&scanner::ScopeScan::default(), "graph")
             .expect("an empty scan is disclosed by the scan itself");

@@ -224,8 +224,14 @@ evidence.
 - `builder::build`, `build_with_overlay`, `build_of_ref` couple content source to
   persistence via private `BuildMode`. Only WorkingTree persists cache.json;
   Overlay is read-only and substitutes proposed bytes; Ref reads/writes no disk
-  parse cache and confines its scan to the checkout. All modes share the private
-  scanner authority, so proposals and real post-write builds agree on membership.
+  parse cache and confines its scan to the checkout. A Ref build's `RefRead`
+  decides a duplicate id: `Project` refuses it; `PriorOf(judged)` graphs the
+  claimant the judged project continues (same path, else same bytes; the
+  path-lesser where it holds the id nowhere, none where it holds it elsewhere
+  with other bytes), binds the other claimants' paths to it and names them in
+  `BuildOutcome::duplicate_ids`.
+  Session reuse keys on the judged project. All modes share the private scanner
+  authority, so proposals and real post-write builds agree on membership.
   With directory links enabled, proposals resolve by filesystem entry even when
   only one spelling is admitted: a proposal can name it through an excluded
   subtree. Scope, conditional exclusion and parsing must read the same bytes.

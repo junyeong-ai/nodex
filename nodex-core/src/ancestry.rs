@@ -115,11 +115,15 @@ mod tests {
             kind: "generic".into(),
             may_be_empty: false,
         }];
-        let first = crate::builder::build_of_ref(root, root, &config).unwrap();
+        let first =
+            crate::builder::build_of_ref(root, root, &config, crate::builder::RefRead::Project)
+                .unwrap();
         let mut pool = DocumentPool::default();
         let held = pool.snapshot(&first.graph);
         config.identity.kind_rules[0].kind = "guide".into();
-        let next = crate::builder::build_of_ref(root, root, &config).unwrap();
+        let next =
+            crate::builder::build_of_ref(root, root, &config, crate::builder::RefRead::Project)
+                .unwrap();
         let updated = pool.snapshot(&next.graph);
         assert_eq!(held.document("record")[0].kind.as_str(), "generic");
         assert_eq!(updated.document("record")[0].kind.as_str(), "guide");

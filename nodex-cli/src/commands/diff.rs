@@ -1,5 +1,6 @@
 use anyhow::Result;
 use clap::Args;
+use nodex_core::builder::RefRead;
 use std::path::Path;
 
 use crate::format::{Envelope, print_json};
@@ -41,8 +42,17 @@ pub fn run(root: &Path, args: DiffArgs, pretty: bool) -> Result<()> {
     // filesystem, so content neither ref carries enters the comparison and is
     // reported as history: a symlink whose target changed between the refs
     // yields field changes that happened outside the repository entirely.
-    let after_build = checkout.graph_held(&after_config)?;
-    let before_build = checkout.graph(&before_tree, &after_config)?;
+    //
+    // The after side is the project the lens belongs to and refuses a
+    // duplicate id as a check of it would; the before side is read against
+    // it, so a duplicate id there stands for the record the after side holds
+    // at the same path (`RefRead::PriorOf`).
+    let after_build = checkout.graph_held(&after_config, RefRead::Project)?;
+    let before_build = checkout.graph(
+        &before_tree,
+        &after_config,
+        RefRead::PriorOf(&after_build.graph),
+    )?;
 
     let diff = nodex_core::diff::compute_diff(&before_build.graph, &after_build.graph);
     // A ref-to-ref diff doesn't depend on the current working-tree

@@ -1,5 +1,6 @@
 use anyhow::Result;
 use clap::Args;
+use nodex_core::builder::RefRead;
 use std::path::Path;
 
 use crate::format::{Envelope, print_json};
@@ -66,8 +67,12 @@ pub fn run(root: &Path, args: ImpactArgs, pretty: bool) -> Result<()> {
         ))
         .into());
     }
-    let after_build = checkout.graph_held(&after_config)?;
-    let before_build = checkout.graph(&before_tree, &after_config)?;
+    let after_build = checkout.graph_held(&after_config, RefRead::Project)?;
+    let before_build = checkout.graph(
+        &before_tree,
+        &after_config,
+        RefRead::PriorOf(&after_build.graph),
+    )?;
     // A ref build drops what the ref did not record — a link out of the
     // checkout, a link with no target — and stops at a boundary it does not
     // cross. Dropping the accounting with it would let an impact report read

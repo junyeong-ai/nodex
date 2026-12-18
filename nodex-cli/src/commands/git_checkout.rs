@@ -15,7 +15,7 @@
 //! write seams it locks.
 
 use anyhow::{Context, Result};
-use nodex_core::builder::BuildOutcome;
+use nodex_core::builder::{BuildOutcome, RefRead};
 use nodex_core::{
     Ancestry, BaselineProbe, Before, GraphedBaseline, Lines, Position, Positions, RefState,
     Repository, Step, Warning, WarningCode,
@@ -94,7 +94,14 @@ fn prior(
         Steps::None | Steps::Uncommitted => None,
         Steps::Range(source) => Some(source),
     };
-    let (baseline, ancestry) = match baseline_graph(current.files, repository, at, config, steps)? {
+    let (baseline, ancestry) = match baseline_graph(
+        current.files,
+        repository,
+        at,
+        config,
+        steps,
+        Judged::Graph(current.graph),
+    )? {
         BaselineSnapshot::Absent { warning } => (
             BaselineResolution::Inert { warning },
             if matches!(steps, Steps::None) {
@@ -165,6 +172,18 @@ pub enum Steps<'a> {
     Range(&'a str),
 }
 
+/// The project a baseline is read against, which decides what an id several
+/// of the baseline's documents claim stands for ([`RefRead::PriorOf`]).
+#[derive(Clone, Copy)]
+pub enum Judged<'a> {
+    /// The project's graph, built before its baseline is read.
+    Graph(&'a nodex_core::Graph),
+    /// The working tree, not graphed yet: a write seam takes its baseline
+    /// before it builds anything, so the working tree is graphed for it only
+    /// when the baseline holds a duplicate id.
+    WorkingTree,
+}
+
 /// The project graphed at `git_ref`, plus everything about that build a
 /// caller must surface. `None` when the ref does not carry the project at
 /// all — an ordinary state for a subdirectory project introduced after the
@@ -178,13 +197,15 @@ pub enum Steps<'a> {
 ///
 /// The config of the project being judged stays the single lens — a diff is
 /// a question asked from the newer contract, and the ref supplies content
-/// only. `files` is where that project is on disk.
+/// only. `files` is where that project is on disk, and `judged` what an id
+/// several of the ref's documents claim is read against.
 pub fn baseline_graph(
     files: &Path,
     repository: &Repository,
     at: &ResolvedRef<'_>,
     config: &nodex_core::Config,
     steps: Steps<'_>,
+    judged: Judged<'_>,
 ) -> Result<BaselineSnapshot> {
     let git_ref = at.name;
     let tree = match at.recorded(repository)? {
@@ -199,7 +220,22 @@ pub fn baseline_graph(
         }
     };
     let checkout = Checkout::acquire(repository)?;
-    let before_result = checkout.graph(&tree, config)?;
+    let working_tree;
+    let before_result = match judged {
+        Judged::Graph(graph) => checkout.graph(&tree, config, RefRead::PriorOf(graph))?,
+        Judged::WorkingTree => match checkout.graph(&tree, config, RefRead::Project) {
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<CoreError>(),
+                    Some(CoreError::DuplicateId { .. })
+                ) =>
+            {
+                working_tree = nodex_core::builder::build_with_overlay(files, config, &[])?;
+                checkout.graph_held(config, RefRead::PriorOf(&working_tree.graph))?
+            }
+            read => read?,
+        },
+    };
     // An entry the walk classified by type and could place in neither class —
     // a socket, a symlink resolving to nothing, a boundary it declined to
     // cross — may never have been a document at all, and an advisory about it
@@ -245,6 +281,36 @@ pub fn baseline_graph(
                 ),
             )
         }))
+        // A claimant the baseline does not graph has no baseline node, so what
+        // the project now holds at its path reads as authored since; where no
+        // claimant is graphed, so does the record the project holds under that
+        // id elsewhere. A claimant whose path the project no longer holds
+        // leaves nothing to judge, and nothing to name.
+        .chain(before_result.duplicate_ids.iter().filter_map(|duplicate| {
+            let inert: Vec<&str> = duplicate
+                .paths
+                .iter()
+                .map(String::as_str)
+                .filter(|path| Some(*path) != duplicate.graphed.as_deref())
+                .filter(|path| holds_a_document(path))
+                .collect();
+            let message = match &duplicate.graphed {
+                None => format!(
+                    "baseline {git_ref}: {duplicate} under this config, and the project holds \
+                     that id elsewhere with other bytes — no baseline node stands for the record, \
+                     so diff-aware rules are inert for it and for what stands at those paths, and \
+                     `--since` reads a reference into those paths as no change"
+                ),
+                Some(_) if inert.is_empty() => return None,
+                Some(graphed) => format!(
+                    "baseline {git_ref}: {duplicate} under this config, read as the one at \
+                     {graphed} — {} has no baseline node, so diff-aware rules are inert for \
+                     what the project holds there",
+                    inert.join(", ")
+                ),
+            };
+            Some(Warning::new(WarningCode::BaselineInert, message))
+        }))
         .chain(
             before_result
                 .dangling_paths
@@ -286,10 +352,15 @@ pub fn baseline_graph(
     let ancestry = match config.judges_steps() && !matches!(steps, Steps::None) {
         true => {
             let mut snapshots = Snapshots::new(repository, config, Some(checkout));
-            snapshots.graphed.insert(
-                tree,
-                Arc::new(snapshots.documents.snapshot(&before_result.graph)),
-            );
+            // A baseline read against the project is not the tree a step
+            // reads: history graphs a tree with a duplicate id itself, and
+            // refuses it (`Snapshots::readable`).
+            if before_result.duplicate_ids.is_empty() {
+                snapshots.graphed.insert(
+                    tree,
+                    Arc::new(snapshots.documents.snapshot(&before_result.graph)),
+                );
+            }
             Some(snapshots.ancestry(match steps {
                 Steps::None | Steps::Uncommitted => None,
                 Steps::Range(source) => Some(source),
@@ -705,7 +776,7 @@ impl<'a> Snapshots<'a> {
         };
         self.checkout
             .insert(checkout)
-            .graph(tree, self.config)
+            .graph(tree, self.config, RefRead::Project)
             .with_context(|| format!("graphing the project at commit {commit}"))
             .map(Some)
     }
@@ -816,6 +887,7 @@ pub fn violations_at(
     config: &nodex_core::Config,
     baselined: bool,
     work_tree: &Path,
+    current: &nodex_core::Graph,
     today: chrono::NaiveDate,
 ) -> Result<Vec<nodex_core::Violation>> {
     let tree = match at.recorded(repository)? {
@@ -825,7 +897,7 @@ pub fn violations_at(
     let history = nodex_core::ProjectHistory::at(config, work_tree, at.object())?;
     let checkout = Checkout::acquire(repository)?;
     let outcome = checkout
-        .graph(&tree, config)
+        .graph(&tree, config, RefRead::PriorOf(current))
         .with_context(|| format!("the project at {} could not be graphed", at.name))?;
     let files = repository.locate(checkout.dir());
     let unchanged =
@@ -862,9 +934,16 @@ pub fn write_baseline(root: &Path, config: &nodex_core::Config) -> Result<Baseli
     let binding = nodex_core::BaselineBinding::resolve(root, config)?;
     Ok(binding.snapshot(
         |repository, git_ref| {
-            match ResolvedRef::resolve(repository, git_ref)
-                .and_then(|at| baseline_graph(root, repository, &at, config, Steps::Uncommitted))
-            {
+            match ResolvedRef::resolve(repository, git_ref).and_then(|at| {
+                baseline_graph(
+                    root,
+                    repository,
+                    &at,
+                    config,
+                    Steps::Uncommitted,
+                    Judged::WorkingTree,
+                )
+            }) {
                 Ok(BaselineSnapshot::Graphed(baseline)) => Ok(*baseline),
                 // The binding is only bound for a ref that carries the project,
                 // so reading it cannot find otherwise. Say so rather than
@@ -1112,21 +1191,26 @@ impl Checkout {
         Ok(self.repository.locate(&self.dir))
     }
 
-    /// The project as `tree` records it, graphed under `config`. The tree
-    /// carries the project — [`ResolvedRef::recorded`] is what establishes
-    /// that.
-    pub fn graph(&self, tree: &str, config: &nodex_core::Config) -> Result<BuildOutcome> {
+    /// The project as `tree` records it, graphed under `config` as `read`
+    /// says the tree is read. The tree carries the project —
+    /// [`ResolvedRef::recorded`] is what establishes that.
+    pub fn graph(
+        &self,
+        tree: &str,
+        config: &nodex_core::Config,
+        read: RefRead,
+    ) -> Result<BuildOutcome> {
         self.hold(tree)?;
-        self.graph_held(config)
+        self.graph_held(config, read)
     }
 
     /// Graph the checkout already held, without running git's conversions again.
-    pub fn graph_held(&self, config: &nodex_core::Config) -> Result<BuildOutcome> {
+    pub fn graph_held(&self, config: &nodex_core::Config, read: RefRead) -> Result<BuildOutcome> {
         let project = self.repository.locate(&self.dir);
         Ok(self
             .builds
             .borrow_mut()
-            .build_of_ref(&project, &self.dir, config)?)
+            .build_of_ref(&project, &self.dir, config, read)?)
     }
 
     /// The directory's own root: what the tree recorded, whole. The
@@ -1388,7 +1472,8 @@ pub fn required_tree(repository: &Repository, git_ref: &str) -> Result<String> {
 /// invisible in the report itself: a document absent from one side reads as
 /// added or removed, and one absent from both reads as no change at all. The
 /// build's own advisories (a boundary the walk did not cross, a coverage gap)
-/// travel with the ref name prefixed; the paths the ref does not record are
+/// travel with the ref name prefixed; the paths the ref does not record, and
+/// the claimants of a duplicate id graphed under none of their paths, are
 /// named here, because nothing else reports them.
 ///
 /// The baseline plane ([`baseline_graph`]) enumerates the same causes in its
@@ -1415,5 +1500,28 @@ pub fn ref_omissions(git_ref: &str, build: &BuildOutcome) -> Vec<Warning> {
                     )
                 }),
         )
+        .chain(build.duplicate_ids.iter().map(|duplicate| {
+            let absent: Vec<&str> = duplicate
+                .paths
+                .iter()
+                .map(String::as_str)
+                .filter(|path| Some(*path) != duplicate.graphed.as_deref())
+                .collect();
+            Warning::new(
+                WarningCode::BaselineInert,
+                match &duplicate.graphed {
+                    Some(graphed) => format!(
+                        "{git_ref}: {duplicate} under this config, read as the one at {graphed}, \
+                         so {} is absent from that side of the comparison",
+                        absent.join(", ")
+                    ),
+                    None => format!(
+                        "{git_ref}: {duplicate} under this config, none of them at the path or \
+                         with the bytes the other side holds that id with, so none is on that side \
+                         of the comparison"
+                    ),
+                },
+            )
+        }))
         .collect()
 }

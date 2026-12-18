@@ -206,6 +206,8 @@ Under the default ref/steps policy, no Git work tree or an unborn repository is 
 
 A CI checkout that lacks the ref — a shallow clone without `origin/main` — fails every baseline-resolving command this way; fetch the ref first.
 
+The baseline is graphed under the config being judged, not the one the selected commit carries, so a config change reads as no change to the documents. That config can read one id from several of the baseline's documents: files a `scope.exclude` entry kept out, once a change removes the entry and the files while the baseline still holds them, or two records a merge gave the same number. No change can correct that commit, so the baseline is read against the project rather than refused. The document at the path where the project holds that id is its record, judged as any record is; where the project moved the record and changed nothing else, the document whose bytes it carries; where it holds the id nowhere, the path-lesser one. A reference to any of them reaches that record. The others have no baseline node, and neither has a record the project moved and edited in the same change, whose prior state no document there is known to be. What the project now holds there reads as authored since the baseline, the locks are inert for it, and `baseline_inert` names it, as it names a document the baseline holds but cannot parse.
+
 ```toml
 [[rules.frontmatter_immutable]]
 name = "identity"

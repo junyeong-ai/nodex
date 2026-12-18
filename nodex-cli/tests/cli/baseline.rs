@@ -1408,8 +1408,8 @@ fn a_document_whose_name_held_a_directory_at_the_baseline_is_new_on_both_planes(
 }
 
 /// Graphing the baseline runs the same build `check` runs, so it fails the
-/// same typed ways — a duplicate id at the baseline is a duplicate id on
-/// either plane. Reporting one condition under two codes is what a consumer
+/// same typed ways — a supersedes cycle at the baseline is a cycle on either
+/// plane. Reporting one condition under two codes is what a consumer
 /// dispatching on the code cannot recover from; the prose naming the real
 /// cause does not help it.
 #[test]
@@ -1422,14 +1422,15 @@ fn both_planes_name_a_failed_baseline_build_with_the_same_code() {
     write_doc(
         project,
         "docs/a.md",
-        "---\nid: generic-dup\ntitle: A\nkind: generic\nstatus: archived\n---\n\
-         # A\n\nsee [[generic-b]]\n",
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n\
+         supersedes: [generic-x]\n---\n# A\n\nsee [[generic-b]]\n",
     );
-    write_doc(
-        project,
-        "docs/x.md",
-        "---\nid: generic-dup\ntitle: X\nkind: generic\nstatus: active\n---\n# X\n",
-    );
+    let x = |supersedes: &str| {
+        format!(
+            "---\nid: generic-x\ntitle: X\nkind: generic\nstatus: active\n{supersedes}---\n# X\n"
+        )
+    };
+    write_doc(project, "docs/x.md", &x("supersedes: [generic-a]\n"));
     write_doc(
         project,
         "docs/b.md",
@@ -1441,15 +1442,16 @@ fn both_planes_name_a_failed_baseline_build_with_the_same_code() {
         "---\nid: generic-c\ntitle: C\nkind: generic\nstatus: active\n---\n# C\n",
     );
     git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "the baseline carries a duplicate id"]);
+    git(&[
+        "commit",
+        "-q",
+        "-m",
+        "the baseline carries a supersedes cycle",
+    ]);
 
-    // The working tree is clean of the duplicate, so only the baseline build
+    // The working tree is clean of the cycle, so only the baseline build
     // fails and the failure is reached the same way from both planes.
-    write_doc(
-        project,
-        "docs/x.md",
-        "---\nid: generic-x\ntitle: X\nkind: generic\nstatus: active\n---\n# X\n",
-    );
+    write_doc(project, "docs/x.md", &x(""));
     nodex(project).arg("build").assert().success();
 
     let code = |args: &[&str]| {
@@ -1463,14 +1465,178 @@ fn both_planes_name_a_failed_baseline_build_with_the_same_code() {
     };
     assert_eq!(
         code(&["check"]).as_deref(),
-        Some("DUPLICATE_ID"),
+        Some("CYCLE_DETECTED"),
         "the read plane names the cause"
     );
     assert_eq!(
         code(&["retarget", "generic-b", "generic-c"]).as_deref(),
-        Some("DUPLICATE_ID"),
+        Some("CYCLE_DETECTED"),
         "and the write plane names the same one"
     );
+}
+
+/// The baseline is read under the config being judged, so it can hold
+/// documents that config reads as one id: here, files a change deleted
+/// together with the exclusion that kept them out. No present change can
+/// correct that commit, so it is read against the project rather than
+/// refused: every other record stays locked, and a link the change broke into
+/// those files is still the change it is.
+#[test]
+fn a_duplicate_id_only_the_baseline_holds_refuses_nothing_and_hides_nothing() {
+    let tmp = scratch();
+    let project = tmp.path();
+    let git = git_runner(project);
+    git(&["init", "-q"]);
+    fs::write(
+        project.join("nodex.toml"),
+        LOCKED_PROJECT_CONFIG.replace(
+            "include = [\"docs/**/*.md\"]\n",
+            "include = [\"docs/**/*.md\"]\nexclude = [\"docs/reviews/*/archive.md\"]\n",
+        ),
+    )
+    .unwrap();
+    write_doc(project, "docs/reviews/a/archive.md", "# A archive\n");
+    write_doc(project, "docs/reviews/b/archive.md", "# B archive\n");
+    write_doc(
+        project,
+        "docs/index.md",
+        "---\nid: generic-index\ntitle: I\nkind: generic\nstatus: active\n---\n\
+         [b](reviews/b/archive.md)\n",
+    );
+    let frozen = |body: &str| {
+        format!("---\nid: generic-frozen\ntitle: F\nkind: generic\nstatus: archived\n---\n{body}")
+    };
+    write_doc(project, "docs/frozen.md", &frozen("# Decided\n"));
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "archives kept out of scope"]);
+
+    git(&[
+        "rm",
+        "-q",
+        "docs/reviews/a/archive.md",
+        "docs/reviews/b/archive.md",
+    ]);
+    fs::write(project.join("nodex.toml"), LOCKED_PROJECT_CONFIG).unwrap();
+    write_doc(project, "docs/frozen.md", &frozen("# Decided otherwise\n"));
+    nodex(project).arg("build").assert().success();
+
+    let findings = |args: &[&str]| {
+        let output = nodex(project).args(args).output().expect("ran");
+        let envelope: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(envelope["ok"], true, "{envelope}");
+        envelope["data"]["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                (
+                    v["rule_id"].as_str().unwrap().to_owned(),
+                    v["node_id"].clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        findings(&["check"]).contains(&("body_immutable/frozen".into(), "generic-frozen".into())),
+        "a record the baseline holds whole stays locked"
+    );
+    assert!(
+        findings(&["check", "--since", "HEAD"])
+            .contains(&("unresolved_reference".into(), "generic-index".into())),
+        "the link the change broke is a change of the document holding it"
+    );
+
+    write_doc(project, "docs/frozen.md", &frozen("# Decided\n"));
+    run_envelope(nodex(project).args([
+        "scaffold",
+        "--kind",
+        "generic",
+        "--title",
+        "Next",
+        "--path",
+        "docs/next.md",
+    ]));
+}
+
+/// A change repairing an id two records came to share keeps one of them where
+/// it was. That claimant is the record the project continues, so it is judged
+/// against the baseline as any record is: what it already carried is not
+/// introduced, and an edit to its frozen body is refused, on the read plane
+/// and on a write gate, which graphs the working tree to tell.
+#[test]
+fn a_duplicate_id_the_project_repaired_judges_the_record_it_kept() {
+    let tmp = scratch();
+    let project = tmp.path();
+    let git = git_runner(project);
+    git(&["init", "-q"]);
+    fs::write(project.join("nodex.toml"), LOCKED_PROJECT_CONFIG).unwrap();
+    let adr = |id: &str, status: &str, body: &str| {
+        format!("---\nid: {id}\ntitle: A\nkind: generic\nstatus: {status}\n---\n{body}")
+    };
+    write_doc(
+        project,
+        "docs/adr/0042-cache.md",
+        &adr("generic-0042", "active", "# Cache\n"),
+    );
+    write_doc(
+        project,
+        "docs/adr/0042-queue.md",
+        &adr("generic-0042", "archived", "# Queue\n"),
+    );
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "two records took the same number"]);
+    let base = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout).unwrap();
+    let base = base.trim();
+
+    write_doc(
+        project,
+        "docs/adr/0042-cache.md",
+        &adr("generic-0043", "active", "# Cache\n"),
+    );
+    git(&["commit", "-q", "-am", "renumber the cache record"]);
+    nodex(project).arg("build").assert().success();
+    let introduced = reported(nodex(project).args(["check", "--since", base, "--introduced"]));
+    assert!(
+        introduced["data"]["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["node_id"] != "generic-0042"),
+        "what the kept record carried is not introduced: {introduced}"
+    );
+
+    write_doc(
+        project,
+        "docs/adr/0042-queue.md",
+        &adr("generic-0042", "archived", "# Queue, decided otherwise\n"),
+    );
+    git(&["commit", "-q", "-am", "and rewrite the frozen one"]);
+    nodex(project).arg("build").assert().success();
+    let locked = |envelope: &Value| {
+        envelope["data"]["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["rule_id"] == "body_immutable/frozen" && v["node_id"] == "generic-0042")
+    };
+    let checked = reported(nodex(project).args(["check", "--baseline", base]));
+    assert!(locked(&checked), "{checked}");
+    let gated = reported(
+        nodex(project)
+            .args([
+                "check",
+                "--baseline",
+                base,
+                "--content",
+                "docs/adr/0042-queue.md=-",
+            ])
+            .write_stdin(adr(
+                "generic-0042",
+                "archived",
+                "# Cache, decided otherwise\n",
+            )),
+    );
+    assert!(locked(&gated), "{gated}");
 }
 
 /// A baseline pairs documents by node id, so a document that moved since it

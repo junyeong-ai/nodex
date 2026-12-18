@@ -65,6 +65,13 @@ reads and their rustdoc. Keep these invariants when extending that substrate:
   enters, so its tree, the `--since` range and git drift's `since..HEAD` are
   asked of one commit); disk stats cannot distinguish an absent project from
   a gitlink's empty directory.
+- Every ref build names its `RefRead`. A tree read as a project of its own (the
+  staged index, a diff's after side, a history step) refuses a duplicate id as
+  a working tree does; a step's refusal is `history_unread`. A prior state (the
+  baseline, the `--introduced` ref, a diff's before side) is read against the
+  judged project's graph (`Judged`; a write seam builds the working tree only
+  when the baseline needs it), and `baseline_inert` names what it leaves
+  without a node.
 - `baseline_graph` builds the baseline under the judged config and retains its
   warnings. `diff_against_ref` / `baseline_diff` use that graph for reads;
   `write_baseline` passes it into `BaselineBinding::snapshot` for locks. Preserve
