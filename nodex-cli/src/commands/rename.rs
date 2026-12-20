@@ -8,9 +8,9 @@ use nodex_core::Config;
 use nodex_core::builder::scanner::Proposed;
 use nodex_core::command_result::{IdStability, RenameResult};
 use nodex_core::error::Error as CoreError;
-use nodex_core::parser::editor::{FrontmatterEditor, Scalar};
-use nodex_core::parser::frontmatter::{canonicalize, split_frontmatter};
-use nodex_core::parser::identity::{infer_id, infer_kind};
+use nodex_core::parser::Completion;
+use nodex_core::parser::editor::FrontmatterEditor;
+use nodex_core::parser::frontmatter::{canonicalize, parse_frontmatter, split_frontmatter};
 
 use crate::format::emit_batch_write;
 
@@ -1181,106 +1181,61 @@ fn plan_moved_document(
         source,
     })?;
 
-    let Some(yaml) = yaml_opt else {
-        // Bare markdown: nodex still infers an id from the path and
-        // other docs can reference it. Path change → id change. We
-        // refuse to silently invent a frontmatter block (too invasive
-        // for a path operation), but surface a warning so the caller
-        // can fix up references manually instead of discovering broken
-        // edges on the next `build`. Kind inference is purely
-        // path-driven here — a bare doc has no frontmatter `kind:`.
-        let old_kind = infer_kind(old_rel, &config.identity);
-        let new_kind = infer_kind(new_rel, &config.identity);
-        let inferred_old_id = infer_id(old_rel, &old_kind, &config.identity);
-        let inferred_new_id = infer_id(new_rel, &new_kind, &config.identity);
-        if inferred_old_id != inferred_new_id {
-            return Ok(RewrittenDocument {
-                original: raw.clone(),
-                destination: destination(raw),
-                anchor: None,
-                stability: IdStability::Changed {
-                    from: inferred_old_id,
-                    to: inferred_new_id,
-                },
-            });
-        }
-        return Ok(RewrittenDocument {
-            original: raw.clone(),
-            destination: destination(raw),
-            anchor: None,
-            stability: IdStability::Unchanged,
-        });
+    let keep = |raw: String, stability| RewrittenDocument {
+        original: raw.clone(),
+        destination: destination(raw),
+        anchor: None,
+        stability,
     };
-
-    let mut editor = FrontmatterEditor::parse(yaml, old_abs)?;
-    // Explicit id first: an already-pinned id makes the move path-only
-    // by construction — no anchoring, so a broken `kind:` is irrelevant.
-    match editor.scalar("id") {
-        Scalar::Value(v) if !v.is_empty() => {
-            return Ok(RewrittenDocument {
-                original: raw.clone(),
-                destination: destination(raw),
-                anchor: None,
-                stability: IdStability::AlreadyAnchored,
-            });
-        }
-        Scalar::NonScalar => {
-            // An `id:` field that isn't a scalar (e.g., a list) is a
-            // pre-existing authoring error; surface it instead of
-            // attempting to silently overwrite the structure.
-            return Err(CoreError::Parse {
-                path: old_abs.to_path_buf(),
-                source: nodex_core::ParseError::InvalidField {
-                    field: "id".into(),
-                    expected: "a scalar".into(),
-                },
-            }
-            .into());
-        }
-        Scalar::Value(_) | Scalar::Absent => {}
+    // The identity the build reads, never the text of a line: `id: ~` declares
+    // no id. A document that does not parse has none to keep, and the write
+    // gate refuses the parse failure its move would land.
+    let Ok((authored, _)) = parse_frontmatter(old_abs, &canonical) else {
+        return Ok(keep(raw, IdStability::Unchanged));
+    };
+    // A value the build cannot use reads as absent there, and anchoring over
+    // it would overwrite what the author wrote.
+    let refuse_unusable = |field: &str| match authored
+        .parse_issues
+        .iter()
+        .find(|issue| issue.field == field)
+    {
+        Some(issue) => Err(CoreError::Parse {
+            path: old_abs.to_path_buf(),
+            source: nodex_core::ParseError::InvalidField {
+                field: issue.field.clone(),
+                expected: issue.expected.clone(),
+            },
+        }),
+        None => Ok(()),
+    };
+    refuse_unusable("id")?;
+    if !authored.id.is_empty() {
+        return Ok(keep(raw, IdStability::AlreadyAnchored));
     }
+    refuse_unusable("kind")?;
 
-    // Effective kind exactly as the build derives it: the frontmatter
-    // `kind:` wins and path inference is only the fallback — the anchor
-    // must pin the id the build actually assigns, or it would write a
-    // wrong id and break the very references it exists to protect. A
-    // declared kind travels with the file, so it drives both sides;
-    // without one, each path infers independently.
-    let (old_kind, new_kind) = match editor.scalar("kind") {
-        Scalar::Value(k) if !k.is_empty() => {
-            let declared = nodex_core::model::Kind::new(k.as_ref());
-            (declared.clone(), declared)
-        }
-        Scalar::NonScalar => {
-            // A non-scalar `kind:` means the build cannot parse this
-            // document at all — there is no node, so there is no id to
-            // anchor. Writing a path-inferred id into an unparseable
-            // file would be phantom work; refuse loudly instead.
-            return Err(CoreError::Parse {
-                path: old_abs.to_path_buf(),
-                source: nodex_core::ParseError::InvalidField {
-                    field: "kind".into(),
-                    expected: "a scalar".into(),
-                },
-            }
-            .into());
-        }
-        Scalar::Value(_) | Scalar::Absent => (
-            infer_kind(old_rel, &config.identity),
-            infer_kind(new_rel, &config.identity),
-        ),
+    let completion = Completion::new(config);
+    let id_at = |path: &Path| {
+        let mut node = authored.clone();
+        completion.resolve_identity(&mut node, path);
+        node.id
     };
-    let inferred_old_id = infer_id(old_rel, &old_kind, &config.identity);
-    let inferred_new_id = infer_id(new_rel, &new_kind, &config.identity);
-
+    let (inferred_old_id, inferred_new_id) = (id_at(old_rel), id_at(new_rel));
     if inferred_old_id == inferred_new_id {
-        return Ok(RewrittenDocument {
-            original: raw.clone(),
-            destination: destination(raw),
-            anchor: None,
-            stability: IdStability::Unchanged,
-        });
+        return Ok(keep(raw, IdStability::Unchanged));
     }
+    // A path operation invents no frontmatter block, so a bare document's id
+    // moves with it and the caller is told what to repoint.
+    let Some(yaml) = yaml_opt else {
+        return Ok(keep(
+            raw,
+            IdStability::Changed {
+                from: inferred_old_id,
+                to: inferred_new_id,
+            },
+        ));
+    };
 
     // Anchoring replaces the moved document, and the write seam refuses a symlink
     // target — replacing the link is never what a document mutation means. So
@@ -1297,6 +1252,7 @@ fn plan_moved_document(
         .into());
     }
 
+    let mut editor = FrontmatterEditor::parse(yaml, old_abs)?;
     editor.set("id", &inferred_old_id);
     let new_frontmatter = editor.render();
     let anchored = format!("---\n{new_frontmatter}---\n{body}");

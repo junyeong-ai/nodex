@@ -405,6 +405,27 @@ fn rename_refuses_to_anchor_into_a_doc_with_non_scalar_kind() {
     assert!(root.join("docs/broken.md").exists(), "source untouched");
 }
 
+/// A null id is no id to the build, so the document's id is the path's and the
+/// move keeps it.
+#[test]
+fn rename_keeps_the_id_of_a_document_whose_id_is_null() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_path_derived_project(root);
+    write_doc(
+        root,
+        "docs/a.md",
+        "---\nid: ~\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n",
+    );
+    let data = run_json(nodex(root).args(["rename", "docs/a.md", "docs/moved.md"]));
+    assert_eq!(
+        data["id_stability"],
+        serde_json::json!({ "type": "anchored", "id": "generic-a" })
+    );
+    let moved = fs::read_to_string(root.join("docs/moved.md")).unwrap();
+    assert!(moved.contains("id: \"generic-a\""), "{moved}");
+}
+
 #[test]
 fn rename_anchors_the_id_of_the_effective_frontmatter_kind() {
     // The build derives a doc's id from its frontmatter `kind:` when

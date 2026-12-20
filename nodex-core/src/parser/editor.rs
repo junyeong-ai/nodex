@@ -63,7 +63,13 @@ impl FrontmatterEditor {
         Ok(Self { lines, key_index })
     }
 
-    /// Look up a top-level scalar, distinguishing absent from
+    /// Look up a top-level scalar as its line spells it, for a caller about
+    /// to edit that line. What the document *holds* is the parser's to say:
+    /// `id: ~` reads as `Value("~")` here and as no id there, so an identity or
+    /// a status is read with `parser::parse_document` or
+    /// `frontmatter::parse_frontmatter`.
+    ///
+    /// Distinguishes absent from
     /// present-but-non-scalar so callers can react to each case
     /// without a second probe. A key whose value spans more than its
     /// own line is `NonScalar`: a `key:` / `key: # comment` header over

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use nodex_core::command_result::{MigrateResult, MigrationChange};
 use nodex_core::error::Error as CoreError;
-use nodex_core::parser::editor::{FrontmatterEditor, Scalar};
+use nodex_core::parser::Completion;
 use nodex_core::parser::frontmatter;
 use nodex_core::parser::identity;
 
@@ -136,6 +136,7 @@ pub fn run(
     // path otherwise). No file is written in this phase.
     let mut planned: Vec<PlannedMigration> = Vec::new();
     let mut existing: Vec<ExistingId> = Vec::new();
+    let completion = Completion::new(&config);
 
     for rel_path in &paths {
         let abs_path = root.join(rel_path);
@@ -207,31 +208,25 @@ pub fn run(
                 continue;
             }
         };
-        let kind = identity::infer_kind(rel_path, &config.identity);
-        let inferred_id = identity::infer_id(rel_path, &kind, &config.identity);
 
         match yaml_opt {
-            Some(yaml) => {
-                // Has frontmatter — never written by migrate. Record
-                // its effective id so a bare file in the same batch
-                // can be checked against it.
-                let id = match FrontmatterEditor::parse(yaml, &abs_path).ok().map(|e| {
-                    match e.scalar("id") {
-                        Scalar::Value(v) if !v.is_empty() => Some(v.to_string()),
-                        _ => None,
-                    }
-                }) {
-                    Some(Some(explicit)) => explicit,
-                    _ => inferred_id,
-                };
-                existing.push(ExistingId {
-                    rel_path: rel_path.clone(),
-                    id,
-                });
+            Some(_) => {
+                // Has frontmatter — never written by migrate. Record the id
+                // the build gives it so a bare file in the same batch can be
+                // checked against it; one that does not parse holds none.
+                if let Ok((mut node, _)) = frontmatter::parse_frontmatter(rel_path, &content) {
+                    completion.resolve_identity(&mut node, rel_path);
+                    existing.push(ExistingId {
+                        rel_path: rel_path.clone(),
+                        id: node.id,
+                    });
+                }
             }
             None => {
                 // Bare — candidate for injection. Render now so the
                 // planning output matches what would be written.
+                let kind = identity::infer_kind(rel_path, &config.identity);
+                let inferred_id = identity::infer_id(rel_path, &kind, &config.identity);
                 let title = frontmatter::extract_h1(body, rel_path);
                 let rendered = nodex_core::scaffold::render_default_frontmatter(
                     &inferred_id,
