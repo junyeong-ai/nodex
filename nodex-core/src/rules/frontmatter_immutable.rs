@@ -3,8 +3,7 @@
 //! Diff-aware: needs a "before" snapshot to compare against, supplied
 //! by `--since <ref>` or, by default, `rules.immutable_baseline`.
 //! Without one the rule reports itself as non-applicable via
-//! [`Rule::is_applicable`] rather than silently passing —
-//! `.claude/rules/config-driven.md` ("No silent runtime skips").
+//! [`Rule::is_applicable`] rather than silently passing.
 //!
 //! One [`FrontmatterImmutableRule`] instance per
 //! `[[rules.frontmatter_immutable]]` config block, symmetric with
@@ -128,15 +127,6 @@ impl Rule for FrontmatterImmutableRule {
 
     fn judges_steps(&self, config: &crate::config::Config) -> bool {
         config.rules.immutable_history == crate::config::ImmutableHistory::Steps
-    }
-
-    fn touched_by(
-        &self,
-        _ctx: &RuleContext<'_>,
-        _since: &crate::diff::Touched,
-        _violation: &Violation,
-    ) -> bool {
-        true
     }
 
     fn is_applicable(&self, ctx: &RuleContext<'_>) -> bool {

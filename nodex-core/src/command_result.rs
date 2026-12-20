@@ -7,8 +7,10 @@
 //! shapes constructs the canonical type and serialises it; the
 //! envelope-schema manifest re-derives the schema from the same type.
 //!
-//! Naming follows the project-wide convention (see
-//! `nodex-core/CLAUDE.md`): mutation outcomes end with `*Result`.
+//! A type name here is published as a schema definition typed clients
+//! generate from. Mutation outcomes end with `*Result`, read payloads with
+//! `*Report`, `*Manifest`, `*Entry` or `*Group`; a `*Outcome` is an in-process
+//! result and never reaches the wire.
 //! Each command exposes its own concrete `*Result` (`LifecycleResult`,
 //! `MigrateResult`, `RenameResult`, `InitResult`, `ReportResult`,
 //! `BuildResult`, `CheckResult`); the

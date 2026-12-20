@@ -270,8 +270,11 @@ impl Config {
         out
     }
 
-    /// Find the schema override that applies to a given kind, if any.
-    pub fn schema_override_for(&self, kind: &str) -> Option<&SchemaOverride> {
+    /// The override block governing `kind`, if any: what the merged views
+    /// above read. Private to the config because it holds only the per-kind
+    /// half, and a reader that stopped here would enforce nothing a project
+    /// declares in the global `[schema]`.
+    pub(super) fn schema_override_for(&self, kind: &str) -> Option<&SchemaOverride> {
         self.schema
             .overrides
             .iter()

@@ -107,18 +107,19 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
         .collect();
 
     let body = if config.schema.overrides.is_empty() {
-        render_branch(config, &config.kinds.allowed)
+        render_branch(config, &config.kinds.allowed, None)
     } else {
         let mut branches: Vec<Value> = Vec::with_capacity(config.schema.overrides.len() + 1);
         for ov in &config.schema.overrides {
-            branches.push(render_branch(config, &ov.kinds));
+            let title = format!("kinds: {}", ov.kinds.join(", "));
+            branches.push(render_branch(config, &ov.kinds, Some(title)));
         }
         // Only emit the global branch when residual kinds exist; an
         // empty `enum: []` would match nothing yet still inflate the
         // schema. When residual is empty *and* there is exactly one
         // override, flatten further to avoid a one-element oneOf.
         if !global_residual_kinds.is_empty() {
-            branches.push(render_branch(config, &global_residual_kinds));
+            branches.push(render_branch(config, &global_residual_kinds, None));
         }
         if branches.len() == 1 {
             branches.remove(0)
@@ -137,7 +138,8 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
     }
 }
 
-/// Render one `oneOf` branch for `branch_kinds`. Everything the branch
+/// Render one `oneOf` branch for `branch_kinds`, titled where an override
+/// declares them. Everything the branch
 /// asserts — `required`, `types`, `enums` — is derived from the merged
 /// per-kind views (`required_for` / `types_for` / `enums_for`) via a
 /// representative kind, never from raw `schema.overrides`: the exported
@@ -147,12 +149,11 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
 /// kinds of a branch share one override by construction (a kind appears
 /// in at most one override; residual kinds in none), so any
 /// representative yields the branch's views.
-fn render_branch(config: &Config, branch_kinds: &[String]) -> Value {
+fn render_branch(config: &Config, branch_kinds: &[String], title: Option<String>) -> Value {
     let representative = branch_kinds
         .first()
         .expect("every schema branch covers at least one kind by construction");
     let required = config.required_for(representative);
-    let override_cfg = config.schema_override_for(representative);
 
     // Properties = built-ins + every key declared in types/enums.
     let mut properties: Map<String, Value> = Map::new();
@@ -273,11 +274,8 @@ fn render_branch(config: &Config, branch_kinds: &[String]) -> Value {
     let strict = matches!(config.schema.mode, crate::config::SchemaMode::Strict);
     node.insert("additionalProperties".into(), Value::Bool(!strict));
 
-    if let Some(ov) = override_cfg {
-        node.insert(
-            "title".into(),
-            Value::String(format!("kinds: {}", ov.kinds.join(", "))),
-        );
+    if let Some(title) = title {
+        node.insert("title".into(), Value::String(title));
     }
 
     Value::Object(node)
@@ -675,10 +673,7 @@ pub struct DiagnosticsManifest {
 /// and an unclassified cause `INTERNAL_ERROR`, two codes the enum also owns.
 /// An enum's variants are not enumerable without instances, so this list and
 /// the representatives in `diagnostics_manifest_matches_error_code_vocabulary`
-/// are both written by hand and that test proves only that the two agree. A
-/// new `Error` variant is forced by the compiler into `Error::code` and
-/// nowhere else — adding it here and there is the manual step, and a code
-/// missing from the published vocabulary is what skipping it costs.
+/// are both written by hand; that test holds them to each other and to the enum.
 const ERROR_CODES: &[&str] = &[
     "IO_ERROR",
     "PARSE_ERROR",
@@ -2543,14 +2538,37 @@ mod tests {
         use std::collections::BTreeSet;
         use std::path::PathBuf;
         let p = || PathBuf::from("x");
-        // One representative of every `Error` variant. The compiler forces
-        // a new variant to gain a `code` arm, but it cannot force it into
-        // this list or into `ERROR_CODES` — an enum's variants are not
-        // enumerable without instances. So both are maintained by hand and
-        // this test only proves they agree with *each other*: adding a
-        // variant means adding it in all three places, and a code missing
-        // from the published vocabulary is what this misses if you don't.
+        // No wildcard arm: a variant named here needs a representative below
+        // and its code in `ERROR_CODES`, and the assertion compares only those
+        // two.
+        fn known(error: &Error) {
+            match error {
+                Error::Io { .. }
+                | Error::Parse { .. }
+                | Error::FrontmatterAbsent(_)
+                | Error::Config(_)
+                | Error::ExternalRule { .. }
+                | Error::InvalidArgument(_)
+                | Error::Locked { .. }
+                | Error::Internal(_)
+                | Error::Cycle { .. }
+                | Error::DuplicateId { .. }
+                | Error::Transition { .. }
+                | Error::MissingNode { .. }
+                | Error::MissingGraph { .. }
+                | Error::GraphSchemaMismatch { .. }
+                | Error::WriteConflict(_)
+                | Error::StaleGraph { .. }
+                | Error::Exists(_)
+                | Error::OutsideRoot(_)
+                | Error::SymlinkTarget(_)
+                | Error::ContentViolations { .. }
+                | Error::VersionMismatch { .. }
+                | Error::Git { .. } => {}
+            }
+        }
         let variants: Vec<Error> = vec![
+            Error::FrontmatterAbsent(p()),
             Error::Io {
                 path: p(),
                 source: std::io::Error::other("x"),
@@ -2560,6 +2578,10 @@ mod tests {
                 source: ParseError::FrontmatterShape,
             },
             Error::Config("x".into()),
+            Error::ExternalRule {
+                rule: "x".into(),
+                reason: "y".into(),
+            },
             Error::InvalidArgument("x".into()),
             Error::Locked {
                 subject: "x".into(),
@@ -2608,6 +2630,7 @@ mod tests {
                 stderr: "y".into(),
             },
         ];
+        variants.iter().for_each(known);
         let produced: BTreeSet<&str> = variants.iter().map(|e| e.code()).collect();
 
         let manifest = export_diagnostics();

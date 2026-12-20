@@ -48,9 +48,8 @@ pub struct AnnotationSourceRef {
 }
 
 /// Knobs for [`find_annotations`]. Mixes predicates (`name`,
-/// `min_count`) with an enrichment request (`with_frontmatter`), so
-/// the project naming convention for this shape is `*Options` not
-/// `*Filter` — see `nodex-core/CLAUDE.md`. Construct with
+/// `min_count`) with an enrichment request (`with_frontmatter`), so it is
+/// an `*Options` rather than a `*Filter`, which only narrows. Construct with
 /// `..AnnotationOptions::default()` to specify only the knobs that
 /// differ from the no-op defaults.
 #[derive(Debug, Clone, Default)]

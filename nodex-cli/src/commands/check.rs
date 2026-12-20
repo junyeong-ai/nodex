@@ -394,6 +394,8 @@ fn resolve_staged_target(
     let files = checkout.hold(&tree)?;
     let mut config = nodex_core::Config::load(&files)?;
     args.baseline.apply_to(&mut config);
+    // Asked of the operator's tree, which is why this is not `load_project`:
+    // the checkout under `.git` is no work tree for a rule that needs one.
     nodex_core::preflight(&config, root)?;
     let outcome = nodex_core::builder::build_of_ref(
         &files,

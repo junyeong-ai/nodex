@@ -207,6 +207,10 @@ pub struct DriftHotspot {
 /// `type`; each variant carries exactly the data its human `message`
 /// renders from, so [`render_message`](Self::render_message) is a total
 /// function over the typed payload and never loses information.
+// What a finding is about goes in its variant, never only in `Violation::path`:
+// the write gates pair findings by these details, so two findings without a
+// node that differ in `path` alone cancel each other. (A plain comment: the doc
+// comment above is published in the envelope schema.)
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ViolationDetails {
@@ -535,12 +539,37 @@ impl std::fmt::Display for DocumentPart {
 }
 
 impl ViolationDetails {
+    /// Name the commit whose step broke a lock; a lock's finding without one
+    /// reads as about the uncommitted change.
     pub(crate) fn set_lock_commit(&mut self, value: Option<String>) {
         match self {
             Self::BodyImmutable { commit, .. }
             | Self::FrontmatterFieldImmutable { commit, .. }
             | Self::StatusImmutable { commit, .. } => *commit = value,
-            _ => {}
+            Self::ParseFailure { .. }
+            | Self::FieldParse { .. }
+            | Self::RequiredField { .. }
+            | Self::ForbiddenField { .. }
+            | Self::ExplicitField { .. }
+            | Self::FieldType { .. }
+            | Self::FieldEnum { .. }
+            | Self::UnknownField { .. }
+            | Self::CrossField { .. }
+            | Self::Orphan
+            | Self::StaleReview { .. }
+            | Self::GitDrift { .. }
+            | Self::GitDriftUnmeasurable { .. }
+            | Self::GitDriftHistoryIncomplete { .. }
+            | Self::FilenamePattern { .. }
+            | Self::SequentialNumbering { .. }
+            | Self::UniqueNumbering { .. }
+            | Self::BodyLine { .. }
+            | Self::External { .. }
+            | Self::StatusTransition { .. }
+            | Self::StatusEntry { .. }
+            | Self::Cycle { .. }
+            | Self::UnresolvedReference { .. }
+            | Self::SupersededReference { .. } => {}
         }
     }
 
@@ -999,11 +1028,8 @@ mod tests {
         );
     }
 
-    /// One of every variant, for the assertions below to run over. The count
-    /// beside it is the completeness guard — the same discipline
-    /// [`crate::warning::WarningCode::all`] uses, and the only one available:
-    /// a `match` forces a new variant to acquire *prose*, and nothing forces
-    /// that prose to be read by anything. Bump it with every variant.
+    /// One of every variant, for the assertions below to run over, complete
+    /// because the published schema enumerates the variants.
     fn one_of_every_variant() -> Vec<ViolationDetails> {
         use crate::config::{BodyImmutableMode, FieldType, ImmutableTrigger};
         vec![
@@ -1045,6 +1071,7 @@ mod tests {
                 when: "status=archived".to_string(),
                 require: "superseded_by".to_string(),
             },
+            ViolationDetails::Orphan,
             ViolationDetails::StaleReview {
                 days: Evidence(400),
                 threshold_days: 90,
@@ -1061,6 +1088,10 @@ mod tests {
             ViolationDetails::GitDriftUnmeasurable {
                 targets: vec!["src/gone.rs".to_string()],
                 reviewed: "2026-01-01".to_string(),
+            },
+            ViolationDetails::GitDriftHistoryIncomplete {
+                reason: Evidence("the clone is shallow".to_string()),
+                documents: Evidence(3),
             },
             ViolationDetails::FilenamePattern {
                 filename: Evidence("Bad Name.md".to_string()),
@@ -1082,6 +1113,23 @@ mod tests {
                 capture: "verb".to_string(),
                 value: Evidence("frobnicate".to_string()),
                 allowed: vec!["add".to_string()],
+            },
+            ViolationDetails::External {
+                message: Evidence("no Decision section".to_string()),
+                line: Evidence(Some(12)),
+                data: serde_json::Map::new(),
+            },
+            ViolationDetails::StatusTransition {
+                from: "active".to_string(),
+                to: "proposed".to_string(),
+                declared: vec!["superseded".to_string()],
+                commit: Some("abc1234".to_string()),
+            },
+            ViolationDetails::StatusEntry {
+                status: "active".to_string(),
+                initial: "proposed".to_string(),
+                commit: None,
+                from_kind: Some("guide".to_string()),
             },
             ViolationDetails::FrontmatterFieldImmutable {
                 commit: None,
@@ -1124,6 +1172,13 @@ mod tests {
                     id: "gone".to_string(),
                 })),
             },
+            ViolationDetails::SupersededReference {
+                relation: "references".to_string(),
+                target: "adr-1".to_string(),
+                location: Evidence("L1".to_string()),
+                current: Evidence(vec!["adr-2".to_string()]),
+                sources: Evidence(Vec::new()),
+            },
         ]
     }
 
@@ -1133,12 +1188,30 @@ mod tests {
     /// human is handed. Nothing about that fails to compile, and the values
     /// the message carries still arrive, so the assertion is on the rendered
     /// text. Every arm is checked rather than the one this was written for:
-    /// the arms are twenty-one separate literals maintained by hand, and
-    /// pinning one leaves the other twenty exactly as unguarded as it was.
+    /// the arms are separate literals maintained by hand, and pinning one
+    /// leaves the others exactly as unguarded as they were.
     #[test]
     fn every_message_reads_as_one_line_of_prose() {
         let samples = one_of_every_variant();
-        assert_eq!(samples.len(), 21, "one sample per variant — bump with each");
+        let schema = serde_json::to_value(schemars::schema_for!(ViolationDetails)).unwrap();
+        let declared: std::collections::BTreeSet<&str> = schema["oneOf"]
+            .as_array()
+            .expect("a tagged enum is a oneOf")
+            .iter()
+            .map(|branch| branch["properties"]["type"]["const"].as_str().unwrap())
+            .collect();
+        let sampled: Vec<serde_json::Value> = samples
+            .iter()
+            .map(|details| serde_json::to_value(details).unwrap()["type"].clone())
+            .collect();
+        assert_eq!(
+            sampled
+                .iter()
+                .map(|tag| tag.as_str().unwrap())
+                .collect::<std::collections::BTreeSet<_>>(),
+            declared,
+            "every variant has a sample"
+        );
 
         for details in samples {
             let message = details.render_message();

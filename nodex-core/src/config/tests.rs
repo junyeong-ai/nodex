@@ -3502,9 +3502,7 @@ fn validate_rejects_frontmatter_immutable_kinds_not_in_allowed() {
     // Mirror of `validate_rejects_body_line_unknown_kind` and
     // `validate_rejects_annotation_unknown_kind` — the same
     // typo-silently-matches-nothing failure mode lives on the
-    // frontmatter_immutable surface too; this negative test anchors
-    // the symmetric-guards discipline
-    // (`.claude/rules/config-driven.md`).
+    // frontmatter_immutable surface too.
     let mut c = Config::default();
     // Do *not* add "adr" to kinds.allowed — that's the bug.
     let mut block = frontmatter_immutable_block("lock", vec!["kind"]);

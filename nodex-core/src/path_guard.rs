@@ -470,8 +470,8 @@ impl Drop for Staged {
 
 /// Stage `content` beside `target` at a unique sibling temp path, ready to
 /// be renamed into place by [`Staged::commit`] — the private staging half of
-/// [`write_atomic_in_root`], which is the only public write primitive. A
-/// crash between the two leaves either the previous file intact or no file
+/// [`write_atomic_in_root`] and [`stage_in_root`], the public write
+/// primitives. A crash between the two leaves either the previous file intact or no file
 /// at all, never a half-written one.
 ///
 /// The temp name carries the process id and a per-call counter

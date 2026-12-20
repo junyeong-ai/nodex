@@ -613,11 +613,18 @@ pub struct RuleCoverage {
 /// list in `export.rs` to keep in sync.
 ///
 /// Adding a new built-in rule: implement this trait and push it in
-/// `rules_with_classification`, the list [`registered_rules`] returns; the
-/// whole procedure is `.claude/rules/adding-a-validation-rule.md`.
+/// `rules_with_classification`, the list [`registered_rules`] returns.
 pub trait Rule: Send + Sync {
     fn id(&self) -> &str;
     fn severity(&self) -> Severity;
+    /// Judge the pass `ctx` describes. A consumer of findings calls
+    /// [`Self::evaluate`]: what this returns carries [`Self::severity`],
+    /// not the severity the project placed the rule at.
+    ///
+    /// There is no error to return, because a rule that could not read what
+    /// it judges and answered [`RuleRun::clean`] would pass the gate on its
+    /// own failure. A reading that can fail is taken before any rule runs and
+    /// handed over on [`RuleContext`], as [`RuleContext::external`] is.
     fn check(&self, ctx: &RuleContext<'_>) -> RuleRun;
 
     /// The severity the project gives this rule: what `rules.severity` names,
@@ -678,12 +685,14 @@ pub trait Rule: Send + Sync {
     fn skip_reason(&self, _ctx: &RuleContext<'_>) -> String {
         String::new()
     }
-    /// Self-report whether this rule semantically requires a diff
-    /// context (`check --since <ref>`) to fire. Surfaced on the
-    /// rules manifest so downstream tooling (CI gates, PR-only
-    /// validators) can dispatch on this without hardcoding the list
-    /// of diff-aware rules. Default `false` for rules that operate on
-    /// a single graph snapshot.
+    /// Whether this rule judges against a before-state, [`RuleContext::since`].
+    ///
+    /// It decides enforcement as well as the manifest entry: a baseline is
+    /// resolved only where a registered rule answers `true`
+    /// (`Config::reads_a_baseline`), and `mutate::BaselineProbe::refusals`
+    /// asks only the rules that answer `true` here or to
+    /// [`Self::judges_steps`]. A rule that needs the diff and keeps the
+    /// default is skipped by a plain `check` and never asked by a write.
     fn diff_aware(&self) -> bool {
         false
     }
@@ -705,10 +714,14 @@ pub trait Rule: Send + Sync {
         false
     }
     /// Whether this rule judges [`RuleContext::steps`] — how records moved,
-    /// one commit at a time, in addition to any endpoint diff. Its history is git's rather
-    /// than `rules.immutable_baseline`'s: every step starts at a commit, so a
-    /// command reads the commits it needs whenever such a rule is registered,
-    /// and a baseline configured for the locks neither arms nor bounds it.
+    /// one commit at a time, in addition to any endpoint diff. Its history is
+    /// git's rather than `rules.immutable_baseline`'s: every step starts at a
+    /// commit, and a baseline configured for the locks neither arms nor bounds
+    /// it.
+    ///
+    /// A rule that is also [`Self::diff_aware`] needs an applicable baseline
+    /// before any step is read for it. One that must judge steps in a project
+    /// without a baseline leaves `diff_aware` at its default.
     fn judges_steps(&self, _config: &Config) -> bool {
         false
     }
@@ -716,16 +729,26 @@ pub trait Rule: Send + Sync {
     /// for — what `check --since` keeps. Default: the finding's document
     /// is a record the diff touched, and a finding attributed to no
     /// document is kept, being about the project rather than any slice
-    /// of it. A rule whose findings are decided by *other* documents'
+    /// of it.
+    ///
+    /// A lock keeps every finding, because each is drift from the lock's
+    /// baseline and the range that narrows the report is not that baseline.
+    /// A rule judging steps keeps every finding too: each is about a step
+    /// inside the range, a move the range went on to undo included, which
+    /// leaves nothing at the endpoints for the diff to have touched.
+    ///
+    /// A rule whose findings are decided by *other* documents'
     /// records overrides this with the locus its findings actually
     /// have, reading the graph through `ctx` where the locus is not on
     /// the finding; the diff cannot know which frame a rule reads a
     /// document in, so the question is put to the rule.
-    fn touched_by(&self, _ctx: &RuleContext<'_>, since: &Touched, violation: &Violation) -> bool {
-        violation
-            .node_id
-            .as_deref()
-            .is_none_or(|id| since.document(id))
+    fn touched_by(&self, ctx: &RuleContext<'_>, since: &Touched, violation: &Violation) -> bool {
+        self.is_lock()
+            || self.judges_steps(ctx.config)
+            || violation
+                .node_id
+                .as_deref()
+                .is_none_or(|id| since.document(id))
     }
     /// Where the rule comes from — built-in code or per-config-block
     /// instance. Default [`RuleSource::Builtin`]; per-block rules
@@ -903,9 +926,8 @@ pub(crate) fn test_ctx<'a>(graph: &'a Graph, config: &'a Config) -> RuleContext<
 /// either declined to run or ran, never both and never neither. Together
 /// they answer "was this gate complete?", which `violations` alone cannot
 /// — an empty violation list is what a thorough pass and a vacuous one
-/// both look like. Surfacing all three is what `.claude/rules/config-driven.md`
-/// asks for; a rule that passes over nothing is the silent-skip failure
-/// mode wearing a green result.
+/// both look like: a rule that passes over nothing is enforcement declared
+/// and absent, wearing a green result.
 #[derive(Debug, Clone, serde::Serialize, Default, JsonSchema)]
 pub struct CheckReport {
     pub violations: Vec<Violation>,
@@ -916,8 +938,7 @@ pub struct CheckReport {
 /// One pass of every registered rule against the supplied context.
 /// Rules that report themselves non-applicable (e.g. diff-aware rules
 /// invoked without `--since`) are surfaced in [`CheckReport::skipped_rules`]
-/// with their reason — silent non-fires are forbidden under
-/// `.claude/rules/config-driven.md`. Fails only where an external rule's
+/// with their reason, never silently. Fails only where an external rule's
 /// program could not answer ([`external`]).
 pub fn check(
     graph: &Graph,

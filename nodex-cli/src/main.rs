@@ -55,9 +55,7 @@ pub(crate) struct Cli {
 
 /// Top-level subcommand. Each variant is a single-argument forward to
 /// the matching `commands::<name>::run` — every command's CLI shape
-/// lives in its own file (`.claude/rules/adding-a-cli-command.md`:
-/// "main.rs never contains a command's CLI shape"), so this enum stays a
-/// thin dispatch table.
+/// lives in its own file, so this enum stays a thin dispatch table.
 #[derive(Subcommand)]
 enum Command {
     /// Create a nodex.toml in current directory
@@ -183,7 +181,18 @@ fn main() -> std::process::ExitCode {
         Command::Retarget(args) => (!args.dry_run).then_some(&args.baseline),
         Command::Migrate(args) => args.apply.then_some(&args.baseline),
         Command::Scaffold(args) => (!args.dry_run).then_some(&args.baseline),
-        _ => None,
+        // Named rather than `_`: a writer missing here would run unlocked.
+        Command::Init
+        | Command::Build(_)
+        | Command::Status
+        | Command::Classify(_)
+        | Command::Diff(_)
+        | Command::Impact(_)
+        | Command::History(_)
+        | Command::Query(_)
+        | Command::Check(_)
+        | Command::Report
+        | Command::Export { .. } => None,
     };
     let lock = writes_documents
         .map(|named| nodex_core::mutate::ProjectLock::acquire(&root, named.baseline.as_deref()))

@@ -69,8 +69,8 @@ impl std::fmt::Display for Lookup {
 ///
 /// Every variant maps to a single stable `code()` string, which is the
 /// only error surface CLI / IDE consumers should pattern-match on.
-/// Adding a variant requires extending `code()` — the compiler enforces
-/// it, so the JSON envelope contract cannot silently drift.
+/// The compiler holds a new variant to `code()`; the published vocabulary,
+/// `export::ERROR_CODES`, is a list it also joins.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("io error at {path}")]

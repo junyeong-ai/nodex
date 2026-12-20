@@ -27,13 +27,14 @@
 //! one, so the `rules.immutable_baseline` activation logic is resolved once
 //! per command instead of re-derived per handler.
 //!
-//! One mutation is routed around [`plan_file`] / [`write_plan`]: `rename`'s id
-//! anchor writes the document's inferred id into its frontmatter *before*
-//! `fs::rename`, because after the move the id it needs to preserve is already
-//! gone. It is still gated — the bytes it produces are what the seam proposes
-//! at the destination, so [`BaselineProbe::refusals`] judges them — and it
-//! writes through [`crate::path_guard::write_atomic_in_root`], which refuses a
-//! symlink target like every other write. What it rewrites is the whole
+//! One mutation is routed around [`plan_file`] / [`write_plan`]: the document
+//! `rename` moves. Its destination content, the inferred id anchored into the
+//! frontmatter, is staged before `fs::rename` and committed after it, so the
+//! source is moved unedited and a commit that fails leaves the moved file with
+//! its original bytes. It is still gated — the bytes it produces are what the
+//! seam proposes at the destination, so [`BaselineProbe::refusals`] judges
+//! them — and it stages through [`crate::path_guard::stage_in_root`], which
+//! refuses a symlink target like every other write. What it rewrites is the whole
 //! frontmatter block plus the file's line endings, since the anchor is decided
 //! on the canonicalised text; the one field it introduces is `id`, which
 //! `frontmatter_immutable` refuses to govern at load, so no lock is bypassed.
@@ -1561,7 +1562,9 @@ impl Introduced {
     ///
     /// Every gated write seam calls this, which is why the eviction channel lives
     /// here rather than in an accessor of its own — a report a handler has to
-    /// remember is one a handler can forget.
+    /// remember is one a handler can forget. `check --content` judges a proposal
+    /// without an [`Introduced`] and calls [`evicted`] itself, so a channel added
+    /// here is added there, or the gate passes what the write then warns about.
     pub fn advisories(&self) -> Vec<Warning> {
         self.violations
             .iter()

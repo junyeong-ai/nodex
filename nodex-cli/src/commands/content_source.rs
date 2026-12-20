@@ -11,7 +11,7 @@ use std::path::PathBuf;
 /// Read proposed content from `-` (stdin) or a file path. Failures are
 /// typed through [`nodex_core::error::Error::Io`] so the envelope
 /// classifier maps them to `IO_ERROR` — never the `INTERNAL_ERROR`
-/// catch-all (see `.claude/rules/json-output.md`).
+/// catch-all.
 pub(crate) fn read_content_source(source: &str) -> Result<String> {
     if source == "-" {
         let mut buf = String::new();

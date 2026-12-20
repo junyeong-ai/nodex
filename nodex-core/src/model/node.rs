@@ -58,9 +58,10 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// Source-code (or other out-of-graph) paths this document covers.
-    /// Each entry becomes an outgoing edge with relation `"covers"`;
-    /// the target stays [`crate::model::ResolvedTarget::Unresolved`]
-    /// by design because code paths sit outside the doc graph.
+    /// Each entry becomes an outgoing edge with relation `"covers"`. A code
+    /// path sits outside the doc graph, so its target stays
+    /// [`crate::model::ResolvedTarget::Unresolved`]; a path naming a document
+    /// resolves to it.
     /// Consumed by `GitDriftRule` (drift signal against covered code)
     /// and `nodex query covered-by` (reverse lookup).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -238,9 +239,10 @@ pub struct NodeMetadata {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     /// Source-code (or other out-of-graph) paths this document covers.
-    /// Each entry becomes an outgoing edge with relation `"covers"`;
-    /// the target stays [`crate::model::ResolvedTarget::Unresolved`]
-    /// by design because code paths sit outside the doc graph.
+    /// Each entry becomes an outgoing edge with relation `"covers"`. A code
+    /// path sits outside the doc graph, so its target stays
+    /// [`crate::model::ResolvedTarget::Unresolved`]; a path naming a document
+    /// resolves to it.
     /// Consumed by `GitDriftRule` (drift signal against covered code)
     /// and `nodex query covered-by` (reverse lookup).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

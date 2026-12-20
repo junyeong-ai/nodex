@@ -5687,7 +5687,7 @@ exit: 0
                 "type": "object"
               },
               "covers": {
-                "description": "Source-code (or other out-of-graph) paths this document covers.\nEach entry becomes an outgoing edge with relation `\"covers\"`;\nthe target stays [`crate::model::ResolvedTarget::Unresolved`]\nby design because code paths sit outside the doc graph.\nConsumed by `GitDriftRule` (drift signal against covered code)\nand `nodex query covered-by` (reverse lookup).",
+                "description": "Source-code (or other out-of-graph) paths this document covers.\nEach entry becomes an outgoing edge with relation `\"covers\"`. A code\npath sits outside the doc graph, so its target stays\n[`crate::model::ResolvedTarget::Unresolved`]; a path naming a document\nresolves to it.\nConsumed by `GitDriftRule` (drift signal against covered code)\nand `nodex query covered-by` (reverse lookup).",
                 "items": {
                   "type": "string"
                 },

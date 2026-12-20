@@ -33,9 +33,9 @@ pub(crate) fn trim_span(content: &str, start: usize, end: usize) -> Option<(usiz
 
 /// One markdown body line that is **not** inside a fenced or indented
 /// code block, surfaced with its 1-based line number. Returned by
-/// [`iter_body_lines`]; consumed by every body-level scanner (link
-/// extraction, body-line rules, annotation queries) so each surface
-/// applies the same fence-aware filter without re-implementing it.
+/// [`iter_body_lines`] to the line-oriented scanners, annotations and
+/// body-line matches; link extraction works on spans and filters them by
+/// `ProtectedSurfaces`.
 #[derive(Debug, Clone)]
 pub struct BodyLine<'a> {
     pub number: usize,

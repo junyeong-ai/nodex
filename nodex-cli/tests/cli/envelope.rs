@@ -2,7 +2,7 @@
 //! and exit statuses.
 
 use crate::support::{
-    git_runner, init_project, nodex, run_envelope, scratch, warning_msg, write_doc,
+    envelope_of, git_runner, init_project, nodex, run_envelope, scratch, warning_msg, write_doc,
 };
 use serde_json::Value;
 use std::fs;
@@ -356,7 +356,9 @@ fn every_command_real_output_conforms_to_its_per_command_schema() {
     // what let `export.enums` publish `per_kind` as required while serde
     // omitted it — a typed client codegen'd from the schema would reject
     // valid output. Driving every command's REAL output through its own
-    // schema closes the whole drift class, present and future.
+    // schema closes the whole drift class, present and future. The envelope
+    // around it has a schema of its own, written by hand, so each response is
+    // held to that one too.
     let tmp = scratch();
     let root = tmp.path();
     let git = git_runner(root);
@@ -428,8 +430,19 @@ fn every_command_real_output_conforms_to_its_per_command_schema() {
     // export.config / export.commands) is a hard failure, not a silent
     // skip.
     let validated = std::cell::RefCell::new(std::collections::BTreeSet::<String>::new());
-    let validate = |key: &str, data: &Value| {
+    let envelope_validator =
+        jsonschema::draft202012::new(schemas.pointer("/data/envelope").expect("envelope schema"))
+            .expect("the envelope schema compiles");
+    let conforms = |what: &str, envelope: &Value| {
+        assert!(
+            envelope_validator.is_valid(envelope),
+            "{what}: real envelope rejected by the published envelope schema: {envelope}"
+        );
+    };
+    let validate = |key: &str, envelope: &Value| {
         validated.borrow_mut().insert(key.to_string());
+        conforms(key, envelope);
+        let data = envelope.get("data").expect("data");
         let schema = per_command
             .get(key)
             .unwrap_or_else(|| panic!("no per_command schema for {key}"));
@@ -500,28 +513,33 @@ fn every_command_real_output_conforms_to_its_per_command_schema() {
     ];
     for (key, args) in &read_cases {
         let env = run_envelope(nodex(root).args(args));
-        validate(key, env.get("data").expect("data"));
+        validate(key, &env);
     }
 
     // Mutating commands, each validated on its own result envelope. Run
     // after the reads; order so each succeeds against the prior state.
     let lc_set =
         run_envelope(nodex(root).args(["lifecycle", "set", "--status", "active", "orphan"]));
-    validate("lifecycle.set", lc_set.get("data").unwrap());
+    validate("lifecycle.set", &lc_set);
     let lc_review = run_envelope(nodex(root).args(["lifecycle", "review", "new"]));
-    validate("lifecycle.review", lc_review.get("data").unwrap());
+    validate("lifecycle.review", &lc_review);
     let lc_sup =
         run_envelope(nodex(root).args(["lifecycle", "supersede", "--to", "new", "orphan"]));
-    validate("lifecycle.supersede", lc_sup.get("data").unwrap());
+    validate("lifecycle.supersede", &lc_sup);
     let ren = run_envelope(nodex(root).args(["rename", "docs/impl.md", "docs/impl2.md"]));
-    validate("rename", ren.get("data").unwrap());
+    validate("rename", &ren);
     let ret = run_envelope(nodex(root).args(["retarget", "spec", "new"]));
-    validate("retarget", ret.get("data").unwrap());
+    validate("retarget", &ret);
+
+    conforms(
+        "an error",
+        &envelope_of(nodex(root).args(["query", "node", "absent"])),
+    );
 
     // init writes nodex.toml, so run it in a fresh empty directory.
     let tmp2 = scratch();
     let init = run_envelope(nodex(tmp2.path()).arg("init"));
-    validate("init", init.get("data").unwrap());
+    validate("init", &init);
 
     // Bijection: every registered per_command schema has a real-output
     // conformance case here, and vice versa. A new leaf that ships a

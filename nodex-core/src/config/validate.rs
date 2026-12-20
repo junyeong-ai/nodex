@@ -391,8 +391,7 @@ impl Config {
     /// A list is a hand-maintained duplicate of [`crate::rules::Rule::diff_aware`],
     /// and the family that forgets to join it is one whose configured
     /// baseline never arms it: it declines into `skipped_rules` on a plain
-    /// `check` while the config says it is on, which is the silent non-fire
-    /// `.claude/rules/config-driven.md` forbids. Derived, a new diff-aware
+    /// `check` while the config says it is on. Derived, a new diff-aware
     /// rule is covered by declaring itself one.
     pub fn reads_a_baseline(&self) -> bool {
         crate::rules::registered_rules(self)
@@ -834,8 +833,8 @@ impl Config {
                 }
                 // The `when` value(s) must be values the field can actually
                 // hold, or the predicate is accepted at load yet never fires
-                // — the silent runtime skip `.claude/rules/config-driven.md`
-                // forbids. This is the value half of the same intent
+                // — a value the runtime would silently ignore. This is the
+                // value half of the same intent
                 // `parse_when` already enforces structurally (it rejects
                 // `==` / leading `=` typos).
                 ensure_predicate_values_match_field(&predicate, &types, &predicate_enums, &ctx)?;
@@ -2399,8 +2398,8 @@ impl Config {
     }
 
     /// Validate one rule block's `kinds` filter against
-    /// [`KindsConfig::allowed`]. Centralised so every rule family
-    /// rejects an out-of-vocabulary kind with the same message shape.
+    /// [`KindsConfig::allowed`]. Called for every family that carries one: a
+    /// misspelt kind would otherwise load and guard nothing.
     fn validate_kinds(&self, ctx: &str, kinds: &[String]) -> Result<()> {
         for kind in kinds {
             if !self.kinds.allowed.iter().any(|k| k == kind) {

@@ -2,8 +2,8 @@
 //! `check` and at every write seam.
 
 use crate::support::{
-    git_runner, judged, nodex, run_envelope, run_json, scratch, snapshot_lock_project, warning_msg,
-    write_doc,
+    envelope_of, git_runner, judged, nodex, run_envelope, run_json, scratch, snapshot_lock_project,
+    warning_msg, write_doc,
 };
 use assert_cmd::Command;
 use serde_json::Value;
@@ -1192,9 +1192,8 @@ fn check_since_fires_body_immutable_on_body_only_edit() {
     // violation under `check --since`. The CLI's changed-id set is
     // built from every `GraphDiff` variant that names a node id; if
     // `body_changes` is omitted from that set, the post-filter strips
-    // the rule's legitimate violations and we get a silent skip —
-    // exactly the failure mode `.claude/rules/config-driven.md`
-    // forbids. This test exercises the body-only path end-to-end.
+    // the rule's legitimate violations and we get a silent skip.
+    // This test exercises the body-only path end-to-end.
     let tmp = scratch();
     let root = tmp.path();
 
@@ -2410,6 +2409,51 @@ fn range_lock_detects_acceptance_followed_by_edit_and_revert() {
             "{envelope}"
         );
     }
+}
+
+/// A lock's finding is drift from its baseline, not from the range narrowing
+/// the report, so a range that never touched the record still reports it.
+#[test]
+fn a_range_reports_the_lock_drift_it_did_not_make() {
+    let tmp = scratch();
+    let root = tmp.path();
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [rules]\nimmutable_baseline = \"sealed\"\nimmutable_history = \"snapshot\"\n\
+         [[rules.body_immutable]]\nname = \"body\"\nmode = \"frozen\"\ntrigger = \"creation\"\n\
+         [[rules.frontmatter_immutable]]\nname = \"owner\"\nfields = [\"owner\"]\ntrigger = \"creation\"\n",
+    )
+    .unwrap();
+    let git = git_runner(root);
+    write_doc(
+        root,
+        "docs/a.md",
+        "---\nid: a\nowner: kim\n---\n# A\nSealed.\n",
+    );
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "sealed"]);
+    git(&["tag", "sealed"]);
+    write_doc(
+        root,
+        "docs/a.md",
+        "---\nid: a\nowner: lee\n---\n# A\nEdited.\n",
+    );
+    git(&["commit", "-qam", "drift"]);
+
+    let envelope = envelope_of(nodex(root).args(["check", "--since", "HEAD"]));
+    let found: std::collections::BTreeSet<&str> = envelope["data"]["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["rule_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        found,
+        ["body_immutable/body", "frontmatter_immutable/owner"].into(),
+        "{envelope}"
+    );
 }
 
 #[test]

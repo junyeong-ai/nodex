@@ -330,15 +330,22 @@ mod tests {
         let g = graph_with(
             vec![
                 node("live", "generic", "active"),
+                node("cited", "generic", "active"),
                 node("retired", "generic", "archived"),
             ],
-            vec![],
+            vec![Edge {
+                references: Vec::new(),
+                source: "retired".into(),
+                target: ResolvedTarget::resolved("cited"),
+                relation: "references".into(),
+                location: "L1".into(),
+            }],
         );
         let outcome = find_orphans(&g, &config, today);
         let ids: Vec<&str> = outcome.entries.iter().map(|o| o.node.id.as_str()).collect();
-        assert_eq!(ids, vec!["live"]);
+        assert_eq!(ids, vec!["live"], "a retired document's citation counts");
         assert_eq!(
-            outcome.subjects, 1,
+            outcome.subjects, 2,
             "the retired document is not a subject it could pass or fail"
         );
     }

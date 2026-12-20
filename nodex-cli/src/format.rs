@@ -59,6 +59,10 @@ pub fn emit_write<T: Serialize>(
     print_json(&Envelope::with_warnings(data, warnings), pretty);
 }
 
+/// [`emit_write`] for a command that writes several documents: exits 2 when
+/// any write failed, with the result still on stdout. The handler returns this
+/// code to `main`; a batch emitted through [`emit_write`] would list its
+/// `failures` and exit 0.
 pub fn emit_batch_write<T: Serialize>(
     data: &T,
     failures: &[nodex_core::FileWriteFailure],

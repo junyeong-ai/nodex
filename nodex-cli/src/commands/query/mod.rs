@@ -307,6 +307,10 @@ impl QueryContext<'_> {
         Ok(snapshot)
     }
 
+    /// How every snapshot query answers: `format::emit_read_with` plus the
+    /// envelope's `snapshot`, which says what was verified and how many
+    /// documents no answer holds because they did not parse. A leaf emitting
+    /// through `format` directly drops it.
     fn emit_read_with<T: serde::Serialize>(
         &self,
         data: T,

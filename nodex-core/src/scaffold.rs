@@ -97,8 +97,8 @@ const RESERVED_FIELD_KEYS: &[&str] = &["id", "title", "kind", "status"];
 /// refused when the project's own `check` would flag the rewrite.
 ///
 /// Returns `(result, warnings)` so the caller can surface warnings at
-/// the JSON-envelope level (`json-output.md`'s `{ ok, data, warnings }`
-/// contract) without fishing them out of `data`.
+/// the JSON-envelope level (`{ ok, data, warnings }`) without fishing them
+/// out of `data`.
 pub fn scaffold(
     root: &Path,
     spec: ScaffoldSpec,
@@ -583,9 +583,7 @@ fn sequence_maximum(graph: &Graph, matcher: &globset::GlobMatcher, pattern: &str
 /// declared for `kind`. Shared between `scaffold` (creating a new
 /// file, where `fields` carries the caller's supplied pairs) and
 /// `migrate` (injecting frontmatter into a bare file, `fields = &[]`)
-/// so both paths produce documents that pass `check` immediately — the
-/// self-consistency invariant codified in
-/// `.claude/rules/config-driven.md`.
+/// so both paths produce documents that pass `check` immediately.
 ///
 /// Supplied `fields` render right after the four identity lines and
 /// enter `seen` before the defaults and the cross_field fixpoint, so a
@@ -726,15 +724,8 @@ fn render_document(
 }
 
 fn default_for_field(field: &str, kind: &str, config: &Config, today: &str) -> String {
-    // Use the merged (global + override) views so a project declaring
-    // `types` / `enums` at the top-level `[schema]` — with no per-kind
-    // override — still gets a type-/enum-valid default here. Reading
-    // only from `schema_override_for(kind)` missed that case and let
-    // scaffold write `priority: ""` against a global
-    // `types = { priority = "integer" }`, which immediately failed
-    // `FieldTypeRule`. `enums_for` and `types_for` are the same views
-    // the rules themselves consume, so scaffold's defaults and
-    // check's expectations cannot drift.
+    // The merged (global + override) views, the ones the rules consume, so
+    // scaffold's defaults and check's expectations cannot drift.
     // Every arm here returns a *rendered* YAML scalar, because the caller
     // interpolates it straight into a frontmatter line. An enum value is the
     // one arm whose text comes from the project rather than from this

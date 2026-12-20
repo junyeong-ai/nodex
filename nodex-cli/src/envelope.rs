@@ -1,8 +1,7 @@
 //! The one JSON envelope encoder shared by every bin target in this
 //! crate: the `nodex` binary consumes it through `format`, and the
 //! `contract-gate` binary includes the same file via `#[path]` — one
-//! stable error-envelope contract, one encoder
-//! (`.claude/rules/json-output.md`).
+//! stable error-envelope contract, one encoder.
 
 use serde::Serialize;
 use std::io::Write;

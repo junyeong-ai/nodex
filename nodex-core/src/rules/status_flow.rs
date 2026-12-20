@@ -41,7 +41,6 @@ use super::{
 };
 use crate::ancestry::{Position, Priors, Step};
 use crate::config::StatusFlowConfig;
-use crate::diff::Touched;
 use crate::model::{Graph, kind_allowed};
 
 /// Every record the flow governs in each step's snapshot, with the positions
@@ -158,13 +157,6 @@ impl Rule for StatusTransitionRule {
         skip_reason(ctx)
     }
 
-    /// Every finding is a step inside the range the run was asked about,
-    /// including a move the range went on to undo, which leaves nothing at
-    /// the endpoints for the diff to have touched.
-    fn touched_by(&self, _ctx: &RuleContext<'_>, _since: &Touched, _violation: &Violation) -> bool {
-        true
-    }
-
     fn subject_unit(&self) -> SubjectUnit {
         SubjectUnit::Nodes
     }
@@ -272,12 +264,6 @@ impl Rule for StatusEntryRule {
 
     fn skip_reason(&self, ctx: &RuleContext<'_>) -> String {
         skip_reason(ctx)
-    }
-
-    /// Every finding is a step inside the range the run was asked about,
-    /// including an entry a later step removed again.
-    fn touched_by(&self, _ctx: &RuleContext<'_>, _since: &Touched, _violation: &Violation) -> bool {
-        true
     }
 
     fn subject_unit(&self) -> SubjectUnit {

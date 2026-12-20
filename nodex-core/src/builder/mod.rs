@@ -265,9 +265,12 @@ pub fn build_of_ref(
 
 /// Hash of the graph-shaping config surface, recorded as
 /// [`GraphMeta::config_hash`] on every built snapshot: SHA-256 over the
-/// binary version plus the two compiler-enforced projections that
-/// determine graph content — [`parser::ParseConfig`] (parse surface)
-/// and [`scanner::ScanConfig`] (membership surface). Config that only
+/// binary version, the two compiler-enforced projections that determine
+/// graph content — [`parser::ParseConfig`] (parse surface) and
+/// [`scanner::ScanConfig`] (membership surface) — and the `kinds` filters
+/// applied where annotations and body-line matches are materialised. A filter
+/// applied there is added here by hand: left out, a snapshot built under the
+/// old one reads as current. Config that only
 /// steers validation or query ranking never perturbs it, so retuning
 /// `similarity` / `detection` / `schema` can never flag a
 /// snapshot stale. The version salt mirrors the cache policy: a binary
@@ -2011,6 +2014,18 @@ mod tests {
         }];
         base.statuses.allowed = vec!["active".into(), "archived".into()];
         base.statuses.terminal = vec!["archived".into()];
+        base.annotations = vec![crate::config::AnnotationConfig {
+            name: "todo".into(),
+            pattern: r"\[TODO: (?P<task>[^\]]+)\]".into(),
+            key: "task".into(),
+            kinds: vec![],
+        }];
+        base.rules.body_line = vec![crate::config::BodyLineRuleConfig {
+            name: "gate".into(),
+            pattern: r"^- (?P<gate>[a-z]+)".into(),
+            kinds: vec![],
+            enums: [("gate".to_string(), vec!["ship".to_string()])].into(),
+        }];
         let hash = graph_config_hash(&base);
 
         for (what, mutate) in [
@@ -2088,6 +2103,14 @@ mod tests {
             (
                 "the output directory",
                 Box::new(|c: &mut Config| c.output.dir = "_other".into()),
+            ),
+            (
+                "the kinds an annotation is materialised for",
+                Box::new(|c: &mut Config| c.annotations[0].kinds = vec!["spec".into()]),
+            ),
+            (
+                "the kinds a body-line match is materialised for",
+                Box::new(|c: &mut Config| c.rules.body_line[0].kinds = vec!["spec".into()]),
             ),
             (
                 "a kind rule's glob",

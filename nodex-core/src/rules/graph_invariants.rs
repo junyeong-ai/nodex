@@ -346,6 +346,33 @@ mod tests {
         }
     }
 
+    /// A retired document's links are still evidence: terminal status decides
+    /// which documents a detector asks something of, never which edges count.
+    #[test]
+    fn a_cycle_through_a_retired_document_is_a_cycle() {
+        let mut nodes = indexmap::IndexMap::new();
+        nodes.insert("live".to_string(), make_node("live"));
+        nodes.insert(
+            "retired".to_string(),
+            Node {
+                status: Status::new("archived"),
+                ..make_node("retired")
+            },
+        );
+        let graph = Graph::new(
+            nodes,
+            vec![
+                implements_edge("live", "retired"),
+                implements_edge("retired", "live"),
+            ],
+            vec![],
+            vec![],
+            vec![],
+            crate::model::GraphMeta::default(),
+        );
+        assert_eq!(cycle_violations(&graph).len(), 2);
+    }
+
     /// The gate answers for exactly the documents an edit newly catches.
     ///
     /// This is the invariant the rule exists to serve, and the one it has

@@ -375,6 +375,10 @@ impl Repository {
     /// and work tree are named outright, so neither discovery nor the
     /// environment participates. Paths passed to it are work-tree
     /// relative — [`tracked_path`](Self::tracked_path) writes them.
+    ///
+    /// Reads go through plumbing. Porcelain that refreshes the index
+    /// (`status`, `diff`) takes the operator's index lock, which a `git commit`
+    /// running beside this process needs.
     pub fn command(&self) -> Command {
         let mut git = scoped(self.cleared, &self.work_tree);
         git.arg("--git-dir")

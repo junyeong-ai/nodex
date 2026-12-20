@@ -13,9 +13,9 @@ use crate::config::{Config, NamingRuleConfig};
 /// The first `rules.naming` entry `rel_path` violates — its glob matches
 /// the path but the filename fails the pattern — or `None` when the path
 /// satisfies every naming rule. The graph-wide [`FilenamePatternRule`]
-/// and the write seams (`scaffold`, `rename`) consult the SAME match
-/// predicate, so a tool never writes a file its own `filename_pattern`
-/// rule would flag.
+/// and `scaffold` consult the SAME match predicate, so a tool never names a
+/// file its own `filename_pattern` rule would flag; `rename` is gated by the
+/// rule itself.
 pub fn first_filename_violation<'a>(
     config: &'a Config,
     rel_path: &Path,
@@ -53,8 +53,7 @@ pub(crate) fn leading_digits_re() -> Regex {
 /// its leading digits exceed `u64`. The single definition of "what is the
 /// number", shared by [`SequentialNumberingRule`] / [`UniqueNumberingRule`]
 /// and `scaffold::sequence_maximum`, so a scaffolded file can never land a number
-/// its own `check` would then flag — the write/check self-consistency
-/// `.claude/rules/config-driven.md` mandates. The `pattern` matches the file
+/// its own `check` would then flag. The `pattern` matches the file
 /// name (it carries the extension); the digit run is read from the stem.
 pub(crate) fn numbering_sequence(
     path: &Path,

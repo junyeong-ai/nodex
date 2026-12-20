@@ -8,8 +8,7 @@
 //! Pure graph consumer — no filesystem access at check time. The
 //! match extraction is owned by `parser::body::extract_body_line_matches`
 //! and lives on the graph as [`crate::model::BodyLineMatch`] records,
-//! symmetric with annotations. This keeps every check-time rule a
-//! pure function of `(graph, config)`.
+//! symmetric with annotations.
 
 use serde_json::{Map, Value, json};
 

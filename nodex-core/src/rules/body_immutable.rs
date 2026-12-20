@@ -4,7 +4,7 @@
 //! against, supplied by `--since <ref>` or, by default,
 //! `rules.immutable_baseline`. Without one the rule reports itself as
 //! non-applicable via [`Rule::is_applicable`] rather than silently
-//! passing — `.claude/rules/config-driven.md` ("No silent runtime skips").
+//! passing.
 //!
 //! Two modes:
 //!
@@ -135,15 +135,6 @@ impl Rule for BodyImmutableRule {
 
     fn judges_steps(&self, config: &crate::config::Config) -> bool {
         config.rules.immutable_history == crate::config::ImmutableHistory::Steps
-    }
-
-    fn touched_by(
-        &self,
-        _ctx: &RuleContext<'_>,
-        _since: &crate::diff::Touched,
-        _violation: &Violation,
-    ) -> bool {
-        true
     }
 
     fn is_applicable(&self, ctx: &RuleContext<'_>) -> bool {
