@@ -9,7 +9,7 @@ description: >-
   ADR supersession or broken document links.
 allowed-tools: Bash(nodex *)
 metadata:
-  version: 0.69.3
+  version: 0.69.4
 ---
 
 # nodex
