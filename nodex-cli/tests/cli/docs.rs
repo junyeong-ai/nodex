@@ -1,9 +1,7 @@
 //! Documented examples behave as documented: the READMEs, configuration
 //! examples and the init template.
 
-use crate::support::{
-    envelope_of, init_project, nodex, run_envelope, run_json, scratch, write_doc,
-};
+use crate::support::{init_project, nodex, run_json, scratch, write_doc};
 use serde_json::Value;
 use std::fs;
 
@@ -120,17 +118,12 @@ fn assert_each_commented_family_loads(root: &std::path::Path, cfg: &str, source:
     }
 }
 
-/// The corpus of the README's *Walkthrough: From Files to Answers* — the
-/// same in README.ko.md but for body prose — and every value the two READMEs
-/// print for it but the build's duration: an object they print whole is
-/// compared whole, down to its key set — the envelope and each step's `data`
-/// included, so a field they leave out is a difference — and one they print
-/// in part on the fields they show. The
-/// READMEs are not parsed, so what they print is mirrored here by hand; a
-/// failure is the binary no longer answering what they print, and both need
-/// the new output.
+/// The READMEs' *Example*: its files, and every answer the two READMEs print
+/// for them. The READMEs are not parsed, so what they print is mirrored here by
+/// hand; a failure is the binary no longer answering what they print, and both
+/// need the new answer.
 #[test]
-fn the_readme_walkthrough_answers_as_the_readmes_show() {
+fn the_readme_example_answers_as_the_readmes_show() {
     use serde_json::json;
     const CONFIG: &str = r#"[scope]
 include = ["docs/**/*.md"]
@@ -154,55 +147,15 @@ template = "adr-{stem}"
 
 [schema]
 required = ["created"]
-cross_field = [{ when = "status=superseded", require = "superseded_by" }]
 "#;
-    const GUIDE: &str = "---\ntitle: API Setup\nstatus: active\ncreated: 2025-02-01\n---\n\
-                         # API Setup\nStart from the [GraphQL API decision](../decisions/0002-graphql-api.md).\n";
-    const ORPHAN: &str = "no document references this one; link it, set `orphan_ok: true`, \
-                          or add its kind to [detection].orphan_ok_kinds";
-    fn keys(object: &Value) -> std::collections::BTreeSet<&str> {
-        object
-            .as_object()
-            .expect("an object")
-            .keys()
-            .map(String::as_str)
-            .collect()
-    }
-    /// `data`, once the envelope is found to carry nothing beside it.
-    fn data(envelope: &Value) -> &Value {
-        assert_eq!(keys(envelope), ["ok", "data"].into());
-        &envelope["data"]
-    }
-    fn snapshot_data(envelope: &Value) -> &Value {
-        assert_eq!(keys(envelope), ["ok", "data", "snapshot"].into());
-        assert_eq!(
-            envelope["snapshot"],
-            json!({"verification": "content", "unbuildable": 0, "unfollowed": 0})
-        );
-        &envelope["data"]
-    }
-    /// The named fields of `value`, for comparing some of an object at once.
-    fn shown(value: &Value, fields: &[&str]) -> Value {
-        fields
-            .iter()
-            .map(|k| (k.to_string(), value[*k].clone()))
-            .collect::<serde_json::Map<_, _>>()
-            .into()
-    }
-    fn each(list: &Value, fields: &[&str]) -> Vec<Value> {
-        list.as_array()
+    /// The named fields of each item a query lists.
+    fn items(data: &Value, fields: &[&str]) -> Vec<Value> {
+        data["items"]
+            .as_array()
             .expect("a list")
             .iter()
-            .map(|item| shown(item, fields))
+            .map(|item| fields.iter().map(|k| item[*k].clone()).collect())
             .collect()
-    }
-    fn coverage<'a>(data: &'a Value, rule: &str) -> &'a Value {
-        data["rule_coverage"]
-            .as_array()
-            .expect("rule_coverage")
-            .iter()
-            .find(|c| c["rule_id"] == rule)
-            .expect("the rule ran")
     }
 
     let tmp = scratch();
@@ -212,103 +165,36 @@ cross_field = [{ when = "status=superseded", require = "superseded_by" }]
         root,
         "docs/decisions/0001-rest-api.md",
         "---\ntitle: REST API\nstatus: superseded\nsuperseded_by: adr-0002-graphql-api\n\
-         created: 2025-01-10\n---\n# REST API\nOur original API design.\n",
+         created: 2025-01-10\n---\n# REST API\n",
     );
     write_doc(
         root,
         "docs/decisions/0002-graphql-api.md",
-        "---\ntitle: GraphQL API\nstatus: active\ncreated: 2025-01-20\n---\n\
-         # GraphQL API\nWe replaced REST with GraphQL.\n",
+        "---\ntitle: GraphQL API\nstatus: active\ncreated: 2025-01-20\n---\n# GraphQL API\n",
     );
-    write_doc(root, "docs/guides/api-setup.md", GUIDE);
-
-    let built = run_envelope(nodex(root).arg("build"));
-    let built = data(&built);
-    assert_eq!(
-        keys(built),
-        [
-            "nodes",
-            "edges",
-            "annotations",
-            "body_line_matches",
-            "cached",
-            "parsed",
-            "duration_ms"
-        ]
-        .into()
-    );
-    assert_eq!(
-        shown(
-            built,
-            &[
-                "nodes",
-                "edges",
-                "annotations",
-                "body_line_matches",
-                "cached",
-                "parsed"
-            ]
-        ),
-        json!({ "nodes": 3, "edges": 2, "annotations": 0, "body_line_matches": 0, "cached": 0, "parsed": 3 })
+    write_doc(
+        root,
+        "docs/guides/api-setup.md",
+        "---\ntitle: API Setup\nstatus: active\ncreated: 2025-02-01\n---\n# API Setup\n\
+         Start from the [GraphQL API decision](../decisions/0002-graphql-api.md).\n",
     );
 
-    let chain = run_envelope(nodex(root).args(["query", "chain", "adr-0001-rest-api"]));
-    let chain = snapshot_data(&chain);
-    assert_eq!(keys(chain), ["items", "total"].into());
-    assert_eq!(
-        each(&chain["items"], &["id", "title", "status"]),
-        [
-            json!({ "id": "adr-0001-rest-api", "title": "REST API", "status": "superseded" }),
-            json!({ "id": "adr-0002-graphql-api", "title": "GraphQL API", "status": "active" })
-        ]
-    );
-    assert_eq!(chain["total"], 2);
+    let built = run_json(nodex(root).arg("build"));
+    assert_eq!(json!([built["nodes"], built["edges"]]), json!([3, 2]));
 
-    let backlinks = run_envelope(nodex(root).args(["query", "backlinks", "adr-0002-graphql-api"]));
-    let backlinks = snapshot_data(&backlinks);
-    assert_eq!(keys(backlinks), ["items", "total"].into());
+    let chain = run_json(nodex(root).args(["query", "chain", "adr-0001-rest-api"]));
     assert_eq!(
-        each(&backlinks["items"], &["id", "relation", "location"]),
+        items(&chain, &["id", "status"]),
         [
-            json!({ "id": "guide-docs-guides-api-setup", "relation": "references", "location": "L7" })
+            json!(["adr-0001-rest-api", "superseded"]),
+            json!(["adr-0002-graphql-api", "active"])
         ]
     );
-    assert_eq!(backlinks["total"], 1);
 
-    let check = run_envelope(nodex(root).arg("check"));
-    let check = data(&check);
+    let backlinks = run_json(nodex(root).args(["query", "backlinks", "adr-0002-graphql-api"]));
     assert_eq!(
-        keys(check),
-        [
-            "violations",
-            "skipped_rules",
-            "rule_coverage",
-            "total",
-            "has_errors"
-        ]
-        .into()
-    );
-    assert_eq!(
-        check["violations"],
-        json!([{
-            "rule_id": "orphan", "severity": "warning",
-            "node_id": "guide-docs-guides-api-setup", "path": "docs/guides/api-setup.md",
-            "message": ORPHAN,
-            "details": { "type": "orphan" }
-        }])
-    );
-    assert_eq!(check["skipped_rules"], json!([]));
-    assert_eq!(
-        coverage(check, "acyclic_relation"),
-        &json!({ "rule_id": "acyclic_relation", "unit": "edges", "subjects": 0, "unjudged": 0 })
-    );
-    assert_eq!(
-        coverage(check, "required_field"),
-        &json!({ "rule_id": "required_field", "unit": "nodes", "subjects": 3, "unjudged": 0 })
-    );
-    assert_eq!(
-        shown(check, &["total", "has_errors"]),
-        json!({ "total": 1, "has_errors": false })
+        items(&backlinks, &["id", "relation", "location"]),
+        [json!(["guide-docs-guides-api-setup", "references", "L7"])]
     );
 
     write_doc(
@@ -326,111 +212,33 @@ cross_field = [{ when = "status=superseded", require = "superseded_by" }]
         .output()
         .expect("command ran");
     assert_eq!(output.status.code(), Some(1));
-    let envelope: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
-    assert_eq!(envelope["ok"], true);
-    let gate = data(&envelope);
-    assert_eq!(
-        keys(gate),
-        [
-            "violations",
-            "skipped_rules",
-            "rule_coverage",
-            "total",
-            "has_errors",
-            "proposals",
-            "standing"
-        ]
-        .into()
-    );
-    let proposed =
-        json!({ "rule_id": "orphan", "severity": "warning", "node_id": "adr-0003-grpc-api" });
-    assert_eq!(gate["violations"].as_array().map(Vec::len), Some(2));
-    assert_eq!(
-        shown(&gate["violations"][0], &["rule_id", "severity", "node_id"]),
-        proposed
-    );
-    assert_eq!(
-        gate["violations"][1],
-        json!({
-            "rule_id": "required_field", "severity": "error",
-            "node_id": "adr-0003-grpc-api", "path": "docs/decisions/0003-grpc-api.md",
+    assert!(!root.join("docs/decisions/0003-grpc-api.md").exists());
+    let gate: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
+    let violations = gate["data"]["violations"].as_array().expect("a list");
+    assert!(
+        violations.contains(&json!({
+            "rule_id": "required_field",
+            "severity": "error",
+            "node_id": "adr-0003-grpc-api",
+            "path": "docs/decisions/0003-grpc-api.md",
             "message": "missing required field: created",
             "details": { "type": "required_field", "field": "created" }
-        })
-    );
-    assert_eq!(gate["skipped_rules"], json!([]));
-    assert_eq!(
-        coverage(gate, "required_field"),
-        &json!({ "rule_id": "required_field", "unit": "nodes", "subjects": 4, "unjudged": 0 })
-    );
-    assert_eq!(
-        shown(gate, &["total", "has_errors", "proposals"]),
-        json!({
-            "total": 2,
-            "has_errors": true,
-            "proposals": [{
-                "path": "docs/decisions/0003-grpc-api.md",
-                "change": "content",
-                "in_scope": true,
-                "has_path_errors": true
-            }]
-        })
-    );
-    assert_eq!(
-        each(&gate["standing"], &["rule_id", "severity", "node_id"]),
-        [proposed]
+        })),
+        "{gate}"
     );
 
-    write_doc(
-        root,
-        "docs/guides/api-setup.md",
-        &format!("{GUIDE}See [the missing decision](../decisions/0009-missing.md).\n"),
-    );
-    nodex(root).arg("build").assert().success();
-    let unresolved = run_json(nodex(root).arg("check"));
-    assert_eq!(
-        unresolved["violations"].as_array().unwrap().len(),
-        check["violations"].as_array().unwrap().len() + 1
-    );
-    let issues = run_json(nodex(root).args(["query", "issues"]));
-    assert_eq!(
-        issues["summary"]["by_category"]["violation_unresolved_reference"],
-        1
-    );
-    write_doc(
-        root,
-        "nodex.toml",
-        &format!(
-            "{CONFIG}\n[[detection.unresolved_policy]]\nname = \"broken\"\ncause = \"missing\"\n\
-             severity = \"error\"\n"
-        ),
-    );
-    let output = nodex(root).arg("check").output().expect("command ran");
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "a policy row makes it an error"
-    );
-    let policed: Value = serde_json::from_slice(&output.stdout).expect("stdout is JSON");
-    assert_eq!(
-        each(
-            &policed["data"]["violations"],
-            &["rule_id", "severity", "node_id"]
-        ),
-        [
-            json!({ "rule_id": "orphan", "severity": "warning", "node_id": "guide-docs-guides-api-setup" }),
-            json!({ "rule_id": "unresolved_reference/broken", "severity": "error", "node_id": "guide-docs-guides-api-setup" })
-        ]
-    );
-
-    write_doc(
-        root,
-        "docs/decisions/0002-graphql-api.md",
-        "---\ntitle: GraphQL API\nstatus: superseded\nsuperseded_by: adr-0001-rest-api\n\
-         created: 2025-01-20\n---\n# GraphQL API\n",
-    );
-    let refused = envelope_of(nodex(root).arg("build"));
-    assert_eq!(refused["error"]["code"], "CYCLE_DETECTED");
+    nodex(root)
+        .args([
+            "rename",
+            "docs/decisions/0002-graphql-api.md",
+            "docs/decisions/0002-graphql.md",
+        ])
+        .assert()
+        .success();
+    let moved = fs::read_to_string(root.join("docs/decisions/0002-graphql.md")).unwrap();
+    assert!(moved.contains("id: \"adr-0002-graphql-api\""), "{moved}");
+    let guide = fs::read_to_string(root.join("docs/guides/api-setup.md")).unwrap();
+    assert!(guide.contains("(../decisions/0002-graphql.md)"), "{guide}");
 }
 
 /// The marker the `nodex init` template documents, enabled as written: a

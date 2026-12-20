@@ -25,6 +25,19 @@ retarget = "keep"            # or "repoint": whether `nodex retarget` rewrites i
 
 A `keep` relation that cites superseded records on purpose also needs `detection.superseded_reference_ok_relations`; the finding itself only says to cite the successor.
 
+A policy row can tell a citation of a removed document from a typo. The first matching row wins:
+
+```toml
+[[detection.unresolved_policy]]
+name = "record-cites-removed"
+cause = "missing"
+source_kinds = ["adr"]       # a decision may cite what stood on its day
+history = "recorded"         # a commit held the target; "unrecorded" = none did
+severity = "info"
+```
+
+A `history` row needs `fetch-depth: 0`: in a shallow clone `check`, `query issues` and every write stop with `CONFIG_ERROR`.
+
 ## Detection thresholds
 
 `stale_review` and `git_drift` judge only documents that author `reviewed`. One without it adds to `unjudged` (`stale_review`) or is not counted at all (`git_drift`), so put `reviewed` in `schema.required`.
