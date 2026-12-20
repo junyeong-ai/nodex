@@ -615,7 +615,7 @@ Run `nodex build --full` in each project after upgrading, and regenerate clients
 
 ## Contributing
 
-`nodex-core` holds all logic and `nodex-cli` is a thin JSON wrapper. `./scripts/check.sh` is the local gate; each crate's `CLAUDE.md` and `.claude/rules/` record the module boundaries and the procedures for adding a rule or a command.
+`nodex-core` holds all logic and `nodex-cli` is a thin JSON wrapper. `./scripts/check.sh` is the local gate, and `CLAUDE.md` holds the rules no check enforces.
 
 ## License
 

@@ -615,7 +615,7 @@ iwr -useb https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/insta
 
 ## 기여
 
-`nodex-core`가 모든 로직을 갖고 `nodex-cli`는 얇은 JSON 래퍼입니다. 로컬 게이트는 `./scripts/check.sh`입니다. 각 crate의 `CLAUDE.md`와 `.claude/rules/`에 모듈 경계와 룰·명령을 추가하는 절차가 있습니다.
+`nodex-core`가 모든 로직을 갖고 `nodex-cli`는 얇은 JSON 래퍼입니다. 로컬 게이트는 `./scripts/check.sh`이고, 검사로 강제되지 않는 규칙은 `CLAUDE.md`에 있습니다.
 
 ## 라이선스
 

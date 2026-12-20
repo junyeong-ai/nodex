@@ -1,52 +1,27 @@
 # Nodex
 
-Markdown frontmatter SSOT with a queryable document graph. Extracts
-frontmatter (including config-declared ID relations), body links, and declared
-body markers into an immutable graph, validates against a
-config-driven schema, and routes every mutation through one safe
-path. Pure CLI, JSON-first envelope.
+`./scripts/check.sh` before every push; a yellow banner means a tool was missing and the
+run does not count. An import only `#[cfg(unix)]` tests use fails on Windows CI alone:
+`RUSTFLAGS="-D warnings" cargo check --workspace --tests --all-features --target
+x86_64-pc-windows-msvc` catches it.
 
-## Build & Test
+A rule lives where it is broken, as a type, a test or the rustdoc there. These have no
+such place, and nothing fails when one is missed:
 
-```bash
-cargo build --release      # produces target/release/nodex
-./scripts/check.sh         # the local gate — run before every push
-```
+- What could differ between projects is declared in `nodex.toml`, and a value the loader
+  accepts is one the runtime obeys. Refuse at load what would otherwise be ignored: a lock
+  that loads and holds nothing reads as a green gate.
+- One question, one function. A second derivation agrees until the first one changes.
+- Documents are written through `mutate` and `path_guard`. `std::fs::write` on a project
+  path can follow a symlink out of the project or replace a locked record.
+- A renamed key, flag or code leaves no alias; the release notes carry the migration.
+- A config key is documented where a user meets it: the `nodex init` template, or
+  `.claude/skills/nodex/reference/config.md` for what the template does not show.
+- `.claude/skills/nodex` ships to agents that have the binary, so it says only what
+  `--help`, an error and the published schemas do not. Check it against the binary built
+  here; the one on `PATH` may be another release.
+- `README.md` and `README.ko.md` say the same.
 
-`scripts/check.sh` runs the `lint.yml` and `ci.yml` checks; its header says what
-it does not cover (MSRV, the multi-OS matrix, zizmor's online audits without
-`GH_TOKEN`) and why it uses nextest. A failure only Windows shows — a Windows
-checkout's CRLF line endings, or an import only `#[cfg(unix)]` tests use, which
-CI's `-D warnings` refuses there — reaches CI alone; `RUSTFLAGS="-D warnings"
-cargo check --workspace --tests --all-features --target x86_64-pc-windows-msvc`
-(after `rustup target add x86_64-pc-windows-msvc`) catches the second locally.
-Missing `cargo-nextest`, `cargo-audit` or `zizmor` degrades the run to the
-yellow banner; install all three for the green one. Use `cargo nextest run`,
-not `cargo test`.
-
-## Architecture
-
-- `nodex-core/` — library; all graph, config, and rule logic. See `nodex-core/CLAUDE.md`.
-- `nodex-cli/` — thin wrapper; routes JSON through core. See `nodex-cli/CLAUDE.md`.
-
-## Project-wide rules
-
-The `.claude/rules/` directory holds the authoritative rules. A file's `paths:`
-frontmatter says when it loads; `principles.md` and `config-driven.md` have none
-and load in every session. A session loads them from the checkout it started in,
-so one started at the main checkout applies main's rules to a worktree under
-`.claude/worktrees/`, which may predate the branch: start the session in the
-worktree, or read the worktree's own rule file before acting on one.
-
-- `principles.md` — evidence-based, root-cause-first, triage-before-fixing, config-over-code
-- `config-driven.md` — self-consistency invariants between config validation, runtime, and tool-written documents
-- `rust.md` — Rust conventions
-- `json-output.md` — CLI envelope contract
-- `adding-a-validation-rule.md` / `adding-a-cli-command.md` — procedures
-- `releasing.md` — choosing, bumping, publishing and verifying a version
-
-When in doubt, read the rule file. Don't restate it here.
-
-CLI usage workflows live in `.claude/skills/nodex/SKILL.md` and its `reference/`
-files. Validate those instructions against the working-tree binary's help and
-exports; an installed binary or skill may describe a different release.
+A review finding is fixed in the change when a realistic history or a CI default
+(`actions/checkout` fetches one commit) reproduces it as a bypass, data loss, a crash or a
+false positive. Report the rest with its reproduction instead of widening the change.
