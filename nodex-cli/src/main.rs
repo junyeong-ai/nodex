@@ -409,34 +409,14 @@ mod tests {
         );
     }
 
-    /// Every page that lists a vocabulary the binary publishes lists all of
-    /// it: the skill an agent reads, and the READMEs a person reads.
+    /// Each README lists every command and every code the binary publishes: a
+    /// consumer branches on these names, and a table missing a row presents
+    /// itself as complete.
     ///
-    /// `SKILL.md` tells its reader the binary is the source of truth and
-    /// points at the generated manifests; this is that instruction enforced,
-    /// so the pointer cannot outlive the prose it qualifies. The frontmatter
-    /// version guards the other axis — which release the file describes — and
-    /// cannot see this one: a code added and documented between releases
-    /// leaves both versions equal and the file wrong, which is the ordinary
-    /// state of an edit and exactly what a release must not ship. The READMEs
-    /// explain the same codes to people, and a table missing a row presents
-    /// itself as complete just the same.
-    ///
-    /// Presence, not explanation. These are closed generated sets of exact
-    /// identifiers, and a consumer branches on them, so a name a page never
-    /// mentions is one its reader cannot know exists. What each means is
-    /// prose, and prose is reviewed, not asserted.
-    ///
-    /// The haystack is the published list itself, delimited on each page by
-    /// `<!-- published:… -->`. Any wider reading answers with prose: asked of
-    /// the whole file, the question was satisfied by a sentence elsewhere —
-    /// which is how `GRAPH_OUTDATED` stayed off the skill's error-code list
-    /// while the test passed — and asked of the enclosing section it is
-    /// satisfied by the paragraphs that explain the very codes the list is
-    /// supposed to enumerate. The list is what presents itself as complete, so
-    /// the list is what must be.
+    /// Read from the list itself, delimited by `<!-- published:… -->`. Asked of
+    /// the whole page, a sentence elsewhere would answer for a missing row.
     #[test]
-    fn every_page_lists_the_published_vocabularies_whole() {
+    fn each_readme_lists_the_published_vocabularies_whole() {
         let diagnostics = nodex_core::export::export_diagnostics();
         let invocations: Vec<String> = commands::export::commands_manifest()
             .commands
@@ -444,7 +424,7 @@ mod tests {
             .map(|entry| format!("nodex {}", entry.path.join(" ")))
             .collect();
         let mut missing: Vec<String> = Vec::new();
-        for page in [".claude/skills/nodex/SKILL.md", "README.md", "README.ko.md"] {
+        for page in ["README.md", "README.ko.md"] {
             let text = std::fs::read_to_string(format!("{}/../{page}", env!("CARGO_MANIFEST_DIR")))
                 .unwrap_or_else(|e| panic!("{page} is part of the repository: {e}"));
             let published = |name: &str| {

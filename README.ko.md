@@ -12,7 +12,7 @@ nodex는 Markdown 파일의 frontmatter와 링크를 읽어 문서 그래프를 
 - [왜 nodex인가](#왜-nodex인가) · [동작 방식](#동작-방식) · [빠른 시작](#빠른-시작) · [워크스루](#워크스루-파일에서-답까지)
 - [작업 흐름](#작업-흐름) · [명령](#명령) · [JSON 계약](#json-계약) · [설정](#설정) · [설치](#설치) · [업그레이드](#업그레이드)
 
-명령과 키의 자세한 설명은 Claude Code skill과 함께 배포되는 [명령 참고 문서](.claude/skills/nodex/reference/commands.md)와 [설정 참고 문서](.claude/skills/nodex/reference/config.md)에 있습니다.
+플래그는 `nodex <command> --help`가, 명령이 돌려주는 필드는 `nodex export envelope-schema`가 설명합니다. `nodex.toml`이 오류 없이 로드되고도 기대대로 동작하지 않는 경우는 Claude Code skill과 함께 배포되는 [설정 참고 문서](.claude/skills/nodex/reference/config.md)에 있습니다.
 
 ---
 
@@ -325,7 +325,7 @@ severity = "error"
 
 문서를 지우기 전에 `nodex check --remove <path>`에, 인용을 고치는 문서마다 `--content` 쌍을 함께 주면 삭제와 그 편집을 하나의 변경으로 판정합니다.
 
-`history` 행은 전체 이력이 필요합니다(`fetch-depth: 0`). shallow clone에서는 `check`, `query issues`, 그리고 `migrate --apply`를 포함한 모든 쓰기 명령이 `CONFIG_ERROR`로 거부되고, 나머지 명령은 그대로 실행됩니다. [정책 행](.claude/skills/nodex/reference/config.md#unresolved-reference-policy).
+`history` 행은 전체 이력이 필요합니다(`fetch-depth: 0`). shallow clone에서는 `check`, `query issues`, 그리고 `migrate --apply`를 포함한 모든 쓰기 명령이 `CONFIG_ERROR`로 거부되고, 나머지 명령은 그대로 실행됩니다.
 
 ### 그래프 없이 답하기
 
@@ -461,7 +461,7 @@ nodex export diagnostics       # 오류, 경고, 종료 코드
 
 ## 설정
 
-`nodex init`이 주석이 달린 시작 파일을 씁니다. 로드할 때 파일 전체를 검증하고, 일관되지 않으면 어떤 명령도 실행하기 전에 `CONFIG_ERROR`로 거부합니다. 프로젝트가 무엇으로 해석됐는지는 `nodex export config`와 `nodex export rules`가 보여 줍니다. 모든 키: [설정 참고 문서](.claude/skills/nodex/reference/config.md).
+`nodex init`이 주석이 달린 시작 파일을 씁니다. 로드할 때 파일 전체를 검증하고, 일관되지 않으면 어떤 명령도 실행하기 전에 `CONFIG_ERROR`로 거부합니다. 프로젝트가 무엇으로 해석됐는지는 `nodex export config`와 `nodex export rules`가 보여 줍니다. 시작 파일에 나오지 않는 키는 [설정 참고 문서](.claude/skills/nodex/reference/config.md)에 있습니다.
 
 ```toml
 [scope]

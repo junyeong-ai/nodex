@@ -14,248 +14,87 @@ metadata:
 
 # nodex
 
-The binary is the contract. Discover commands, positionals and flags with `nodex
-export commands` (`<command> --help` explains each), payloads with `nodex export
-envelope-schema`, and codes with `nodex export diagnostics`. Use project vocabulary
-from `nodex export config`, `enums` and `rules` rather than inventing kinds or statuses.
+`nodex export commands` lists every command, `nodex <command> --help` explains its flags,
+and each error says what to change; this file holds only what they do not say. Payload
+shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
+`nodex export config`, `enums`, `rules`. Writing or debugging a `nodex.toml`:
+[reference/config.md](reference/config.md), starting from
+[reference/minimal-config.toml](reference/minimal-config.toml).
 
-Each workflow below links the reference section it depends on; read that section
-before acting on it. Both references open with a table of contents:
+## Before running it in a repository you do not trust
 
-- [Commands and result semantics](reference/commands.md): query filters, proposed
-  content, history checks, lifecycle changes and partial writes.
-- [Configuration](reference/config.md): scope, schema, relations, locks and status flows.
-- [Minimal configuration](reference/minimal-config.toml): a complete starting example;
-  `nodex init` generates the annotated starter for the running version.
+`check`, `query issues` and every write, dry runs included, execute the programs
+`[[rules.external]]` names. Read `nodex export rules` first; it runs nothing.
 
-## Read and validate
+## What cannot be undone
 
-```bash
-nodex build
-nodex query similar --title "<draft title>"
-nodex query node <id> --with-body
-nodex query issues
-nodex check --severity error
-```
+- `scaffold --force` replaces the whole file and keeps only `id`: body, status, dates and
+  tags are gone, with no warning, and `--dry-run` does not say a file is there. After
+  `ALREADY_EXISTS`, edit the file instead.
+- Move a document with `nodex rename`, never `mv` or `git mv`. A path-derived id changes
+  with the path, so citations break and a lock lets go: an edited frozen record moved this
+  way passes `check`.
+- After `rename`, `git add` both paths. `git commit -am` records the deletion and leaves
+  the new file out.
+- On `LOCKED`, revert the drift the message names; for a changed decision, write a
+  successor and supersede. `--baseline`, a `nodex.toml` edit and a move each make the
+  refusal go away and hide the change.
+- No lock refuses a deletion. Before one, run `nodex check --remove <path>` with a
+  `--content` pair for each citation you repair.
+- No command leaves a terminal status, and setting one can drop neighbouring documents
+  from the graph (`document_evicted`). `lifecycle` has no `--dry-run`: preview the new
+  content with `check --content`, and undo by hand before committing.
+- `orphan` and `stale_review` are not reasons to archive, and `lifecycle review` records
+  that someone read the document.
+- `migrate --apply` writes frontmatter into every bare `.md` in scope, README.md included
+  under the default scope. Read the plan `nodex migrate` prints first.
 
-Build before querying and after edits. Queries read `graph.json` under
-`data.output.dir` from `export config` (`_index` by default), verify content and
-refuse drift. `query --allow-stale` explicitly permits membership-only snapshot
-reads; it does not establish content freshness. Body reads, and the documents
-`query issues` hands an external rule, still verify revisions.
+## Editing
 
-A missed lookup yields `NOT_FOUND` only after content verification. Rebuild for
-`GRAPH_MISSING` / `GRAPH_OUTDATED`; fix unreadable paths for `IO_ERROR`.
-`INVALID_ARGUMENT` refuses an argument the command cannot act on (an undeclared
-kind, status, field, relation or annotation name, a `--body-lines` range outside
-the body, a zero cap, a scaffold with no path); the refusal message names what is
-accepted, so correct the argument or the declaration it points to. `CONFIG_ERROR`
-is `nodex.toml` or the environment it requires, such as git for
-`git_drift_threshold` or the whole history for an `unresolved_policy` row's `history`.
-`nodex status` distinguishes `absent`, `unreadable`, `schema_mismatch`, `outdated`
-and `current`; rebuild with `--full` for a schema mismatch
-([status](reference/commands.md#status)).
+- By hand: `nodex check --content <path>=- < new.md`, and save only on exit 0 with
+  `in_scope: true`. It reports what the proposal introduces, never what was already
+  wrong. Read `violations` too: a new broken link is only a warning by default.
+- A draft without `kind:` is judged as the kind its path infers, and the rules of the kind
+  you meant stay silent. `nodex classify <path>` shows the inference.
+- `scaffold`, `rename`, `retarget`: run `--dry-run` first and read `warnings`.
+- `scaffold` fills a required field with `""` or the first allowed value, and `check`
+  accepts both. Set the real ones.
+- Supersede: create the successor, then `nodex retarget <old> <new> --supersede`.
+  `lifecycle supersede` leaves every citation on the old document.
 
-Before treating an empty answer or green check as complete, inspect
-`scope_coverage`, `snapshot.unbuildable`, `skipped_rules` and `rule_coverage`.
-Coverage is measured before report narrowing; `unjudged` means selected but not
-judged, not necessarily a broken document. Details: [check](reference/commands.md#check).
+## A batch that stopped halfway
 
-To find documents by id, title or tag, use `nodex query search <keyword>` (scored);
-by body text, `nodex query nodes --body-contains "<text>"`, which lists documents,
-not lines. Add `--status` with the project's non-terminal statuses (`export enums`)
-to leave retired records out.
+Exit 2 with `ok: true` is half applied: `failures` did not land, the rest did. Do not
+rerun it. Finish `retarget --supersede` with `nodex retarget <old> <new>`, and a `rename`
+by editing the links `failures` names. `completion: partial` with exit 0 means a lock
+kept some citations where they were.
 
-Similarity selects positive title-token, tag and graph-neighbour overlap. Kind,
-status and exact parent-directory filters narrow candidates before ranking.
-No result proves semantic duplication or its absence. Read candidates before
-choosing a lifecycle change; orphan status or an old review date is not a verdict.
+## Answers that are not proof
 
-## Write and verify
+- Exit 0 from `check` is not "valid" until you have read `warnings`, `skipped_rules`, and
+  the `rule_coverage` rows with `subjects: 0` or `unjudged` above 0.
+- `check --since` covers only what the range touched and does not mention standing errors.
+  Gate with `check`; `query issues` exits 0 whatever it lists.
+- `NOT_FOUND` also covers a file that does not parse or is out of scope: look at
+  `unbuildable_paths` in `nodex status`, and `nodex classify <path>`. With
+  `snapshot.unbuildable` above 0, those documents are missing from every answer.
+- `query search` matches id, title and tags; body text is `query nodes --body-contains`.
+- An empty `query similar` means no shared title word, tag or neighbour, not "no duplicate".
+- `query backlinks` counts citations; `query dependents` lists each document once.
+- A lineage can fork: the current documents in `query chain` are those with a non-terminal
+  `status`, not the last one.
+- `diff` and `impact` read both refs under the later `nodex.toml`, so a config change shows
+  as nothing.
 
-1. Hand edit: pipe the new bytes to `nodex check --content <path>=-`. Exit 0
-   with every `content` entry of `data.proposals[]` `in_scope`: write the file
-   (an out-of-scope path validated nothing). Exit 1: fix the proposal and
-   re-run. Exit 2: nothing was judged; read `error`. Before deleting a file, ask
-   `nodex check --remove <path>` with a `--content` pair for each edit that
-   drops a citation of it; the exit codes read the same, and a `removal` entry
-   is judged for what cites the file even when its `in_scope` is false (a code
-   path a `covers:` names).
-2. Tool write: run `scaffold`, `rename` or `retarget` with `--dry-run` first. It
-   runs the same gates and writes nothing (`scaffold` reports `written: false`,
-   `rename` and `retarget` `completion: planned`); read its warnings
-   (`file_skipped`, `reference_kept`, `document_evicted`, `history_rebound`), then
-   run it without.
-3. After any write: `nodex check`, then `nodex build`.
+## CI
 
-```bash
-nodex check --content docs/a.md=- < proposal.md
-nodex check --content docs/a.md=- --content docs/b.md=b.md
-nodex check --remove docs/old.md --content docs/b.md=- < b-without-link.md
-nodex scaffold --kind <kind> --title "<title>" --path docs/new.md --dry-run
-nodex retarget <old-id> <new-id> --supersede --dry-run
-nodex check
-nodex build
-```
-
-Read the [write gate](reference/commands.md#check) and the relevant command before
-mutating. `check --content` validates proposed bytes in one combined graph;
-`SOURCE` is stdin (`-`) or a file relative to the invoking directory. A clean
-verdict does not certify explicit metadata unless the schema requires it.
-`--content` and `--remove` exclude `--staged` and `--since`.
-
-For reference findings, inspect `details.sources` (`sources` on unresolved listings)
-before proposing an edit; protection constrains modification and does not prove
-historical target validity. See [source protection](reference/config.md#unresolved-reference-policy).
-
-Use `scaffold`, `rename`, `retarget` and `lifecycle` for guarded graph changes.
-Classification globs do not choose creation paths; scaffold needs `--path` or a
-`scaffold.paths` template. `nodex classify <path>...` answers, before anything is
-written, whether the scope admits a path and the kind, id and status a document
-there takes ([classify](reference/commands.md#classify)). Scaffold without `--body` / `--field` writes even when
-the new document has error-severity findings and reports them in
-`violations_introduced` warnings, so run `nodex check` after it; with `--body` or
-`--field`, an introduced error refuses the write (`CONTENT_VIOLATIONS`).
-`migrate --apply` injects inferred defaults into bare Markdown.
-
-To supersede, create the successor, then run `nodex retarget <old-id> <new-id>
---supersede`: one gated plan sets the predecessor's status and `superseded_by`
-and repoints its citations. `lifecycle supersede` changes the predecessor alone,
-leaving its citations to `superseded_reference`, which a project that makes
-that rule an error enforces by refusing the write.
-
-Writes refuse an error they introduce anywhere in the graph
-(`CONTENT_VIOLATIONS`); on the documents they change, they also refuse any change
-to what an armed lock holds, or a part that already drifted from its baseline
-(`LOCKED`). An `append_only` record takes
-appended lines only, inside its `append_section` heading when the lock names one;
-a `frozen` body takes none, and a changed decision takes supersession
-([locks](reference/config.md#diff-aware-rules)). Discover lock and relation policy
-from `export rules` / `export config`. Declared relations with `retarget = "keep"`
-remain historical citations; body links are repointed unless a lock holds them
-(`file_skipped`).
-
-A finding under `external/<name>` comes from a program the project declares
-(`params.command` in `export rules`; [external rules](reference/config.md#external-rules)):
-its `details.data` is what the finding is. nodex runs that program for `check`,
-`query issues` and, for an `error` block, every write, so `Bash(nodex *)`
-approves whatever `nodex.toml` declares: in a repository you do not trust, read
-the `external/*` entries of `nodex export rules`, which runs nothing, first.
-A `CONFIG_ERROR` naming an external rule is that program failing to answer: read
-the stderr it quotes, then fix the program, its environment, or the document it
-failed on.
-
-Batch writes are not a filesystem transaction. Inspect `completion`, `failures`
-and warnings even on nonzero exits; successful earlier writes remain. Policy
-holds alone exit 0. After a partial write, inspect the tree and recompute the plan
-before retrying. Rename can leave a surviving move with `id_stability: anchor_failed`.
-[Write details](reference/commands.md#rename--retarget).
-
-## History and integrations
-
-```bash
-nodex check --staged             # pre-commit: exit 1 blocks the commit
-nodex check --since origin/main  # CI: check out full history (fetch-depth: 0)
-nodex check --since "$(git merge-base origin/main HEAD)" --introduced  # CI: fail only on what the branch adds
-nodex diff origin/main HEAD
-nodex query dependents <id> --depth 3 --relations implements,supersedes
-nodex impact origin/main HEAD
-nodex history <id>               # a cited id resolving to nothing: removed, or never a document
-nodex history                    # every document the project retired, e.g. to sweep other files for citations
-```
-
-`--staged` judges the index git commits. `--since` narrows findings and selects
-history; a configured `rules.immutable_baseline` still supplies the lock baseline.
-`--introduced` reports only what the ref did not carry, so a stricter rule can
-gate new work before old findings are fixed.
-CI names the commit its event is measured from with `--baseline <ref>`
-([per-run baseline](reference/config.md#naming-the-baseline-for-one-run)); never
-use it to clear a `LOCKED` refusal.
-Read the [history-check semantics](reference/commands.md#check---since) before
-using them as a gate. A document removed from the tree stays in git: `nodex history
-<id>` (or `--path`) names its last revision, the commits that added and removed it,
-and the blob `git cat-file -p` prints ([history](reference/commands.md#history)).
-To have `check` tell a citation of a removed document from a name no document
-carried, give an `unresolved_policy` row `history = "recorded"` or `"unrecorded"`,
-optionally with `source_kinds` or `source_statuses` ([policy rows](reference/config.md#unresolved-reference-policy)).
-A `recorded` finding's `details.history.id` is then the id to pass to `nodex history`.
-
-`[meta].nodex_version` warns on incompatible reads and refuses document writes;
-dry runs stay reads. `--check-version <requirement>` refuses any command outside it.
-`--today YYYY-MM-DD` fixes date-relative judgments and scaffold dates; `-C` selects
-the project. Typed clients and drift gates: [export](reference/commands.md#export).
-
-## Result contract
-
-```json
-{"ok": true, "data": {}, "warnings": [{"code": "...", "message": "..."}]}
-{"ok": false, "error": {"code": "CODE", "message": "..."}}
-```
-
-Branch on typed codes and details, never message text. Empty warnings are omitted;
-error envelopes have no warnings. Snapshot queries add `snapshot`, and a warning may
-carry typed `details`. Help and version output are plain text.
-Exit 0 means success, 1 means `check` found error-severity violations (warnings
-alone exit 0; `query issues` exits 0 whatever it lists), and 2 means an error,
-actual batch write failures, or undelivered output. Read stdout even on exit 1 or 2.
-
-Listings use `{items,total}` and add `returned` when capped; `similar` and `recent`
-report `total` as the number selected after `--limit`, never `returned`. `node`,
-`issues`, `neighborhood` and `dependents` return objects. `check --severity`
-filters presentation, never `has_errors` or the exit code. Snapshot metadata
-describes verification separately from parsing coverage.
-
-## Commands
-
-```
-nodex init                      nodex build                     nodex status
-nodex check                     nodex report                    nodex migrate
-nodex diff <before> <after>     nodex impact <before> <after>   nodex classify <path>...
-nodex history [<id>]
-nodex scaffold                  nodex rename <old> <new>        nodex retarget <old_id> <new_id>
-nodex lifecycle review <id>     nodex lifecycle set <id>        nodex lifecycle supersede <id>
-nodex query search <keyword>    nodex query nodes               nodex query node <id>
-nodex query backlinks <id>      nodex query chain <id>          nodex query covered-by <path>...
-nodex query orphans             nodex query stale               nodex query issues
-nodex query similar             nodex query recent
-nodex query components          nodex query neighborhood <id>   nodex query dependents <id>
-nodex query annotations
-nodex export schema             nodex export enums              nodex export rules
-nodex export envelope-schema    nodex export config             nodex export commands
-nodex export diagnostics
-```
-
-## Error codes
-
-Stable across releases; matched via `error.code`, never by message string.
-
-<!-- published:error-codes -->
-`IO_ERROR`, `PARSE_ERROR`, `CONFIG_ERROR`, `INVALID_ARGUMENT`, `LOCKED`, `INTERNAL_ERROR`, `CYCLE_DETECTED`, `DUPLICATE_ID`, `INVALID_TRANSITION`, `NOT_FOUND`, `GRAPH_MISSING`, `GRAPH_OUTDATED`, `WRITE_CONFLICT`, `ALREADY_EXISTS`, `PATH_ESCAPES_ROOT`, `SYMLINK_TARGET`, `CONTENT_VIOLATIONS`, `VERSION_MISMATCH`, `GIT_ERROR`.
-<!-- /published:error-codes -->
-
-## Warning codes
-
-Envelope-level, same discipline. The full published set:
-
-<!-- published:warning-codes -->
-`scope_coverage` (an include or identity glob that matched no file, an exclude that
-kept nothing out, a document no `identity.kind_rules` glob classifies, a part of the tree the walk
-never read, or a `check --content` path the scope does not admit) ·
-`cache` (cache IO failed; the next run repeats work) ·
-`snapshot_divergence` (snapshot drift, or a failed probe: rebuild for drift, fix the
-named path for IO) · `violations_introduced` (a write landed with error findings to
-fill in) · `id_changed` (a write left a document under a different id) ·
-`binary_compat` (outside the project's version pin) ·
-`gate_suppression` (displayed findings differ from the judged set; has_errors/exit
-still answer for all judgments) · `baseline_inert` (a baseline/project/document
-was absent where the ref was asked; inspect what went ungated) ·
-`ranking_unscored` (target has no weighted similarity signals) ·
-`file_skipped` (held/failed edit or reference now naming another document; see
-[rename / retarget](reference/commands.md#rename--retarget)) ·
-`reference_kept` (retarget preserved a policy-held or successor reference) ·
-`document_evicted` (a write removed other documents from scope, not disk) ·
-`history_unread` (step history could not be read; counted unjudged) ·
-`history_rebound` (a scaffolded document took references history recorded to a removed one) ·
-`threshold_undeclared` (the listing's detection threshold is absent, so its empty
-answer measured nothing).
-<!-- /published:warning-codes -->
+- The `nodex` crate on crates.io is another project. Install with `curl -fsSL
+  https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/install.sh | bash -s --
+  --version <version> --skill none --yes`, which writes to `~/.local/bin`.
+- Check out with `fetch-depth: 0` and gate twice against the commit the event is measured
+  from ([which one](reference/config.md#naming-the-baseline-for-one-run)): `nodex check
+  --baseline <base>` for the project as it stands, and with `--since <base>` added for the
+  status moves its commits made.
+- Give `--introduced` the fork point: `--since "$(git merge-base origin/main HEAD)"`.
+- A `--staged` pre-commit hook misses status moves made by `git commit --amend` and by
+  merges; only the `--since` run catches them.

@@ -12,7 +12,7 @@ nodex reads the frontmatter and links of your Markdown files, builds a document 
 - [Why nodex](#why-nodex) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Walkthrough](#walkthrough-from-files-to-answers)
 - [Workflows](#workflows) · [Commands](#commands) · [JSON contract](#json-contract) · [Configuration](#configuration) · [Install](#install) · [Upgrading](#upgrading)
 
-Every command and key in depth: the [command reference](.claude/skills/nodex/reference/commands.md) and the [configuration reference](.claude/skills/nodex/reference/config.md), which ship with the Claude Code skill.
+`nodex <command> --help` explains every flag, and `nodex export envelope-schema` every field a command returns. What a `nodex.toml` can load and still not do is in the [configuration reference](.claude/skills/nodex/reference/config.md), which ships with the Claude Code skill.
 
 ---
 
@@ -325,7 +325,7 @@ severity = "error"
 
 Before deleting one, `nodex check --remove <path>`, with a `--content` pair for each document whose citation you repoint, judges the deletion and those edits as one change.
 
-A `history` row needs the whole history (`fetch-depth: 0`): in a shallow clone `check`, `query issues` and every write, `migrate --apply` included, are refused with `CONFIG_ERROR`, and other commands still run. [Policy rows](.claude/skills/nodex/reference/config.md#unresolved-reference-policy).
+A `history` row needs the whole history (`fetch-depth: 0`): in a shallow clone `check`, `query issues` and every write, `migrate --apply` included, are refused with `CONFIG_ERROR`, and other commands still run.
 
 ### Answer without a graph
 
@@ -461,7 +461,7 @@ Warnings describe the result's scope, retention or other conditions; they do not
 
 ## Configuration
 
-`nodex init` writes an annotated starter. Loading validates the whole file and refuses an inconsistent one with `CONFIG_ERROR` before any command runs; `nodex export config` and `nodex export rules` show what a project resolved to. Every key: the [configuration reference](.claude/skills/nodex/reference/config.md).
+`nodex init` writes an annotated starter. Loading validates the whole file and refuses an inconsistent one with `CONFIG_ERROR` before any command runs; `nodex export config` and `nodex export rules` show what a project resolved to. The keys the starter does not show are in the [configuration reference](.claude/skills/nodex/reference/config.md).
 
 ```toml
 [scope]
