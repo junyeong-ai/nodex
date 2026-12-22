@@ -123,7 +123,7 @@ pub(crate) fn value_matches_field_type(value: &str, ty: FieldType) -> bool {
         FieldType::String => true,
         FieldType::Integer => value.parse::<i64>().is_ok(),
         FieldType::Bool => matches!(value, "true" | "false"),
-        FieldType::Date => chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok(),
+        FieldType::Date => crate::calendar::parse_day(value).is_ok(),
     }
 }
 
@@ -170,8 +170,9 @@ pub(crate) fn ensure_predicate_values_match_field(
             // `2026-01-01`, so it could never match. (A typed-Date *attr*
             // below stays lenient — its stored form is the author's, so a
             // canonical requirement there could false-reject a real match.)
-            "created" | "updated" | "reviewed" => chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
-                .is_ok_and(|d| d.format("%Y-%m-%d").to_string() == v),
+            "created" | "updated" | "reviewed" => {
+                crate::calendar::parse_day(v).is_ok_and(|d| d.to_string() == v)
+            }
             "orphan_ok" => value_matches_field_type(v, FieldType::Bool),
             // `kind` / `status` resolve here too: the caller backfills
             // their vocabularies into `enums` exactly as the runtime does,

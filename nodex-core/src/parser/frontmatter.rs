@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -17,9 +17,9 @@ struct RawFrontmatter {
     title: Option<String>,
     kind: Option<String>,
     status: Option<String>,
-    created: Option<NaiveDate>,
-    updated: Option<NaiveDate>,
-    reviewed: Option<NaiveDate>,
+    created: Option<Date>,
+    updated: Option<Date>,
+    reviewed: Option<Date>,
     owner: Option<String>,
     supersedes: Option<Vec<String>>,
     superseded_by: Option<String>,
@@ -360,11 +360,11 @@ fn coerce_date(
     field: &str,
     value: Option<yaml_serde::Value>,
     issues: &mut Vec<FieldParseIssue>,
-) -> Option<NaiveDate> {
+) -> Option<Date> {
     const EXPECTED: &str = "date (YYYY-MM-DD)";
     match value? {
         yaml_serde::Value::Null => None,
-        yaml_serde::Value::String(s) => match NaiveDate::parse_from_str(&s, "%Y-%m-%d") {
+        yaml_serde::Value::String(s) => match crate::calendar::parse_day(&s) {
             Ok(date) => Some(date),
             Err(_) => {
                 record_issue(

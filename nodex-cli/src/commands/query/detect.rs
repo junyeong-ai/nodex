@@ -1,5 +1,5 @@
 use anyhow::Result;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use crate::format::ItemsEnvelope;
 
@@ -9,7 +9,7 @@ pub(crate) fn run_orphans(
     context: &super::QueryContext<'_>,
     limit: Option<usize>,
     pretty: bool,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<()> {
     let config = nodex_core::load_project(context.root)?;
     if let Some(n) = limit {
@@ -32,7 +32,7 @@ pub(crate) fn run_stale(
     context: &super::QueryContext<'_>,
     limit: Option<usize>,
     pretty: bool,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<()> {
     let config = nodex_core::load_project(context.root)?;
     if let Some(n) = limit {
@@ -66,7 +66,7 @@ pub(crate) fn run_issues(
     context: &super::QueryContext<'_>,
     baseline: &crate::commands::baseline::BaselineArg,
     pretty: bool,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<()> {
     let mut config = nodex_core::load_project(context.root)?;
     baseline.apply_to(&mut config);

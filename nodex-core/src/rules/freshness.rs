@@ -79,8 +79,8 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::model::{Graph, Kind, Node, Status};
-    use chrono::Duration;
     use indexmap::IndexMap;
+    use jiff::ToSpan;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
@@ -95,7 +95,7 @@ mod tests {
         let mut config = Config::default();
         config.detection.stale_days = Some(180);
 
-        let doc = |id: &str, status: &str, reviewed: Option<chrono::NaiveDate>| Node {
+        let doc = |id: &str, status: &str, reviewed: Option<jiff::civil::Date>| Node {
             id: id.to_string(),
             path: PathBuf::from(format!("docs/{id}.md")),
             title: id.to_string(),
@@ -123,10 +123,10 @@ mod tests {
         };
         let mut nodes = IndexMap::new();
         for n in [
-            doc("past", "active", Some(today - Duration::days(300))),
-            doc("fresh", "active", Some(today - Duration::days(1))),
+            doc("past", "active", Some(today - 300.days())),
+            doc("fresh", "active", Some(today - 1.days())),
             doc("undated", "active", None),
-            doc("retired", "archived", Some(today - Duration::days(300))),
+            doc("retired", "archived", Some(today - 300.days())),
         ] {
             nodes.insert(n.id.clone(), n);
         }

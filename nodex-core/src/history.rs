@@ -436,7 +436,7 @@ impl Ledger {
 
 /// Order commits by when git records them, the id settling a tie, so a ledger
 /// completed from a kept one picks the commits a whole walk picks.
-fn chronological(commit: &CommitStamp) -> (chrono::DateTime<chrono::Utc>, &str) {
+fn chronological(commit: &CommitStamp) -> (jiff::Timestamp, &str) {
     (commit.committed, commit.id.as_str())
 }
 
@@ -793,10 +793,10 @@ impl KeptFile {
 mod tests {
     use super::*;
     use crate::git::fixture::{commit_on, history_repo, run_git};
-    use chrono::NaiveDate;
+    use jiff::civil::Date;
 
-    fn day(n: u32) -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 1, n).expect("a valid day")
+    fn day(n: i8) -> Date {
+        jiff::civil::date(2026, 1, n)
     }
 
     fn reading() -> Config {
@@ -840,12 +840,16 @@ mod tests {
         config: &Config,
         path: &str,
         id: &str,
-    ) -> (Option<NaiveDate>, Option<NaiveDate>, String) {
+    ) -> (Option<Date>, Option<Date>, String) {
         let repository = Repository::discover(root).unwrap().unwrap();
         let kept = KeptFile::new(root, config, LEDGER_FILE, false);
         let ledger = ledger(&repository, config, &kept, None).unwrap();
-        let day =
-            |commit: &CommitStamp| commit.committed.with_timezone(&chrono::Local).date_naive();
+        let day = |commit: &CommitStamp| {
+            commit
+                .committed
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .date()
+        };
         let carried = &ledger.paths[path].ids[id];
         (
             carried.first_added.as_ref().map(|added| day(&added.commit)),

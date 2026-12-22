@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{History, HistoryRecord, Repository};
@@ -466,7 +466,7 @@ impl DriftHistory {
     /// commit that performed the review (and any same-day change the
     /// reviewer already saw) must not register as drift — otherwise a
     /// freshly-reviewed document would report drift on day zero.
-    pub fn commits_since(&self, path: &Path, reviewed: NaiveDate) -> Option<u32> {
+    pub fn commits_since(&self, path: &Path, reviewed: Date) -> Option<u32> {
         Some(self.at_head()?.commits_since(path, reviewed))
     }
 
@@ -476,7 +476,7 @@ impl DriftHistory {
     /// diff it came from ([`crate::diff::Touched::since`]), so the
     /// reading and the narrowing can never be taken against different
     /// refs.
-    pub fn commits_added(&self, since: &str, path: &Path, reviewed: NaiveDate) -> Option<u32> {
+    pub fn commits_added(&self, since: &str, path: &Path, reviewed: Date) -> Option<u32> {
         let range = format!("{since}..{}", self.at.as_deref().unwrap_or("HEAD"));
         Some(self.reading(&range)?.commits_since(path, reviewed))
     }
@@ -574,6 +574,7 @@ mod tests {
     use crate::model::{Edge, Graph, GraphMeta, Kind, Node, Status, UnresolvedCause};
     use crate::rules::{Rule, RuleContext};
     use indexmap::IndexMap;
+    use jiff::ToSpan;
     use std::path::PathBuf;
 
     #[test]
@@ -608,7 +609,7 @@ mod tests {
 
         let mut config = Config::default();
         config.detection.git_drift_threshold = Some(1);
-        let reviewed = chrono::Local::now().date_naive() - chrono::Duration::days(10);
+        let reviewed = jiff::ZonedDateTime::now().date() - 10.days();
         let node = Node {
             id: "doc-x".to_string(),
             path: PathBuf::from("docs/x.md"),
@@ -719,7 +720,7 @@ mod tests {
             status: Status::new("active"),
             created: None,
             updated: None,
-            reviewed: (id == "reviewer").then(|| crate::test_today() - chrono::Duration::days(365)),
+            reviewed: (id == "reviewer").then(|| crate::test_today() - 365.days()),
             owner: None,
             supersedes: vec![],
             superseded_by: None,
@@ -854,7 +855,7 @@ mod tests {
 
         let mut config = Config::default();
         config.detection.git_drift_threshold = Some(1);
-        let reviewed = chrono::Local::now().date_naive() - chrono::Duration::days(10);
+        let reviewed = jiff::ZonedDateTime::now().date() - 10.days();
         let node = Node {
             id: "doc-x".to_string(),
             path: PathBuf::from("docs/x.md"),
@@ -940,7 +941,7 @@ mod tests {
 
         let mut config = Config::default();
         config.detection.git_drift_threshold = Some(1);
-        let reviewed = chrono::Local::now().date_naive() - chrono::Duration::days(10);
+        let reviewed = jiff::ZonedDateTime::now().date() - 10.days();
         let node = |id: &str| Node {
             id: id.to_string(),
             path: PathBuf::from(format!("docs/{id}.md")),
@@ -1038,7 +1039,7 @@ mod tests {
         use crate::git::fixture::{commit_on, history_repo, run_git};
         use crate::git::{History, Repository};
         use crate::warning::WarningCode;
-        use chrono::NaiveDate;
+        use jiff::{ToSpan, civil::Date};
         use std::path::{Path, PathBuf};
 
         fn measured() -> Config {
@@ -1051,8 +1052,8 @@ mod tests {
             root.join(measured().output.dir).join("history.json")
         }
 
-        fn day(d: u32) -> NaiveDate {
-            NaiveDate::from_ymd_opt(2024, 3, d).unwrap()
+        fn day(d: i8) -> Date {
+            jiff::civil::date(2024, 3, d)
         }
 
         fn head_of(root: &Path) -> String {
@@ -1091,7 +1092,7 @@ mod tests {
         }
 
         fn ghost(history: &DriftHistory) -> Option<u32> {
-            history.commits_since(Path::new("ghost.rs"), day(1) - chrono::Duration::days(1))
+            history.commits_since(Path::new("ghost.rs"), day(1) - 1.days())
         }
 
         /// Only the command that owns the kept reading stores it; a reading

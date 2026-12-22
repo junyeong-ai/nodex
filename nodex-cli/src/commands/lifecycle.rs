@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
 use clap::Subcommand;
+use jiff::civil::Date;
 use std::path::Path;
 
 use nodex_core::command_result::LifecycleResult;
@@ -84,7 +84,7 @@ impl LifecycleCommand {
     }
 }
 
-pub fn run(root: &Path, cmd: LifecycleCommand, pretty: bool, today: NaiveDate) -> Result<()> {
+pub fn run(root: &Path, cmd: LifecycleCommand, pretty: bool, today: Date) -> Result<()> {
     let node_id = cmd.node_id().to_string();
     let action = cmd.action();
     let action_name = action.name();

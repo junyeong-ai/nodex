@@ -1,12 +1,12 @@
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use std::path::Path;
 
 use nodex_core::command_result::ReportResult;
 
 use crate::format::emit_read_with;
 
-pub fn run(root: &Path, pretty: bool, today: NaiveDate) -> Result<()> {
+pub fn run(root: &Path, pretty: bool, today: Date) -> Result<()> {
     let config = nodex_core::load_project(root)?;
 
     let result = nodex_core::builder::build(root, &config, false).context("graph build failed")?;

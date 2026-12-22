@@ -33,7 +33,7 @@ regex-automata = { version = "0.4.19", default-features = false, features = ["st
 globset = "0.4.22"
 
 # Time
-chrono = { version = "0.4.46", default-features = false, features = ["serde", "clock"] }
+jiff = { version = "1.1.1", features = ["serde"] }
 
 # Parallelism
 rayon = "1.12.0"
@@ -45,7 +45,7 @@ semver = "1.0.28"
 insta = { version = "1.49.0", features = ["json"] }
 
 # Schema
-schemars = { version = "1.2.3", features = ["chrono04"] }
+schemars = "1.2.3"
 
 # Test
 tempfile = "3.27.0"

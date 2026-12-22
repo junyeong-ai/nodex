@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -20,7 +20,7 @@ fn inline(text: &str) -> String {
 }
 
 /// Render a deterministic GRAPH.md report.
-pub fn render_markdown(graph: &Graph, config: &Config, today: NaiveDate) -> String {
+pub fn render_markdown(graph: &Graph, config: &Config, today: Date) -> String {
     let mut out = String::new();
 
     // Title
@@ -176,7 +176,7 @@ fn render_succession(out: &mut String, graph: &Graph, config: &Config) {
     writeln!(out).unwrap();
 }
 
-fn render_orphans(out: &mut String, graph: &Graph, config: &Config, today: NaiveDate) {
+fn render_orphans(out: &mut String, graph: &Graph, config: &Config, today: Date) {
     writeln!(out, "## Orphans").unwrap();
     writeln!(out).unwrap();
 
@@ -207,7 +207,7 @@ fn render_orphans(out: &mut String, graph: &Graph, config: &Config, today: Naive
     writeln!(out).unwrap();
 }
 
-fn render_stale(out: &mut String, graph: &Graph, config: &Config, today: NaiveDate) {
+fn render_stale(out: &mut String, graph: &Graph, config: &Config, today: Date) {
     writeln!(out, "## Stale").unwrap();
     writeln!(out).unwrap();
 

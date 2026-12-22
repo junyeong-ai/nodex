@@ -1,4 +1,3 @@
-use chrono::NaiveDate;
 use serde_json::{Map, Value, json};
 
 use crate::config::{FieldType, WhenPredicate, parse_when};
@@ -539,9 +538,9 @@ fn read_field_as_string(node: &Node, field: &str) -> Option<String> {
         // Date built-ins format as the canonical YAML date string so
         // equality predicates like `when = "reviewed=2026-01-01"`
         // round-trip against user-authored values.
-        "created" => node.created.map(|d| d.format("%Y-%m-%d").to_string()),
-        "updated" => node.updated.map(|d| d.format("%Y-%m-%d").to_string()),
-        "reviewed" => node.reviewed.map(|d| d.format("%Y-%m-%d").to_string()),
+        "created" => node.created.map(|d| d.to_string()),
+        "updated" => node.updated.map(|d| d.to_string()),
+        "reviewed" => node.reviewed.map(|d| d.to_string()),
         "orphan_ok" => Some(node.orphan_ok.to_string()),
         "tags" => {
             if node.tags.is_empty() {
@@ -631,7 +630,7 @@ fn validate_type(value: &Value, expected: FieldType) -> Option<TypeMismatch> {
             _ => Some(mismatch(None)),
         },
         FieldType::Date => match value {
-            Value::String(s) => match NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+            Value::String(s) => match crate::calendar::parse_day(s) {
                 Ok(_) => None,
                 Err(_) => Some(mismatch(Some(s.clone()))),
             },
@@ -937,14 +936,13 @@ mod tests {
     fn cross_field_fires_on_date_valued_builtin_predicate() {
         // `when = "reviewed=YYYY-MM-DD"` against a date-valued built-in
         // matches by canonical-string comparison.
-        use chrono::NaiveDate;
         let mut config = test_config();
         config.schema.overrides[0].cross_field = vec![CrossFieldSpec {
             when: "reviewed=2026-01-01".to_string(),
             require: "owner".to_string(),
         }];
         let mut node = make_node("adr-1", "adr", "active");
-        node.reviewed = Some(NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        node.reviewed = Some(jiff::civil::date(2026, 1, 1));
         // missing owner
         let graph = make_graph(vec![node]);
         let v = CrossFieldRule

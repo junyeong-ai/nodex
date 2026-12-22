@@ -109,8 +109,8 @@ mod tests {
     use super::*;
     use crate::config::Config;
     use crate::model::{Edge, Graph, Kind, Node, ResolvedTarget, Status};
-    use chrono::Duration;
     use indexmap::IndexMap;
+    use jiff::ToSpan;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
@@ -143,7 +143,7 @@ mod tests {
         }
     }
 
-    fn run(graph: &Graph, config: &Config, today: chrono::NaiveDate) -> RuleRun {
+    fn run(graph: &Graph, config: &Config, today: jiff::civil::Date) -> RuleRun {
         OrphanRule.check(&RuleContext {
             today,
             graph,
@@ -362,11 +362,11 @@ mod tests {
         let mut config = Config::default();
         config.detection.orphan_grace_days = 14;
         let fresh = Node {
-            created: Some(today - Duration::days(3)),
+            created: Some(today - 3.days()),
             ..doc("new", "generic")
         };
         let settled = Node {
-            created: Some(today - Duration::days(30)),
+            created: Some(today - 30.days()),
             ..doc("new", "generic")
         };
 

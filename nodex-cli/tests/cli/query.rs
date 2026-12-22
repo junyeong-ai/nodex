@@ -869,9 +869,9 @@ fn query_similar_min_score_filters_low_matches() {
 fn recent_lists_docs_within_window_newest_first() {
     let tmp = scratch();
     init_project(tmp.path());
-    let today = chrono::Local::now().date_naive();
-    let recent_date = today - chrono::Duration::days(2);
-    let stale_date = today - chrono::Duration::days(30);
+    let today = jiff::ZonedDateTime::now().date();
+    let recent_date = today - jiff::Span::new().days(2);
+    let stale_date = today - jiff::Span::new().days(30);
     write_doc(
         tmp.path(),
         "docs/recent.md",

@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -38,11 +38,14 @@ pub struct Node {
     // === Lifecycle ===
     pub status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub created: Option<NaiveDate>,
+    #[schemars(with = "Option<crate::calendar::DaySchema>")]
+    pub created: Option<Date>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub updated: Option<NaiveDate>,
+    #[schemars(with = "Option<crate::calendar::DaySchema>")]
+    pub updated: Option<Date>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reviewed: Option<NaiveDate>,
+    #[schemars(with = "Option<crate::calendar::DaySchema>")]
+    pub reviewed: Option<Date>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
 
@@ -213,11 +216,14 @@ pub struct NodeMetadata {
     // === Lifecycle ===
     pub status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub created: Option<NaiveDate>,
+    #[schemars(with = "Option<crate::calendar::DaySchema>")]
+    pub created: Option<Date>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub updated: Option<NaiveDate>,
+    #[schemars(with = "Option<crate::calendar::DaySchema>")]
+    pub updated: Option<Date>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reviewed: Option<NaiveDate>,
+    #[schemars(with = "Option<crate::calendar::DaySchema>")]
+    pub reviewed: Option<Date>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
 

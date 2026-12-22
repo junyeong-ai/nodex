@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
 use clap::Args;
+use jiff::civil::Date;
 use std::path::Path;
 
 use nodex_core::command_result::RetargetResult;
@@ -47,7 +47,7 @@ pub fn run(
     root: &Path,
     args: RetargetArgs,
     pretty: bool,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<std::process::ExitCode> {
     if args.old_id == args.new_id {
         return Err(CoreError::InvalidArgument(

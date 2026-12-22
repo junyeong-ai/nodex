@@ -6,7 +6,7 @@
 //! and quoting style survive intact. A status change produces a
 //! one-line diff.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use std::path::Path;
 
 use crate::config::Config;
@@ -102,7 +102,7 @@ pub fn transition(
     config: &Config,
     before: &Graph,
     probe: &crate::mutate::BaselineProbe,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<String> {
     let action_name = action.name();
     let plan = prepare_transition(root, rel_path, action, config, before, probe, today)?;
@@ -155,7 +155,7 @@ pub fn prepare_transition(
     config: &Config,
     before: &Graph,
     probe: &crate::mutate::BaselineProbe,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<crate::mutate::Planned> {
     let abs_path = root.join(rel_path);
 
@@ -307,7 +307,7 @@ pub fn prepare_transition(
             // descriptive `from → to` so the operator sees exactly
             // what the existing value was.
             if let Scalar::Value(existing) = editor.scalar("reviewed")
-                && let Ok(existing_date) = chrono::NaiveDate::parse_from_str(&existing, "%Y-%m-%d")
+                && let Ok(existing_date) = crate::calendar::parse_day(&existing)
                 && existing_date > today
             {
                 return Err(Error::Transition {
@@ -355,7 +355,7 @@ mod tests {
             &config,
             &before.graph,
             &probe,
-            NaiveDate::from_ymd_opt(2026, 9, 30).unwrap(),
+            jiff::civil::date(2026, 9, 30),
         );
         assert!(matches!(result, Err(Error::WriteConflict(_))), "{result:?}");
         assert_eq!(std::fs::read_to_string(root.join(path)).unwrap(), changed);

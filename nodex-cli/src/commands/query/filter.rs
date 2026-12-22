@@ -1,5 +1,5 @@
 use anyhow::Result;
-use chrono::NaiveDate;
+use jiff::civil::Date;
 
 use nodex_core::query::recent::{RecentOptions, RecentSince};
 
@@ -192,7 +192,7 @@ pub(crate) fn run_recent(
     context: &super::QueryContext<'_>,
     args: RecentArgs,
     pretty: bool,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<()> {
     let config = nodex_core::load_project(context.root)?;
     // Validate inputs BEFORE `load_graph` so an invalid flag surfaces

@@ -4,8 +4,8 @@ mod score;
 mod traverse;
 
 use anyhow::Result;
-use chrono::NaiveDate;
 use clap::{Args, Subcommand, ValueEnum};
+use jiff::civil::Date;
 use std::path::{Path, PathBuf};
 
 use nodex_core::query::recent::{DEFAULT_LIMIT, DEFAULT_SINCE_DAYS, RecentField};
@@ -235,8 +235,8 @@ pub struct SimilarityArgs {
 #[derive(Args)]
 pub struct RecentArgs {
     /// Absolute cut-off date (YYYY-MM-DD); entries on or after are returned.
-    #[arg(long, conflicts_with = "days")]
-    pub since: Option<NaiveDate>,
+    #[arg(long, conflicts_with = "days", value_parser = nodex_core::parse_day)]
+    pub since: Option<Date>,
     /// Last N days, anchored to today.
     #[arg(long, default_value_t = DEFAULT_SINCE_DAYS)]
     pub days: u32,
@@ -308,7 +308,7 @@ impl QueryContext<'_> {
     }
 }
 
-pub fn run(root: &Path, args: QueryArgs, pretty: bool, today: NaiveDate) -> Result<()> {
+pub fn run(root: &Path, args: QueryArgs, pretty: bool, today: Date) -> Result<()> {
     let context = QueryContext {
         root,
         require_current: !args.allow_stale,

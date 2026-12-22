@@ -658,7 +658,7 @@ impl BaselineProbe {
         root: &Path,
         config: &Config,
         proposal: &[(PathBuf, Proposed)],
-        today: chrono::NaiveDate,
+        today: jiff::civil::Date,
     ) -> Result<Refusals> {
         if proposal.is_empty() || (self.baseline.is_none() && self.ancestry.is_none()) {
             return Ok(Refusals::default());
@@ -1356,7 +1356,7 @@ pub fn narrow(
     config: &Config,
     base: &[(PathBuf, Proposed)],
     plans: Vec<Planned>,
-    today: chrono::NaiveDate,
+    today: jiff::civil::Date,
 ) -> Result<Narrowing> {
     let proposal = |plans: &[Planned]| -> Vec<(PathBuf, Proposed)> {
         let mut proposal: Vec<(PathBuf, Proposed)> = base.to_vec();
@@ -1583,7 +1583,7 @@ pub fn introduced(
     proposal: &[(PathBuf, Proposed)],
     diff: ProposalDiff,
     probe: &BaselineProbe,
-    today: chrono::NaiveDate,
+    today: jiff::civil::Date,
 ) -> Result<Introduced> {
     let after = crate::builder::build_with_overlay(root, config, proposal)?;
     let working =
@@ -2356,8 +2356,8 @@ mod tests {
         (PathBuf::from(rel), Proposed::Content(content.to_string()))
     }
 
-    fn today() -> chrono::NaiveDate {
-        chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
+    fn today() -> jiff::civil::Date {
+        jiff::civil::date(2026, 1, 1)
     }
 
     #[test]

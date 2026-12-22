@@ -17,7 +17,7 @@ pub mod status_flow;
 pub mod superseded_reference;
 pub mod unresolved_reference;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -203,7 +203,7 @@ pub struct RuleContext<'a> {
     /// clock so a pass is a pure function of its inputs: the same graph
     /// checked against the same date yields the same report, on any
     /// machine and on any day.
-    pub today: NaiveDate,
+    pub today: Date,
     /// What each external rule's program answered for this pass, asked
     /// before any rule runs ([`external::ExternalAnswers`]).
     pub external: &'a external::ExternalAnswers,
@@ -904,7 +904,7 @@ pub(crate) fn test_ctx<'a>(graph: &'a Graph, config: &'a Config) -> RuleContext<
         history: &UNMEASURED,
         since: None,
         steps: None,
-        today: chrono::Local::now().date_naive(),
+        today: jiff::ZonedDateTime::now().date(),
         external: &UNASKED,
     }
 }
@@ -938,7 +938,7 @@ pub fn check(
     history: &crate::history::ProjectHistory,
     since: Since<'_>,
     steps: Option<&[crate::ancestry::Step]>,
-    today: NaiveDate,
+    today: Date,
 ) -> crate::error::Result<CheckReport> {
     run_rules(
         registered_rules(config),
@@ -969,7 +969,7 @@ pub(crate) fn check_with_unresolved(
     since: Since<'_>,
     steps: Option<&[crate::ancestry::Step]>,
     unresolved: Vec<crate::query::issues::UnresolvedEdge>,
-    today: NaiveDate,
+    today: Date,
 ) -> crate::error::Result<CheckReport> {
     let classification = unresolved_reference::SharedClassification::default();
     classification
@@ -1000,7 +1000,7 @@ pub(crate) fn run_rules(
     history: &crate::history::ProjectHistory,
     since: Since<'_>,
     steps: Option<&[crate::ancestry::Step]>,
-    today: NaiveDate,
+    today: Date,
 ) -> crate::error::Result<CheckReport> {
     let external = external::ExternalAnswers::ask(&rules, graph, config, files)?;
     let probe = crate::builder::file_probe::FileProbe::default();
@@ -1229,7 +1229,7 @@ mod tests {
             history: &UNMEASURED,
             since: None,
             steps: None,
-            today: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            today: jiff::civil::date(2026, 1, 1),
             external: &crate::rules::UNASKED,
         };
         assert_eq!(ObservingRule.evaluate(&ctx).subjects, 0);
@@ -1318,7 +1318,7 @@ mod tests {
             &UNMEASURED,
             Since::None,
             None,
-            chrono::NaiveDate::from_ymd_opt(2026, 1, 1).expect("valid date"),
+            jiff::civil::date(2026, 1, 1),
         )
         .unwrap();
 
@@ -1354,7 +1354,7 @@ mod tests {
             &UNMEASURED,
             Since::None,
             None,
-            chrono::NaiveDate::from_ymd_opt(2026, 1, 1).expect("valid date"),
+            jiff::civil::date(2026, 1, 1),
         )
         .unwrap();
 

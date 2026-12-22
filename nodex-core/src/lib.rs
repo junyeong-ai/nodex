@@ -1,5 +1,6 @@
 pub mod ancestry;
 pub mod builder;
+mod calendar;
 pub mod classify;
 pub mod command_result;
 pub mod config;
@@ -33,6 +34,7 @@ pub(crate) mod yaml_text;
 // path (e.g. `nodex_core::query::similar::compute_similarity`).
 
 pub use ancestry::{Ancestry, Lines, Position, Positions, Priors, Step};
+pub use calendar::parse_day;
 pub use classify::{ClassifyEntry, ClassifyOutcome, InferredFields, classify};
 pub use command_result::{
     BuildResult, CheckResult, FileWriteFailure, IdStability, InitResult, LifecycleResult,
@@ -197,8 +199,8 @@ pub fn binary_compat_warning(config: &Config) -> Option<Warning> {
 /// against, so pinning the date keeps a test's verdict independent of the
 /// day it happens to run.
 #[cfg(test)]
-pub(crate) fn test_today() -> chrono::NaiveDate {
-    chrono::NaiveDate::from_ymd_opt(2026, 6, 15).expect("a valid calendar date")
+pub(crate) fn test_today() -> jiff::civil::Date {
+    jiff::civil::date(2026, 6, 15)
 }
 
 #[cfg(test)]

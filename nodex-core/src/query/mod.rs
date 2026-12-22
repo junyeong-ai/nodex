@@ -8,7 +8,7 @@ pub mod similar;
 pub mod structure;
 pub mod traverse;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -220,8 +220,8 @@ pub(crate) fn collect_frontmatter(
 /// from clock skew or post-dating) to 0 and saturates at `u32::MAX`,
 /// so every "days ago" / "days since" surface computes the same value
 /// the same way.
-pub(crate) fn days_between_clamped(today: NaiveDate, date: NaiveDate) -> u32 {
-    (today - date).num_days().max(0).min(u32::MAX as i64) as u32
+pub(crate) fn days_between_clamped(today: Date, date: Date) -> u32 {
+    u32::try_from((today - date).get_days()).unwrap_or(0)
 }
 
 /// A bounded detection listing with the population the detector could judge.

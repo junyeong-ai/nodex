@@ -2,7 +2,6 @@ mod commands;
 mod envelope;
 mod format;
 
-use chrono::{Local, NaiveDate};
 use clap::{Parser, Subcommand};
 use commands::build::BuildArgs;
 use commands::check::CheckArgs;
@@ -17,6 +16,7 @@ use commands::query::QueryArgs;
 use commands::rename::RenameArgs;
 use commands::retarget::RetargetArgs;
 use commands::scaffold::ScaffoldArgs;
+use jiff::civil::Date;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -46,8 +46,8 @@ pub(crate) struct Cli {
     /// written into scaffolded documents are all measured from it, so
     /// pinning it makes a run reproducible: the same graph and the same
     /// date give the same answer on any machine, on any day.
-    #[arg(long, global = true, value_name = "DATE")]
-    today: Option<NaiveDate>,
+    #[arg(long, global = true, value_name = "DATE", value_parser = nodex_core::parse_day)]
+    today: Option<Date>,
 
     #[command(subcommand)]
     command: Command,
@@ -161,7 +161,9 @@ fn main() -> std::process::ExitCode {
     // The one place the process reads a clock. Everything downstream
     // takes the date as an argument, so no library function can reach
     // ambient time and no verdict can change with the calendar alone.
-    let today = cli.today.unwrap_or_else(|| Local::now().date_naive());
+    let today = cli
+        .today
+        .unwrap_or_else(|| jiff::ZonedDateTime::now().date());
 
     if let Some(req) = cli.check_version.as_deref()
         && let Err(err) = nodex_core::verify_version(req)

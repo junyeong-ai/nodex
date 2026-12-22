@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
 use clap::Args;
+use jiff::civil::Date;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -98,7 +98,7 @@ pub fn run(
     root: &Path,
     args: MigrateArgs,
     pretty: bool,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<std::process::ExitCode> {
     let apply = args.apply;
     let mut config = nodex_core::load_project(root)?;

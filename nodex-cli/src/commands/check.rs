@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use chrono::NaiveDate;
 use clap::{Args, ValueEnum};
+use jiff::civil::Date;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -83,7 +83,7 @@ pub struct CheckArgs {
     pub baseline: super::baseline::BaselineArg,
 }
 
-pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: NaiveDate) -> Result<()> {
+pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()> {
     let severity_filter = args.severity.map(Severity::from);
     let (config, target) = resolve_target(root, &args, today)?;
 
@@ -322,7 +322,7 @@ impl CheckTarget {
 fn resolve_target(
     root: &Path,
     args: &CheckArgs,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<(nodex_core::Config, CheckTarget)> {
     if args.staged {
         return resolve_staged_target(root, args, today);
@@ -386,7 +386,7 @@ fn resolve_target(
 fn resolve_staged_target(
     root: &Path,
     args: &CheckArgs,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<(nodex_core::Config, CheckTarget)> {
     let repository = ensure_repository(root, "nodex check --staged")?;
     let checkout = Checkout::acquire(&repository)?;
@@ -457,7 +457,7 @@ fn resolve_content_target(
     pairs: &[String],
     removals: &[String],
     config: &nodex_core::Config,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<CheckTarget> {
     let probe = super::git_checkout::write_baseline(root, config)?;
 
@@ -684,7 +684,7 @@ fn resolve_diff(
     args: &CheckArgs,
     config: &nodex_core::Config,
     current: Current<'_>,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<DiffResolution> {
     let named = match args.since.as_deref() {
         Some(git_ref) => {

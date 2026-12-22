@@ -5,7 +5,7 @@
 //! frontmatter `created` / `updated` / `reviewed` dates and returned
 //! newest-first.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -21,7 +21,7 @@ pub enum RecentSince {
     /// Last `N` days, anchored to today (inclusive).
     Days(u32),
     /// Absolute cut-off date (inclusive).
-    Date(NaiveDate),
+    Date(Date),
 }
 
 /// Which date field is consulted to decide whether a node is recent.
@@ -72,7 +72,8 @@ pub struct RecentEntry {
     pub node: NodeRef,
     /// Which date field actually matched the cut-off.
     pub field: RecentField,
-    pub date: NaiveDate,
+    #[schemars(with = "crate::calendar::DaySchema")]
+    pub date: Date,
     /// Whole days between `date` and today. Future-dated documents
     /// (clock skew, deliberate post-dating) clamp to 0 rather than
     /// surfacing a negative age callers would have to defensively
@@ -83,12 +84,12 @@ pub struct RecentEntry {
 /// Find nodes whose configured date field is on/after the cut-off,
 /// with a relative window measured from `today`. Sorted newest-first
 /// with id as a stable tie-break.
-pub fn find_recent(graph: &Graph, opts: &RecentOptions, today: NaiveDate) -> Vec<RecentEntry> {
+pub fn find_recent(graph: &Graph, opts: &RecentOptions, today: Date) -> Vec<RecentEntry> {
     let cutoff = match opts.since {
         RecentSince::Date(d) => d,
-        RecentSince::Days(n) => match today.checked_sub_days(chrono::Days::new(u64::from(n))) {
+        RecentSince::Days(n) => match crate::calendar::days_before(today, n) {
             Some(d) => d,
-            // Pathological window — chrono can't represent it. Treat
+            // Pathological window — the calendar does not reach it. Treat
             // every doc as in-window (no cut-off filter).
             None => return collect_all(graph, opts, today),
         },
@@ -113,7 +114,7 @@ pub fn find_recent(graph: &Graph, opts: &RecentOptions, today: NaiveDate) -> Vec
     entries
 }
 
-fn collect_all(graph: &Graph, opts: &RecentOptions, today: NaiveDate) -> Vec<RecentEntry> {
+fn collect_all(graph: &Graph, opts: &RecentOptions, today: Date) -> Vec<RecentEntry> {
     let mut entries: Vec<RecentEntry> = graph
         .nodes()
         .values()
@@ -143,7 +144,7 @@ fn match_kind(node: &Node, kind: Option<&str>) -> bool {
     kind.is_none_or(|k| node.kind.as_str() == k)
 }
 
-fn pick_field(node: &Node, field: RecentField) -> Option<(RecentField, NaiveDate)> {
+fn pick_field(node: &Node, field: RecentField) -> Option<(RecentField, Date)> {
     match field {
         RecentField::Created => node.created.map(|d| (RecentField::Created, d)),
         RecentField::Updated => node.updated.map(|d| (RecentField::Updated, d)),
@@ -152,7 +153,7 @@ fn pick_field(node: &Node, field: RecentField) -> Option<(RecentField, NaiveDate
     }
 }
 
-fn newest_of(node: &Node) -> Option<(RecentField, NaiveDate)> {
+fn newest_of(node: &Node) -> Option<(RecentField, Date)> {
     [
         (RecentField::Updated, node.updated),
         (RecentField::Reviewed, node.reviewed),
@@ -168,15 +169,16 @@ mod tests {
     use super::*;
     use crate::model::{Kind, Status};
     use indexmap::IndexMap;
+    use jiff::ToSpan;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
     fn make_node(
         id: &str,
         kind: &str,
-        created: Option<NaiveDate>,
-        updated: Option<NaiveDate>,
-        reviewed: Option<NaiveDate>,
+        created: Option<Date>,
+        updated: Option<Date>,
+        reviewed: Option<Date>,
     ) -> Node {
         Node {
             id: id.to_string(),
@@ -217,8 +219,8 @@ mod tests {
     #[test]
     fn cutoff_excludes_older_dates() {
         let today = crate::test_today();
-        let recent = today - chrono::Duration::days(2);
-        let stale = today - chrono::Duration::days(30);
+        let recent = today - 2.days();
+        let stale = today - 30.days();
         let g = graph_with(vec![
             make_node("recent", "adr", None, Some(recent), None),
             make_node("stale", "adr", None, Some(stale), None),
@@ -239,9 +241,9 @@ mod tests {
         let n = make_node(
             "x",
             "adr",
-            Some(today - chrono::Duration::days(5)),
-            Some(today - chrono::Duration::days(1)), // newest
-            Some(today - chrono::Duration::days(3)),
+            Some(today - 5.days()),
+            Some(today - 1.days()), // newest
+            Some(today - 3.days()),
         );
         let g = graph_with(vec![n]);
         let entries = find_recent(
@@ -282,27 +284,9 @@ mod tests {
     fn newest_first_with_id_tie_break() {
         let today = crate::test_today();
         let g = graph_with(vec![
-            make_node(
-                "zzz",
-                "adr",
-                None,
-                Some(today - chrono::Duration::days(2)),
-                None,
-            ),
-            make_node(
-                "aaa",
-                "adr",
-                None,
-                Some(today - chrono::Duration::days(1)),
-                None,
-            ),
-            make_node(
-                "mmm",
-                "adr",
-                None,
-                Some(today - chrono::Duration::days(2)),
-                None,
-            ),
+            make_node("zzz", "adr", None, Some(today - 2.days()), None),
+            make_node("aaa", "adr", None, Some(today - 1.days()), None),
+            make_node("mmm", "adr", None, Some(today - 2.days()), None),
         ]);
         let entries = find_recent(
             &g,
@@ -327,7 +311,7 @@ mod tests {
                         &format!("n{i:02}"),
                         "adr",
                         None,
-                        Some(today - chrono::Duration::days(i as i64)),
+                        Some(today - (i as i64).days()),
                         None,
                     )
                 })
@@ -371,7 +355,7 @@ mod tests {
             "future",
             "adr",
             None,
-            Some(today + chrono::Duration::days(2)),
+            Some(today + 2.days()),
             None,
         )]);
         let entries = find_recent(
@@ -389,23 +373,11 @@ mod tests {
 
     #[test]
     fn absolute_date_cutoff() {
-        let cutoff = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let cutoff = jiff::civil::date(2026, 1, 1);
         let g = graph_with(vec![
-            make_node(
-                "before",
-                "adr",
-                None,
-                Some(cutoff - chrono::Duration::days(1)),
-                None,
-            ),
+            make_node("before", "adr", None, Some(cutoff - 1.days()), None),
             make_node("on", "adr", None, Some(cutoff), None),
-            make_node(
-                "after",
-                "adr",
-                None,
-                Some(cutoff + chrono::Duration::days(1)),
-                None,
-            ),
+            make_node("after", "adr", None, Some(cutoff + 1.days()), None),
         ]);
         let entries = find_recent(
             &g,

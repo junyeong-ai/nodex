@@ -751,7 +751,7 @@ mod tests {
 
     #[test]
     fn field_change_field_universe_is_exhaustive() {
-        let date = chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let date = jiff::civil::date(2026, 1, 1);
         let full = Node {
             id: "x".into(),
             path: PathBuf::from("docs/x.md"),

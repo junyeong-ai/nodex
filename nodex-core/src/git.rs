@@ -23,7 +23,7 @@
 //! [`Repository::converted_files`] names when a run is done
 //! (`commands/git_checkout.rs`).
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -1218,7 +1218,8 @@ impl Repository {
 pub struct CommitStamp {
     pub id: String,
     /// Commit time, as git records it.
-    pub committed: chrono::DateTime<chrono::Utc>,
+    #[schemars(with = "crate::calendar::TimestampSchema")]
+    pub committed: jiff::Timestamp,
     /// The first line of its message.
     pub subject: String,
 }
@@ -1264,7 +1265,7 @@ fn file_events(stream: &[u8]) -> io::Result<Vec<(Vec<u8>, FileEvent)>> {
         let committed = std::str::from_utf8(fields[at + 1])
             .ok()
             .and_then(|seconds| seconds.parse().ok())
-            .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
             .ok_or_else(|| malformed("an unreadable commit time"))?;
         let commit = CommitStamp {
             id: String::from_utf8_lossy(fields[at]).into_owned(),
@@ -1404,7 +1405,7 @@ pub struct History {
     /// position: the zone-free reading a kept [`HistoryRecord`] stores.
     seconds: Vec<i64>,
     /// The local calendar date of each commit, by walk position.
-    dates: Vec<NaiveDate>,
+    dates: Vec<Date>,
     /// `(project-relative path, walk position)` sorted by path, so
     /// everything under a directory is one contiguous range.
     touches: Vec<(OsString, u32)>,
@@ -1464,7 +1465,7 @@ impl History {
             |detail: &str| io::Error::other(format!("git reported {detail} for a commit"));
         let fields: Vec<&[u8]> = stream.split(|byte| *byte == 0).collect();
         let mut seconds: Vec<i64> = Vec::new();
-        let mut dates: Vec<NaiveDate> = Vec::new();
+        let mut dates: Vec<Date> = Vec::new();
         let mut touches: Vec<(OsString, u32)> = Vec::new();
         let mut at = 0usize;
         while at < fields.len() {
@@ -1611,7 +1612,7 @@ impl History {
     /// the hour it was asked for: `--since <date>` fills the time of day
     /// it was not given from the clock, so one repository read twice in a
     /// day answers twice.
-    pub fn commits_since(&self, path: &Path, reviewed: NaiveDate) -> u32 {
+    pub fn commits_since(&self, path: &Path, reviewed: Date) -> u32 {
         let mut counted: Vec<u32> = self
             .touching(&git_path(path))
             .filter(|commit| self.dates[*commit as usize] > reviewed)
@@ -1651,11 +1652,12 @@ impl History {
 
 /// The operator's calendar day at `seconds` since the epoch — `None` for a
 /// time no calendar holds.
-fn local_day(seconds: i64) -> Option<NaiveDate> {
+fn local_day(seconds: i64) -> Option<Date> {
+    let instant = jiff::Timestamp::from_second(seconds).ok()?;
     Some(
-        chrono::DateTime::from_timestamp(seconds, 0)?
-            .with_timezone(&chrono::Local)
-            .date_naive(),
+        instant
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .date(),
     )
 }
 
@@ -1673,7 +1675,7 @@ fn project_relative(path: &Path, prefix: &Path) -> Option<OsString> {
 #[cfg(test)]
 pub(crate) mod fixture {
     use super::command;
-    use chrono::{NaiveDate, TimeZone};
+    use jiff::civil::Date;
     use std::path::Path;
 
     /// Run `git` in `root` under a fixed identity, so nothing a machine
@@ -1703,12 +1705,13 @@ pub(crate) mod fixture {
 
     /// Commit `files` as one commit dated `when` in the operator's own
     /// zone, so a fixture's calendar days are the days the count reads.
-    pub(crate) fn commit_on(root: &Path, when: NaiveDate, hour: u32, files: &[(&str, &str)]) {
-        let stamp = chrono::Local
-            .from_local_datetime(&when.and_hms_opt(hour, 0, 0).expect("a valid hour"))
-            .earliest()
+    pub(crate) fn commit_on(root: &Path, when: Date, hour: i8, files: &[(&str, &str)]) {
+        let stamp = when
+            .at(hour, 0, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .expect("a local time on this day")
-            .to_rfc3339();
+            .strftime("%Y-%m-%dT%H:%M:%S%:z")
+            .to_string();
         for (path, body) in files {
             let file = root.join(path);
             std::fs::create_dir_all(file.parent().expect("a file has a parent")).unwrap();
@@ -1735,6 +1738,7 @@ pub(crate) mod fixture {
 mod tests {
     use super::fixture::{commit_on, history_repo, run_git};
     use super::*;
+    use jiff::ToSpan;
 
     /// Initialise a repository at `root` holding one committed document,
     /// in a project directory at `prefix` (the project *is* the repository
@@ -2001,11 +2005,11 @@ mod tests {
     #[test]
     fn the_review_day_bounds_the_count_whatever_hour_it_is_asked_at() {
         let dir = history_repo();
-        let reviewed = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
+        let reviewed = jiff::civil::date(2024, 3, 10);
         commit_on(dir.path(), reviewed, 23, &[("a.txt", "reviewed day\n")]);
         commit_on(
             dir.path(),
-            reviewed.succ_opt().unwrap(),
+            reviewed.tomorrow().unwrap(),
             0,
             &[("a.txt", "day after\n")],
         );
@@ -2022,8 +2026,8 @@ mod tests {
     #[test]
     fn a_directory_counts_a_commit_once_however_many_files_it_changed() {
         let dir = history_repo();
-        let reviewed = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
-        let day = reviewed.succ_opt().unwrap();
+        let reviewed = jiff::civil::date(2024, 3, 10);
+        let day = reviewed.tomorrow().unwrap();
         commit_on(
             dir.path(),
             day,
@@ -2047,8 +2051,8 @@ mod tests {
     #[test]
     fn a_project_below_the_repository_root_measures_only_itself() {
         let dir = history_repo();
-        let reviewed = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
-        let day = reviewed.succ_opt().unwrap();
+        let reviewed = jiff::civil::date(2024, 3, 10);
+        let day = reviewed.tomorrow().unwrap();
         commit_on(dir.path(), day, 9, &[("site/a.md", "project\n")]);
         commit_on(dir.path(), day, 10, &[("a.md", "repository root\n")]);
         commit_on(dir.path(), day, 11, &[("a.md", "root again\n")]);
@@ -2067,7 +2071,7 @@ mod tests {
         let dir = history_repo();
         commit_on(
             dir.path(),
-            NaiveDate::from_ymd_opt(2024, 3, 11).unwrap(),
+            jiff::civil::date(2024, 3, 11),
             9,
             &[("a.txt", "one\n")],
         );
@@ -2078,10 +2082,7 @@ mod tests {
         assert!(
             History::read(&repository, "HEAD..HEAD")
                 .expect("an empty range is still a reading")
-                .commits_since(
-                    Path::new("a.txt"),
-                    NaiveDate::from_ymd_opt(2024, 3, 10).unwrap()
-                )
+                .commits_since(Path::new("a.txt"), jiff::civil::date(2024, 3, 10))
                 == 0
         );
     }
@@ -2095,10 +2096,10 @@ mod tests {
     #[test]
     fn a_name_carrying_a_newline_reads_back_whole() {
         let dir = history_repo();
-        let reviewed = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
+        let reviewed = jiff::civil::date(2024, 3, 10);
         commit_on(
             dir.path(),
-            reviewed.succ_opt().unwrap(),
+            reviewed.tomorrow().unwrap(),
             9,
             &[("\nodd.md", "odd\n"), ("plain.md", "plain\n")],
         );
@@ -2117,8 +2118,8 @@ mod tests {
     #[test]
     fn a_side_branch_the_merge_did_not_keep_still_counts() {
         let dir = history_repo();
-        let reviewed = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
-        let day = reviewed.succ_opt().unwrap();
+        let reviewed = jiff::civil::date(2024, 3, 10);
+        let day = reviewed.tomorrow().unwrap();
         commit_on(dir.path(), day, 8, &[("a.txt", "base\n")]);
         run_git(dir.path(), &["checkout", "-q", "-b", "feat"]);
         commit_on(dir.path(), day, 9, &[("a.txt", "feat\n")]);
@@ -2153,8 +2154,8 @@ mod tests {
     #[test]
     fn a_merge_counts_only_where_it_changed_the_path_against_every_parent() {
         let dir = history_repo();
-        let reviewed = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
-        let day = reviewed.succ_opt().unwrap();
+        let reviewed = jiff::civil::date(2024, 3, 10);
+        let day = reviewed.tomorrow().unwrap();
         commit_on(dir.path(), day, 8, &[("p.txt", "base\n")]);
         run_git(dir.path(), &["checkout", "-q", "-b", "feat"]);
         commit_on(dir.path(), day, 9, &[("p.txt", "feat\n")]);
@@ -2219,8 +2220,8 @@ mod tests {
     #[test]
     fn a_commit_that_changed_nothing_does_not_desynchronise_the_walk() {
         let dir = history_repo();
-        let reviewed = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
-        let day = reviewed.succ_opt().unwrap();
+        let reviewed = jiff::civil::date(2024, 3, 10);
+        let day = reviewed.tomorrow().unwrap();
         commit_on(dir.path(), day, 8, &[("a.txt", "one\n")]);
         run_git(
             dir.path(),
@@ -2242,8 +2243,8 @@ mod tests {
     #[test]
     fn merges_that_introduced_nothing_do_not_desynchronise_the_walk() {
         let dir = history_repo();
-        let reviewed = NaiveDate::from_ymd_opt(2024, 3, 10).unwrap();
-        let day = reviewed.succ_opt().unwrap();
+        let reviewed = jiff::civil::date(2024, 3, 10);
+        let day = reviewed.tomorrow().unwrap();
         commit_on(dir.path(), day, 8, &[("a.txt", "base\n")]);
         run_git(dir.path(), &["tag", "base"]);
         // Named rather than inherited: which branch `git init` starts on is
@@ -2280,7 +2281,7 @@ mod tests {
     fn history_kept_midway() -> (tempfile::TempDir, String) {
         let dir = history_repo();
         let root = dir.path();
-        let day = |d| NaiveDate::from_ymd_opt(2024, 3, d).unwrap();
+        let day = |d| jiff::civil::date(2024, 3, d);
         commit_on(root, day(1), 9, &[("src/a.rs", "1\n"), ("doc.md", "d\n")]);
         run_git(root, &["branch", "-M", "trunk"]);
         run_git(root, &["checkout", "-q", "-b", "side"]);
@@ -2315,9 +2316,8 @@ mod tests {
         paths
             .iter()
             .flat_map(|path| {
-                (0..=6).map(move |d| {
-                    let reviewed =
-                        NaiveDate::from_ymd_opt(2024, 2, 29).unwrap() + chrono::Duration::days(d);
+                (0..=6i8).map(move |d| {
+                    let reviewed = jiff::civil::date(2024, 2, 29) + d.days();
                     history.commits_since(Path::new(path), reviewed)
                 })
             })
@@ -2340,10 +2340,7 @@ mod tests {
             .unwrap();
         assert_eq!(counts(&joined), counts(&whole));
         assert_eq!(
-            whole.commits_since(
-                Path::new("src/a.rs"),
-                NaiveDate::from_ymd_opt(2024, 3, 1).unwrap()
-            ),
+            whole.commits_since(Path::new("src/a.rs"), jiff::civil::date(2024, 3, 1)),
             3,
             "the side branch's commit, trunk's, and the merge that resolved into neither"
         );
@@ -2400,7 +2397,7 @@ mod tests {
     fn ancestry_is_asked_of_git_and_an_unknown_commit_is_no_answer() {
         let dir = history_repo();
         let root = dir.path();
-        let day = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        let day = jiff::civil::date(2024, 3, 1);
         commit_on(root, day, 9, &[("a.txt", "1\n")]);
         let first = head_of(root);
         run_git(root, &["checkout", "-q", "-b", "side"]);
@@ -2436,7 +2433,7 @@ mod tests {
     fn a_history_git_can_reshape_in_place_is_named_as_one() {
         let dir = history_repo();
         let root = dir.path();
-        let day = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        let day = jiff::civil::date(2024, 3, 1);
         commit_on(root, day, 9, &[("a.txt", "1\n")]);
         let first = head_of(root);
         commit_on(root, day, 10, &[("a.txt", "2\n")]);

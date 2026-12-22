@@ -1,4 +1,4 @@
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use schemars::JsonSchema;
 use std::collections::BTreeSet;
 
@@ -11,7 +11,8 @@ use super::{DetectionOutcome, NodeRef};
 pub struct OrphanEntry {
     #[serde(flatten)]
     pub node: NodeRef,
-    pub created: Option<NaiveDate>,
+    #[schemars(with = "Option<crate::calendar::DaySchema>")]
+    pub created: Option<Date>,
 }
 
 /// Find the documents nothing references, as of `today`.
@@ -42,14 +43,10 @@ pub struct OrphanEntry {
 /// subtracted through the checked API, and a horizon no document can be
 /// placed against guards nothing — the reading `find_stale_past` gives
 /// its own.
-pub fn find_orphans(
-    graph: &Graph,
-    config: &Config,
-    today: NaiveDate,
-) -> DetectionOutcome<OrphanEntry> {
-    let Some(grace_cutoff) = today.checked_sub_days(chrono::Days::new(u64::from(
-        config.detection.orphan_grace_days,
-    ))) else {
+pub fn find_orphans(graph: &Graph, config: &Config, today: Date) -> DetectionOutcome<OrphanEntry> {
+    let Some(grace_cutoff) =
+        crate::calendar::days_before(today, config.detection.orphan_grace_days)
+    else {
         return DetectionOutcome::inert();
     };
 
@@ -96,7 +93,8 @@ pub fn find_orphans(
 pub struct StaleEntry {
     #[serde(flatten)]
     pub node: NodeRef,
-    pub reviewed: NaiveDate,
+    #[schemars(with = "crate::calendar::DaySchema")]
+    pub reviewed: Date,
     /// Whole days between the `reviewed` date and today. Mirrors
     /// [`crate::query::recent::RecentEntry::days_ago`] — same
     /// invariant (always ≥ 0), same type, same clamp.
@@ -112,7 +110,7 @@ pub struct StaleEntry {
 pub fn find_stale(
     graph: &Graph,
     config: &Config,
-    today: NaiveDate,
+    today: Date,
 ) -> Option<DetectionOutcome<StaleEntry>> {
     config
         .detection
@@ -132,9 +130,9 @@ pub(crate) fn find_stale_past(
     graph: &Graph,
     config: &Config,
     stale_days: u32,
-    today: NaiveDate,
+    today: Date,
 ) -> DetectionOutcome<StaleEntry> {
-    let Some(cutoff) = today.checked_sub_days(chrono::Days::new(u64::from(stale_days))) else {
+    let Some(cutoff) = crate::calendar::days_before(today, stale_days) else {
         return DetectionOutcome::inert();
     };
 
@@ -179,8 +177,8 @@ pub(crate) fn find_stale_past(
 mod tests {
     use super::*;
     use crate::model::{Edge, Kind, Node, ResolvedTarget, Status};
-    use chrono::Duration;
     use indexmap::IndexMap;
+    use jiff::ToSpan;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -239,16 +237,16 @@ mod tests {
         let g = graph_with(
             vec![
                 Node {
-                    reviewed: Some(today - Duration::days(300)),
+                    reviewed: Some(today - 300.days()),
                     ..node("past", "generic", "active")
                 },
                 Node {
-                    reviewed: Some(today - Duration::days(1)),
+                    reviewed: Some(today - 1.days()),
                     ..node("fresh", "generic", "active")
                 },
                 node("undated", "generic", "active"),
                 Node {
-                    reviewed: Some(today - Duration::days(300)),
+                    reviewed: Some(today - 300.days()),
                     ..node("retired", "generic", "archived")
                 },
             ],
@@ -272,7 +270,7 @@ mod tests {
         let today = crate::test_today();
         let g = graph_with(
             vec![Node {
-                reviewed: Some(today - Duration::days(300)),
+                reviewed: Some(today - 300.days()),
                 ..node("past", "generic", "active")
             }],
             vec![],
@@ -295,11 +293,11 @@ mod tests {
         let g = graph_with(
             vec![
                 Node {
-                    reviewed: Some(today - Duration::days(180)),
+                    reviewed: Some(today - 180.days()),
                     ..node("on-the-day", "generic", "active")
                 },
                 Node {
-                    reviewed: Some(today - Duration::days(179)),
+                    reviewed: Some(today - 179.days()),
                     ..node("day-inside", "generic", "active")
                 },
             ],
@@ -419,11 +417,11 @@ mod tests {
                     ..node("by-flag", "generic", "active")
                 },
                 Node {
-                    created: Some(today - Duration::days(3)),
+                    created: Some(today - 3.days()),
                     ..node("in-grace", "generic", "active")
                 },
                 Node {
-                    created: Some(today - Duration::days(30)),
+                    created: Some(today - 30.days()),
                     ..node("past-grace", "generic", "active")
                 },
                 node("self-citing", "generic", "active"),

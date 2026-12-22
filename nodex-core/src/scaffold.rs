@@ -22,8 +22,8 @@
 //! ride the envelope as warnings, so a fill-me-in placeholder stays
 //! scaffoldable.
 
-use chrono::NaiveDate;
 use globset::Glob;
+use jiff::civil::Date;
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -106,7 +106,7 @@ pub fn scaffold(
     probe: &crate::mutate::BaselineProbe,
     write: bool,
     force: bool,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<(ScaffoldResult, Vec<Warning>)> {
     // 1. Validate kind against config, and the supplied fields' keys.
     if !config
@@ -586,7 +586,7 @@ pub fn render_default_frontmatter(
     kind: &str,
     fields: &[(String, String)],
     config: &Config,
-    today: NaiveDate,
+    today: Date,
 ) -> String {
     let required: Vec<String> = config.required_for(kind).to_vec();
     let today_field = today.to_string();
@@ -674,7 +674,7 @@ fn render_document(
     spec: &ScaffoldSpec,
     path: &Path,
     config: &Config,
-    today: NaiveDate,
+    today: Date,
 ) -> String {
     let frontmatter = render_default_frontmatter(
         id,
@@ -1137,7 +1137,7 @@ mod tests {
         use crate::git::fixture::{commit_on, history_repo};
         let repo = history_repo();
         let root = repo.path();
-        let day = |n| NaiveDate::from_ymd_opt(2026, 1, n).expect("a valid day");
+        let day = |n| jiff::civil::date(2026, 1, n);
         commit_on(
             root,
             day(1),

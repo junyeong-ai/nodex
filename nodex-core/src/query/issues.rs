@@ -5,8 +5,8 @@
 //! All collectors defer to existing functions; this module is pure
 //! composition and adds a summary aggregate.
 
-use chrono::NaiveDate;
 use globset::GlobMatcher;
+use jiff::civil::Date;
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -119,7 +119,7 @@ pub fn find_issues(
     history: &crate::history::ProjectHistory,
     diff: Option<&crate::diff::GraphDiff>,
     steps: Option<&[crate::ancestry::Step]>,
-    today: NaiveDate,
+    today: Date,
 ) -> crate::error::Result<IssueReport> {
     let orphans = find_orphans(graph, config, today).entries;
     let stale = find_stale(graph, config, today).map_or_else(Vec::new, |outcome| outcome.entries);
@@ -408,6 +408,7 @@ mod tests {
     use super::*;
     use crate::model::{GraphMeta, Kind, Node, Status};
     use indexmap::IndexMap;
+    use jiff::ToSpan;
     use std::path::PathBuf;
 
     fn node(id: &str) -> Node {
@@ -791,7 +792,7 @@ mod tests {
         config.detection.stale_days = Some(180);
         let mut both = node("both-problems");
         both.orphan_ok = false;
-        both.reviewed = Some(today - chrono::Duration::days(300));
+        both.reviewed = Some(today - 300.days());
         let graph = graph_of(
             vec![both],
             vec![Edge {

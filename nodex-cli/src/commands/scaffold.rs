@@ -1,6 +1,6 @@
 use anyhow::Result;
-use chrono::NaiveDate;
 use clap::Args;
+use jiff::civil::Date;
 use std::path::{Path, PathBuf};
 
 use nodex_core::model::Kind;
@@ -65,7 +65,7 @@ fn parse_field(s: &str) -> Result<(String, String), String> {
     Ok((key.to_string(), value.to_string()))
 }
 
-pub fn run(root: &Path, args: ScaffoldArgs, pretty: bool, today: NaiveDate) -> Result<()> {
+pub fn run(root: &Path, args: ScaffoldArgs, pretty: bool, today: Date) -> Result<()> {
     let mut config = nodex_core::load_project(root)?;
     args.baseline.apply_to(&mut config);
     // The version pin gates *writing*, not previewing — a dry-run only

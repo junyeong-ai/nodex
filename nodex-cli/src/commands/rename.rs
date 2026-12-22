@@ -3,7 +3,7 @@ use clap::Args;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use nodex_core::Config;
 use nodex_core::builder::scanner::Proposed;
 use nodex_core::command_result::{IdStability, RenameResult};
@@ -32,7 +32,7 @@ pub fn run(
     root: &Path,
     args: RenameArgs,
     pretty: bool,
-    today: NaiveDate,
+    today: Date,
 ) -> Result<std::process::ExitCode> {
     let mut config = nodex_core::load_project(root)?;
     args.baseline.apply_to(&mut config);

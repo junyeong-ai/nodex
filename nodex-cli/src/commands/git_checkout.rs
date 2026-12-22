@@ -880,7 +880,7 @@ pub fn violations_at(
     baselined: bool,
     work_tree: &Path,
     current: &nodex_core::Graph,
-    today: chrono::NaiveDate,
+    today: jiff::civil::Date,
 ) -> Result<Vec<nodex_core::Violation>> {
     let tree = match at.recorded(repository)? {
         Recorded::Tree(tree) => tree,
