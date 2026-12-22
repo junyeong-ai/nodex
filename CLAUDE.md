@@ -1,9 +1,6 @@
 # Nodex
 
-`./scripts/check.sh` before every push; a yellow banner means a tool was missing and the
-run does not count. An import only `#[cfg(unix)]` tests use fails on Windows CI alone:
-`RUSTFLAGS="-D warnings" cargo check --workspace --tests --all-features --target
-x86_64-pc-windows-msvc` catches it.
+`./scripts/check.sh` ends on the green banner before every push.
 
 A rule lives where it is broken, as a type, a test or the rustdoc there. These have no
 such place, and nothing fails when one is missed:
