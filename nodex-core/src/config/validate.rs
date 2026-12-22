@@ -855,11 +855,6 @@ impl Config {
                         cf.require
                     )));
                 }
-                // Self-consistency: a `require` field must accept a
-                // tool-generated default that the same rule then accepts,
-                // or scaffold/migrate would write a document that fails
-                // this very rule on the next check.
-                ensure_cross_field_default_satisfiable(&cf.require, &types, &enums, &ctx)?;
             }
         }
         Ok(())
@@ -2254,24 +2249,6 @@ impl Config {
         if let Some(dup) = required.iter().find(|v| !seen_required.insert(v.as_str())) {
             return Err(Error::Config(format!(
                 "{ctx}: required lists {dup:?} more than once — drop the duplicate"
-            )));
-        }
-
-        // A required collection-valued built-in (`tags`, `supersedes`,
-        // `implements`, `related`, `covers`) is self-inconsistent: the
-        // only value `scaffold` / `migrate` can default it to is `[]`,
-        // which `required_field` treats as missing — so every tool-written
-        // document would fail this very rule. Same reasoning as the
-        // empty-enum guard below. Reject it; these relations are
-        // intrinsically optional (a document with no successor / no tags
-        // is normal), and a required-presence intent has no tool-writable
-        // satisfying value.
-        if let Some(field) = required.iter().find(|f| is_collection_builtin(f)) {
-            return Err(Error::Config(format!(
-                "{ctx}: required lists {field:?}, a collection-valued built-in — \
-                 scaffold/migrate can only default it to [], which the rule treats as \
-                 missing, so any tool-written document would fail this rule. Collections \
-                 are intrinsically optional; drop it from required."
             )));
         }
 

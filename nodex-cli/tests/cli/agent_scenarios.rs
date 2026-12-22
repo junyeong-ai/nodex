@@ -379,7 +379,7 @@ fn ai_missing_fields_agree_with_schema_presence_for_collections() {
             .iter()
             .map(|n| n["id"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["absent", "empty-array"]
+        ["absent", "empty-array", "empty-object"]
     );
     let output = nodex(root).arg("check").output().unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -392,7 +392,7 @@ fn ai_missing_fields_agree_with_schema_presence_for_collections() {
             .filter(|v| v["rule_id"] == "required_field")
             .map(|v| v["node_id"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["absent", "empty-array"]
+        ["absent", "empty-array", "empty-object"]
     );
     assert_eq!(
         check["data"]["violations"]
@@ -402,7 +402,7 @@ fn ai_missing_fields_agree_with_schema_presence_for_collections() {
             .filter(|v| v["rule_id"] == "cross_field")
             .map(|v| v["node_id"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["array", "empty-object", "false", "object", "zero"]
+        ["array", "false", "object", "zero"]
     );
     let paths = run_json(nodex(root).args(["query", "nodes", "--missing", "path"]));
     assert_eq!(paths["total"], 0);

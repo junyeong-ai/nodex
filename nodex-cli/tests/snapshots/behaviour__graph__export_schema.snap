@@ -23,6 +23,7 @@ exit: 0
       },
       "created": {
         "format": "date",
+        "minLength": 1,
         "type": "string"
       },
       "id": {

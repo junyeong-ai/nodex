@@ -70,10 +70,11 @@ generic = "{stem}.md"
 # guide = "docs/guides/{slug}/guide.md"
 
 [schema]
-# Fields every document must author. id / title / kind / status / orphan_ok
-# are resolved by the parser for every document (identity rules, H1 fallback,
-# the [[statuses.flow]] initial of a governed kind, else statuses.initial) —
-# listing them here is rejected at load.
+# Fields every document must author; an empty value (`""`, `[]`) counts as
+# missing. id / title / kind / status / orphan_ok are resolved by the parser
+# for every document (identity rules, H1 fallback, the [[statuses.flow]]
+# initial of a governed kind, else statuses.initial) — listing them here is
+# rejected at load.
 # required = ["created", "owner"]
 #
 # `mode = "lenient"` (default) lets undeclared frontmatter keys land in

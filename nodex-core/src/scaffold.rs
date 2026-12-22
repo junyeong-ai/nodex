@@ -569,12 +569,12 @@ fn sequence_maximum(graph: &Graph, matcher: &globset::GlobMatcher, pattern: &str
 
 // ─── frontmatter rendering ──────────────────────────────────────────
 
-/// Render a YAML frontmatter body (without `---` delimiters) that
-/// satisfies every `required` + `cross_field` rule the project has
-/// declared for `kind`. Shared between `scaffold` (creating a new
-/// file, where `fields` carries the caller's supplied pairs) and
-/// `migrate` (injecting frontmatter into a bare file, `fields = &[]`)
-/// so both paths produce documents that pass `check` immediately.
+/// Render a YAML frontmatter body (without `---` delimiters) that carries
+/// every field the project's `required` + `cross_field` rules ask of `kind`.
+/// A field only its author can fill is written empty, which `check` reports
+/// as missing until it is filled. Shared between `scaffold` (creating a new
+/// file, where `fields` carries the caller's supplied pairs) and `migrate`
+/// (injecting frontmatter into a bare file, `fields = &[]`).
 ///
 /// Supplied `fields` render right after the four identity lines and
 /// enter `seen` before the defaults and the cross_field fixpoint, so a
@@ -750,9 +750,8 @@ fn default_for_field(field: &str, kind: &str, config: &Config, today: &str) -> S
     match field {
         "created" | "updated" | "reviewed" => today.to_string(),
         "owner" | "superseded_by" => "\"\"".to_string(),
-        // Every collection-valued built-in defaults to an empty list —
-        // `covers` included, so a (required) `covers` never falls through
-        // to the `""` arm and emits a `covers` edge with an empty target.
+        // An empty list, not `""`: one string is a list of one, which
+        // would cite a document named "".
         "supersedes" | "implements" | "related" | "tags" | "covers" => "[]".to_string(),
         _ => "\"\"".to_string(),
     }

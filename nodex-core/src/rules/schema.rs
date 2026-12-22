@@ -474,8 +474,9 @@ impl Rule for ExplicitFieldRule {
 
 // ─── helpers ────────────────────────────────────────────────────────────
 
-/// Return true when `field` has no value on the node. Every built-in
-/// frontmatter field has an explicit arm — the `other` arm only
+/// Return true when `field` has no value on the node, where an empty one is
+/// no value: `owner: ""` and `covers: []` say what leaving the key out says.
+/// Every built-in frontmatter field has an explicit arm — the `other` arm only
 /// reaches project-specific `attrs` keys. A missing built-in arm
 /// would silently fall into the `attrs` lookup, which returns `None`
 /// for struct-backed fields and therefore *always* reports them as
@@ -484,8 +485,10 @@ impl Rule for ExplicitFieldRule {
 /// the same parsed node, so the guard and this rule can never disagree
 /// about what "missing" means.
 pub(crate) fn is_field_missing(node: &Node, field: &str) -> bool {
+    let blank = |value: &Option<String>| value.as_deref().is_none_or(str::is_empty);
+    let all_blank = |values: &[String]| values.iter().all(String::is_empty);
     if let Some(values) = node.relation_values(field) {
-        return values.is_empty();
+        return all_blank(values);
     }
     match field {
         "id" => node.id.is_empty(),
@@ -495,21 +498,23 @@ pub(crate) fn is_field_missing(node: &Node, field: &str) -> bool {
         "created" => node.created.is_none(),
         "updated" => node.updated.is_none(),
         "reviewed" => node.reviewed.is_none(),
-        "owner" => node.owner.is_none(),
-        "superseded_by" => node.superseded_by.is_none(),
-        "supersedes" => node.supersedes.is_empty(),
-        "implements" => node.implements.is_empty(),
-        "related" => node.related.is_empty(),
-        "tags" => node.tags.is_empty(),
-        "covers" => node.covers.is_empty(),
+        "owner" => blank(&node.owner),
+        "superseded_by" => blank(&node.superseded_by),
+        "tags" => all_blank(&node.tags),
+        "covers" => all_blank(&node.covers),
         // Structural path and the defaulted boolean are always present.
         "orphan_ok" | "path" => false,
-        other => match node.attrs.get(other) {
-            None | Some(Value::Null) => true,
-            Some(Value::String(s)) => s.is_empty(),
-            Some(Value::Array(a)) => a.is_empty(),
-            _ => false,
-        },
+        other => node.attrs.get(other).is_none_or(is_blank),
+    }
+}
+
+fn is_blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(s) => s.is_empty(),
+        Value::Array(items) => items.iter().all(is_blank),
+        Value::Object(entries) => entries.is_empty(),
+        Value::Bool(_) | Value::Number(_) => false,
     }
 }
 
@@ -533,8 +538,8 @@ fn read_field_as_string(node: &Node, field: &str) -> Option<String> {
         // declare it in types / enums / required / cross_field. Query
         // equality reads it here; presence uses `is_field_missing`.
         "path" => Some(crate::path_guard::forward_string(&node.path)),
-        "owner" => node.owner.clone(),
-        "superseded_by" => node.superseded_by.clone(),
+        "owner" => node.owner.as_deref().and_then(none_if_empty),
+        "superseded_by" => node.superseded_by.as_deref().and_then(none_if_empty),
         // Date built-ins format as the canonical YAML date string so
         // equality predicates like `when = "reviewed=2026-01-01"`
         // round-trip against user-authored values.
@@ -978,15 +983,41 @@ mod tests {
     }
 
     #[test]
-    fn is_field_missing_handles_covers_as_collection() {
-        // `covers` (Vec<String>) joined the built-in roster late; its
-        // arm must check `is_empty()` like the other vectors, not
-        // fall through to the attrs catch-all.
-        let mut node = make_node("adr-1", "adr", "active");
-        node.covers.clear();
-        assert!(is_field_missing(&node, "covers"));
-        node.covers.push("src/lib.rs".into());
-        assert!(!is_field_missing(&node, "covers"));
+    fn an_empty_value_is_missing_whatever_the_field() {
+        let read = |line: &str| {
+            let text = format!("---\nid: a\n{line}\n---\n");
+            let relations = [crate::config::FrontmatterRelation {
+                field: "consumes".into(),
+                relation: None,
+                retarget: crate::config::RetargetPolicy::Keep,
+            }];
+            crate::parser::frontmatter::parse_frontmatter_with_relations(
+                std::path::Path::new("a.md"),
+                &text,
+                &relations,
+            )
+            .expect("parses")
+            .0
+        };
+        for field in [
+            "owner",
+            "superseded_by",
+            "covers",
+            "tags",
+            "consumes",
+            "team",
+        ] {
+            for empty in ["", "\"\"", "[]", "[\"\"]"] {
+                assert!(
+                    is_field_missing(&read(&format!("{field}: {empty}")), field),
+                    "{field}: {empty}"
+                );
+            }
+            assert!(
+                !is_field_missing(&read(&format!("{field}: x")), field),
+                "{field}"
+            );
+        }
     }
 
     #[test]
@@ -1270,20 +1301,18 @@ mod tests {
         let config = forbidding(&["covers", "owner", "legacy"]);
         let mut carried = make_node("adr-1", "adr", "active");
         carried.covers = vec!["src/lib.rs".to_string()];
-        // Presence is `required_field`'s: an empty list or an empty attrs
-        // string reads as absent, an `owner: ""` as present.
+        // Presence is `required_field`'s: an empty value is an absent one.
         let mut empty = make_node("adr-2", "adr", "active");
         empty
             .attrs
             .insert("legacy".to_string(), Value::String(String::new()));
-        let mut blank_owner = make_node("adr-3", "adr", "active");
-        blank_owner.owner = Some(String::new());
+        empty.owner = Some(String::new());
         let mut other_kind = make_node("guide-1", "guide", "active");
         other_kind.covers = vec!["src/lib.rs".to_string()];
 
-        let graph = make_graph(vec![carried, empty, blank_owner, other_kind]);
+        let graph = make_graph(vec![carried, empty, other_kind]);
         let run = ForbiddenFieldRule.check(&super::super::test_ctx(&graph, &config));
-        assert_eq!(run.subjects, 3, "the three adr documents are guarded");
+        assert_eq!(run.subjects, 2, "both adr documents are guarded");
         let flagged: Vec<(&str, &str)> = run
             .violations
             .iter()
@@ -1294,7 +1323,7 @@ mod tests {
                 other => panic!("{other:?}"),
             })
             .collect();
-        assert_eq!(flagged, vec![("adr-1", "covers"), ("adr-3", "owner")]);
+        assert_eq!(flagged, vec![("adr-1", "covers")]);
         assert_eq!(
             run.violations[0].message,
             "field \"covers\" is forbidden for kind \"adr\" (schema.overrides forbidden)"

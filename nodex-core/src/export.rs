@@ -28,10 +28,10 @@ use crate::rules::Severity;
 /// The schema describes *authorable* frontmatter — the shape a user
 /// writes in the `---` block — and is the *structural* half of the
 /// contract: it encodes the per-field constraints JSON Schema expresses
-/// cleanly — field presence (`required`) and absence (`forbidden`), JSON
-/// type (`types`), closed vocabularies (`enums`, plus the `kind`/`status`
-/// allowed sets), and, in strict mode, rejection of undeclared fields
-/// (`additionalProperties: false`).
+/// cleanly — a field's value being there (`required`) or its key being absent
+/// (`forbidden`), JSON type (`types`), closed vocabularies (`enums`, plus the
+/// `kind`/`status` allowed sets), and, in strict mode, rejection of undeclared
+/// fields (`additionalProperties: false`).
 ///
 /// `required` lists only the fields a document must author — by
 /// loader guarantee: `Config::validate` rejects a `required` entry
@@ -44,35 +44,17 @@ use crate::rules::Severity;
 /// Two facets of `check` deliberately live elsewhere, because forcing
 /// them into the schema would either mislead a code generator or couple
 /// the schema to `check`'s internal field typing:
-/// - *emptiness-as-absence*: for an ordinary field, `check` treats an
-///   explicitly empty value (`field: ""` / `field: []`) as an absent
-///   field, with a field-by-field nuance — a `String` field counts empty
-///   as missing, an `Option<String>` field counts it as present — that
-///   tracks `check`'s Rust types, not anything JSON Schema can mirror. So
-///   for those fields the schema adds no non-emptiness floor: `required`
-///   asserts key presence only, `forbidden` key absence only, and a
-///   present value (empty or not) is validated against its declared
-///   `type` / `enum`. Two divergences follow: a malformed explicit-empty
-///   value on a typed/enum'd field, which the schema flags structurally
-///   while `check` leniently ignores, and an explicit-empty forbidden
-///   field (`covers: []`), which the schema rejects by its key while
-///   `check` reads it as absent. The one deliberate exception is
-///   `schema.require_explicit`: there `check`'s
-///   `explicit_field` rule reds an empty (= not authored) built-in, so the
-///   schema mirrors it with `minLength: 1` on those fields — the single
-///   place the schema *does* reject empty per se, precisely to stay in
-///   agreement with `check`.
+/// - *an empty value where none is required*: `check` reads `field: ""` and
+///   `field: []` as the field left out, so an optional or a forbidden field
+///   may be written empty. The schema judges a present key by its declared
+///   `type` / `enum`, and rejects a forbidden one by the key alone.
 /// - *relations*: `cross_field` predicates (`when X require Y`), which
 ///   JSON Schema cannot express without a conditional explosion, are
 ///   carried by the rules manifest (`export_rules`, the `cross_field`
 ///   params) and enforced by `check`.
 ///
-/// So the boundary is: structure (and the `require_explicit` non-emptiness
-/// floor) is the schema's, ordinary emptiness-as-absence and relations are
-/// `check`'s. For well-formed frontmatter (no field carries an unintended
-/// explicit empty value) the schema and `check` agree exactly; a consumer
-/// runs `check` (or reads the rules manifest) for the remaining emptiness
-/// leniency and relational predicates.
+/// A field a document must author, by `required` or by `require_explicit`,
+/// holds a value under both: the schema refuses an empty one there.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SchemaManifest {
     /// `https://json-schema.org/draft/2020-12/schema`.
@@ -229,20 +211,15 @@ fn render_branch(config: &Config, branch_kinds: &[String], title: Option<String>
 
     // A forbidden field is the `false` schema: no value validates, so the
     // key's presence alone rejects the document — the absence twin of
-    // `required`, which asserts presence alone.
+    // `required`.
     for field in config.forbidden_for(representative) {
         properties.insert(field.clone(), Value::Bool(false));
     }
 
-    // `require_explicit` fields must be authored with a NON-EMPTY value:
-    // `check`'s `explicit_field` reds a built-in left empty (an empty
-    // value is "not authored", exactly as the parser treats it). JSON
-    // Schema `required` only asserts the key is present, so a bare
-    // `id: ""` would satisfy `{"type":"string"}` while `check` rejects it.
-    // Constrain each to a non-empty string so the schema rejects the same
-    // empty case `check` does. (`kind` / `status` already exclude empty
-    // via their enum; `minLength` is idempotent there.)
-    for field in &config.schema.require_explicit {
+    // JSON Schema's own `required` asserts the key alone, which an empty
+    // value satisfies and `check` does not.
+    let authored = required.iter().chain(&config.schema.require_explicit);
+    for field in authored.clone() {
         if let Some(schema) = properties.get_mut(field) {
             constrain_non_empty(schema);
         }
@@ -250,22 +227,9 @@ fn render_branch(config: &Config, branch_kinds: &[String], title: Option<String>
 
     let mut node = Map::new();
     node.insert("type".into(), Value::String("object".into()));
-    // `required` = the authored project fields (`schema.required`, merged
-    // per-kind) PLUS `schema.require_explicit`, the global opt-in that
-    // forces specific inferrable built-ins (`id` / `title` / `kind` /
-    // `status`) to be authored. The loader keeps the two sets disjoint
-    // (`required` rejects inferred built-ins; `require_explicit` accepts
-    // only them), so the chain is dedup-free. With the `require_explicit`
-    // properties constrained non-empty above, the schema marks exactly
-    // what `check` enforces (`required_field` + `explicit_field`),
-    // including the empty-value case — so export and check can never
-    // disagree about what a document must author.
-    let required_fields: Vec<Value> = required
-        .iter()
-        .cloned()
-        .chain(config.schema.require_explicit.iter().cloned())
-        .map(Value::String)
-        .collect();
+    // The loader keeps the two lists disjoint: `required` refuses the
+    // inferrable built-ins, the only fields `require_explicit` takes.
+    let required_fields: Vec<Value> = authored.cloned().map(Value::String).collect();
     node.insert("required".into(), Value::Array(required_fields));
     node.insert("properties".into(), Value::Object(properties));
 
@@ -348,18 +312,22 @@ fn constrain_enum(existing: &mut Value, candidates: &[Value]) {
     }
 }
 
-/// Constrain a string-typed property schema to reject the empty string
-/// (`minLength: 1`). Used for `require_explicit` fields, whose
-/// `explicit_field` check rejects an empty (= not authored) value that a
-/// bare `{"type":"string"}` would otherwise accept, so without this the
-/// exported schema would admit documents `check` reds. A non-string
-/// schema is left untouched (`require_explicit` only names string-typed
-/// built-ins — `id` / `title` / `kind` / `status`).
+/// Make a property schema refuse the empty value `check` reads as a missing
+/// field. A property with no single type (a list, which may be written as one
+/// string, or a field nothing else constrains) names each empty value it could
+/// hold.
 fn constrain_non_empty(schema: &mut Value) {
-    if let Some(obj) = schema.as_object_mut()
-        && obj.get("type").and_then(Value::as_str) == Some("string")
-    {
-        obj.insert("minLength".into(), json!(1));
+    let Some(schema) = schema.as_object_mut() else {
+        return;
+    };
+    match schema.get("type").and_then(Value::as_str) {
+        Some("string") => {
+            schema.insert("minLength".into(), json!(1));
+        }
+        Some(_) => {}
+        None => {
+            schema.insert("not".into(), json!({ "enum": [null, "", [], {}] }));
+        }
     }
 }
 
@@ -1835,27 +1803,25 @@ mod tests {
     }
 
     #[test]
-    fn required_is_emitted_verbatim_and_carries_no_floor() {
-        // The loader guarantees `required` holds only authorable fields
-        // (inferred built-ins are rejected at load), so the export emits
-        // the configured list verbatim. And no emptiness floor is
-        // smuggled in — check's per-field emptiness is idiosyncratic,
-        // so flooring would reject documents check accepts.
+    fn a_required_field_refuses_the_empty_value_check_calls_missing() {
         let mut c = cfg();
         c.schema.overrides.clear();
-        c.schema.required = vec!["owner".into(), "created".into()];
+        c.schema.required = vec!["owner".into(), "covers".into(), "audit_ref".into()];
         let v = serde_json::to_value(export_schema(&c)).unwrap();
-        let p = &v["properties"];
-        assert!(p["owner"].get("minLength").is_none());
-        assert!(p["created"].get("minLength").is_none());
-
-        let req: Vec<&str> = v["required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap())
-            .collect();
-        assert_eq!(req, vec!["owner", "created"], "configured list verbatim");
+        assert_eq!(v["required"], json!(["owner", "covers", "audit_ref"]));
+        let validator = jsonschema::validator_for(&v).unwrap();
+        let whole = json!({ "owner": "a", "covers": ["src/lib.rs"], "audit_ref": "b" });
+        assert!(validator.is_valid(&whole));
+        for (field, empty) in [
+            ("owner", json!("")),
+            ("covers", json!([])),
+            ("covers", json!("")),
+            ("audit_ref", json!("")),
+        ] {
+            let mut document = whole.clone();
+            document[field] = empty;
+            assert!(!validator.is_valid(&document), "{document}");
+        }
     }
 
     #[test]
@@ -1870,11 +1836,8 @@ mod tests {
         c.schema.overrides.clear();
         c.schema.required = vec!["audit_ref".into()];
         let v = serde_json::to_value(export_schema(&c)).unwrap();
-        assert_eq!(
-            v["properties"]["audit_ref"],
-            serde_json::json!({}),
-            "required-only field is admitted permissively"
-        );
+        let validator = jsonschema::validator_for(&v).unwrap();
+        assert!(validator.is_valid(&serde_json::json!({ "audit_ref": 7 })));
         assert_eq!(v["additionalProperties"], serde_json::json!(false));
     }
 
