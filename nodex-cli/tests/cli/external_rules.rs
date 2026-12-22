@@ -46,14 +46,17 @@ fn request(root: &Path) -> Value {
     serde_json::from_str(&fs::read_to_string(root.join("request.json")).unwrap()).unwrap()
 }
 
-fn content_of<'a>(request: &'a Value, id: &str) -> &'a str {
+fn document<'a>(request: &'a Value, id: &str) -> &'a Value {
     request["documents"]
         .as_array()
         .unwrap()
         .iter()
         .find(|document| document["id"] == id)
-        .and_then(|document| document["content"].as_str())
         .unwrap_or_else(|| panic!("{id} was not handed over: {request}"))
+}
+
+fn content_of<'a>(request: &'a Value, id: &str) -> &'a str {
+    document(request, id)["content"].as_str().unwrap()
 }
 
 #[test]
@@ -235,4 +238,84 @@ fn a_staged_check_hands_the_index_bytes_to_the_program_the_work_tree_holds() {
     .unwrap();
     let report = judged(nodex(root).args(["check", "--since", "HEAD"]));
     assert_eq!(report["has_errors"], true, "{report}");
+}
+
+#[test]
+fn a_program_is_handed_what_the_built_in_rules_read_of_a_document() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root, WORDS, &json!({"protocol": 1}));
+    let linking = "---\nid: a\ntitle: A\ntags: x\nteam: {name: core}\n---\n# A\n\n\
+        [b](b.md), [gone](gone.md) and [outside](../top.md)\n";
+    write_doc(root, "docs/a.md", linking);
+    write_doc(root, "top.md", "# Outside the scope\n");
+
+    nodex(root).arg("check").assert().success();
+    let asked = request(root);
+    let read = document(&asked, "a");
+    assert_eq!(
+        read["frontmatter"],
+        json!({"tags": ["x"], "team": {"name": "core"}, "orphan_ok": false})
+    );
+    let at = json!({"type": "body", "start_line": 9, "end_line": 9});
+    assert_eq!(
+        read["references"],
+        json!([
+            {"relation": "references", "target": "b.md", "location": at, "id": "b"},
+            {"relation": "references", "target": "gone.md", "location": at, "cause": "missing"},
+            {"relation": "references", "target": "../top.md", "location": at,
+             "cause": "excluded_from_scope"},
+        ])
+    );
+    // Nothing to compare with is not the same answer as nothing changed.
+    assert_eq!(read.get("change"), None, "{read}");
+
+    let git = git_runner(root);
+    git(&["init", "-q"]);
+    git(&["add", "nodex.toml", "docs"]);
+    git(&["commit", "-q", "-m", "init"]);
+    fs::write(
+        root.join("nodex.toml"),
+        format!("{CONFIG}[rules]\nimmutable_baseline = \"HEAD\"\n"),
+    )
+    .unwrap();
+    fs::rename(root.join("docs/a.md"), root.join("docs/moved.md")).unwrap();
+    write_doc(
+        root,
+        "docs/moved.md",
+        &linking.replace("tags: x", "tags: y"),
+    );
+    write_doc(root, "docs/c.md", &B.replace("id: b", "id: c"));
+
+    for args in [&["check"][..], &["query", "issues"]] {
+        nodex(root).args(args).assert().success();
+        let asked = request(root);
+        let moved = document(&asked, "a");
+        assert_eq!(moved["change"], "changed");
+        assert_eq!(moved["before"]["path"], "docs/a.md");
+        assert_eq!(moved["before"]["content"], linking);
+        assert_eq!(moved["before"]["frontmatter"]["tags"], json!(["x"]));
+        assert_eq!(document(&asked, "b")["change"], "unchanged");
+        assert_eq!(document(&asked, "b").get("before"), None);
+        assert_eq!(document(&asked, "c")["change"], "added");
+    }
+
+    // A proposal is compared with the same baseline, and with the working
+    // tree where none is configured.
+    let proposed = B.replace("# B", "# B\n\nproposed");
+    let propose = || {
+        nodex(root)
+            .args(["check", "--content", "docs/b.md=-"])
+            .write_stdin(proposed.clone())
+            .assert()
+            .success();
+        document(&request(root), "b").clone()
+    };
+    let against_the_baseline = propose();
+    fs::write(root.join("nodex.toml"), CONFIG).unwrap();
+    for read in [against_the_baseline, propose()] {
+        assert_eq!(read["change"], "changed");
+        assert_eq!(read["content"], proposed);
+        assert_eq!(read["before"]["content"], B);
+    }
 }

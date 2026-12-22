@@ -6,7 +6,13 @@
 //! ```json
 //! {"protocol": 1, "rule": "external/<name>", "tree": "/abs/dir",
 //!  "documents": [{"id": "…", "path": "docs/a.md", "kind": "…", "status": "…",
-//!                 "title": "…", "content": "…"}]}
+//!                 "title": "…", "content": "…", "frontmatter": {"tags": ["x"]},
+//!                 "references": [{"relation": "references", "target": "b.md",
+//!                                 "location": {"type": "body", "start_line": 8, "end_line": 8},
+//!                                 "id": "b"}],
+//!                 "change": "changed",
+//!                 "before": {"path": "docs/a.md", "kind": "…", "status": "…",
+//!                            "title": "…", "content": "…", "frontmatter": {}}}]}
 //! ```
 //!
 //! `documents` are the graphed documents of the block's `kinds`, and
@@ -17,6 +23,17 @@
 //! the index's checkout under `check --staged`, the ref's checkout in the
 //! pass `check --since <ref> --introduced` judges the ref with, and otherwise
 //! the project as it stands, which does not hold what a proposal changes.
+//!
+//! The rest of a document is what the built-in rules read of it, so a program
+//! parses no YAML, resolves no link and runs no git to answer as they do.
+//! `frontmatter` holds its fields as nodex reads them. `references` are its
+//! authored references: `id` is the document one resolved to, and `cause` why
+//! one resolved to none. `change` is how the document stands against the
+//! project the pass is compared with, the one the locks judge against:
+//! `added`, `changed` (its bytes or its path differ, and `before` is what that
+//! project holds) or `unchanged`. Without a project to compare with there is
+//! no `change`, and a program that judges changes counts the document
+//! `unjudged`.
 //!
 //! ```json
 //! {"protocol": 1, "unjudged": 0,
@@ -50,7 +67,7 @@ use crate::builder::scanner::ProjectFiles;
 use crate::config::{Config, ExternalRuleConfig};
 use crate::diff::Touched;
 use crate::error::{Error, Result};
-use crate::model::{Graph, Node};
+use crate::model::{Graph, Node, ReferenceLocation, ResolvedTarget, UnresolvedCause};
 
 /// The protocol version a request carries and an answer must repeat.
 pub const PROTOCOL: u32 = 1;
@@ -116,6 +133,10 @@ impl Rule for ExternalRule {
         ctx.external.answer_for(&self.qualified_id)
     }
 
+    fn reads_a_baseline(&self) -> bool {
+        true
+    }
+
     /// Every finding: nodex cannot tell which documents, or which other
     /// files, decided what a program found, so a range that touched none of
     /// them is never known to have left a finding alone.
@@ -142,14 +163,15 @@ impl ExternalAnswers {
     }
 
     /// Ask the program of every external rule among `rules` about the
-    /// documents of its kinds `graph` holds, as `files` reads them. A rule
-    /// whose kinds select no document guards nothing, and its program is
-    /// not run.
+    /// documents of its kinds `graph` holds, as `files` reads them, beside
+    /// what `prior` holds of each. A rule whose kinds select no document
+    /// guards nothing, and its program is not run.
     pub(crate) fn ask(
         rules: &[Box<dyn Rule>],
         graph: &Graph,
         config: &Config,
         files: ProjectFiles<'_>,
+        prior: Option<&PriorDocuments>,
     ) -> Result<Self> {
         let mut answers = BTreeMap::new();
         for block in &config.rules.external {
@@ -169,8 +191,25 @@ impl ExternalAnswers {
                     violations: Vec::new(),
                 }
             } else {
-                let texts = files.graphed_texts(&documents, config.scope.follow_symlinks)?;
-                ask(block, &id, &documents, texts, files)?
+                let sent = files
+                    .graphed_texts(&documents, config.scope.follow_symlinks)?
+                    .into_iter()
+                    .zip(&documents)
+                    .map(|(content, node)| {
+                        let (change, before) = match prior.map(|prior| prior.against(node)) {
+                            Some((change, before)) => (Some(change), before),
+                            None => (None, None),
+                        };
+                        Document {
+                            id: &node.id,
+                            read: Reading::of(node, content),
+                            references: references_of(graph, node, config, files),
+                            change,
+                            before,
+                        }
+                    })
+                    .collect();
+                ask(block, &id, &documents, sent, files)?
             };
             answers.insert(id, answered);
         }
@@ -201,11 +240,155 @@ struct Request<'a> {
 #[derive(Serialize)]
 struct Document<'a> {
     id: &'a str,
+    #[serde(flatten)]
+    read: Reading,
+    references: Vec<AuthoredReference<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before: Option<&'a Reading>,
+}
+
+/// A document as one project holds it.
+#[derive(Debug, Serialize)]
+struct Reading {
     path: String,
-    kind: &'a str,
-    status: &'a str,
-    title: &'a str,
+    kind: String,
+    status: String,
+    title: String,
     content: String,
+    frontmatter: Map<String, Value>,
+}
+
+impl Reading {
+    fn of(node: &Node, content: String) -> Self {
+        let mut frontmatter = crate::diff::frontmatter_fields(node);
+        for named in ["title", "kind"] {
+            frontmatter.remove(named);
+        }
+        Self {
+            path: crate::path_guard::forward_string(&node.path),
+            kind: node.kind.to_string(),
+            status: node.status.to_string(),
+            title: node.title.clone(),
+            content,
+            frontmatter,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Change {
+    Added,
+    Changed,
+    Unchanged,
+}
+
+#[derive(Serialize)]
+struct AuthoredReference<'a> {
+    relation: &'a str,
+    /// As the document spells it.
+    target: &'a str,
+    location: &'a ReferenceLocation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cause: Option<UnresolvedCause>,
+}
+
+fn references_of<'a>(
+    graph: &'a Graph,
+    node: &Node,
+    config: &Config,
+    files: ProjectFiles<'_>,
+) -> Vec<AuthoredReference<'a>> {
+    graph
+        .outgoing_edges(&node.id)
+        .into_iter()
+        .flat_map(|edge| {
+            let (id, cause) = match &edge.target {
+                ResolvedTarget::Resolved { id } => (Some(id.as_str()), None),
+                ResolvedTarget::Unresolved { raw, cause } => {
+                    let (_, cause) = crate::query::issues::refine_unresolved(
+                        edge,
+                        raw,
+                        *cause,
+                        Some(node),
+                        config,
+                        files,
+                    );
+                    (None, Some(cause))
+                }
+            };
+            edge.references
+                .iter()
+                .map(move |reference| AuthoredReference {
+                    relation: &edge.relation,
+                    target: &reference.target,
+                    location: &reference.location,
+                    id,
+                    cause,
+                })
+        })
+        .collect()
+}
+
+/// The documents external rules judge as the project a pass is compared with
+/// holds them, by id. Read while that project's files are on disk: a ref's
+/// are checked out only for as long as it takes to graph them.
+#[derive(Debug, Default)]
+pub struct PriorDocuments(BTreeMap<String, Prior>);
+
+#[derive(Debug)]
+struct Prior {
+    content_hash: String,
+    reading: Reading,
+}
+
+impl PriorDocuments {
+    /// What `graph` holds of every document an external rule judges, from the
+    /// `files` it was built of. A project that declares no external rule
+    /// reads none.
+    pub fn read(config: &Config, graph: &Graph, files: ProjectFiles<'_>) -> Result<Self> {
+        let judged: Vec<&Node> = graph
+            .nodes()
+            .values()
+            .filter(|node| {
+                let mut blocks = config.rules.external.iter();
+                blocks.any(|block| node.matches_kinds(&block.kinds))
+            })
+            .collect();
+        let texts = files.graphed_texts(&judged, config.scope.follow_symlinks)?;
+        Ok(Self(
+            judged
+                .into_iter()
+                .zip(texts)
+                .map(|(node, content)| {
+                    let prior = Prior {
+                        content_hash: node.content_hash.clone(),
+                        reading: Reading::of(node, content),
+                    };
+                    (node.id.clone(), prior)
+                })
+                .collect(),
+        ))
+    }
+
+    /// How `node` stands against what this holds of it, and that where the
+    /// two differ.
+    fn against(&self, node: &Node) -> (Change, Option<&Reading>) {
+        match self.0.get(&node.id) {
+            None => (Change::Added, None),
+            Some(prior)
+                if prior.content_hash == node.content_hash
+                    && prior.reading.path == crate::path_guard::forward_string(&node.path) =>
+            {
+                (Change::Unchanged, None)
+            }
+            Some(prior) => (Change::Changed, Some(&prior.reading)),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -234,21 +417,9 @@ fn ask(
     block: &ExternalRuleConfig,
     id: &str,
     documents: &[&Node],
-    texts: Vec<String>,
+    sent: Vec<Document<'_>>,
     files: ProjectFiles<'_>,
 ) -> Result<Answered> {
-    let sent = documents
-        .iter()
-        .zip(texts)
-        .map(|(node, content)| Document {
-            id: &node.id,
-            path: crate::path_guard::forward_string(&node.path),
-            kind: node.kind.as_str(),
-            status: node.status.as_str(),
-            title: &node.title,
-            content,
-        })
-        .collect();
     let tree = std::path::absolute(files.root()).map_err(|source| Error::Io {
         path: files.root().to_path_buf(),
         source,

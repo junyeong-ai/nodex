@@ -15,10 +15,12 @@
 //! write seams it locks.
 
 use anyhow::{Context, Result};
+use nodex_core::builder::scanner::ProjectFiles;
 use nodex_core::builder::{BuildOutcome, RefRead};
+use nodex_core::rules::external::PriorDocuments;
 use nodex_core::{
-    Ancestry, BaselineProbe, Before, GraphedBaseline, Lines, Position, Positions, RefState,
-    Repository, Step, Warning, WarningCode,
+    Ancestry, BaselineProbe, Before, Comparison, GraphedBaseline, Lines, Position, Positions,
+    RefState, Repository, Step, Warning, WarningCode,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -112,7 +114,11 @@ fn prior(
         ),
         BaselineSnapshot::Graphed(baseline) => (
             BaselineResolution::Resolved(Box::new(BaselineDiff {
-                diff: nodex_core::diff::compute_diff(&baseline.graph, current.graph),
+                comparison: Comparison::new(
+                    &baseline.graph,
+                    current.graph,
+                    Arc::new(baseline.documents),
+                ),
                 warnings: baseline.warnings,
             })),
             baseline.ancestry,
@@ -341,6 +347,11 @@ pub fn baseline_graph(
             )
         }))
         .collect();
+    let documents = PriorDocuments::read(
+        config,
+        &before_result.graph,
+        ProjectFiles::working_tree(&repository.locate(checkout.dir())),
+    )?;
     let ancestry = match config.judges_steps() && !matches!(steps, Steps::None) {
         true => {
             let mut snapshots = Snapshots::new(repository, config, Some(checkout));
@@ -362,6 +373,7 @@ pub fn baseline_graph(
     };
     Ok(BaselineSnapshot::Graphed(Box::new(GraphedBaseline {
         graph: before_result.graph,
+        documents,
         ancestry,
         warnings,
     })))
@@ -836,7 +848,7 @@ fn refuses_the_tree(error: &CoreError) -> bool {
 /// failure at the baseline silently disables the diff-aware rules for
 /// that document, so the warning must reach the envelope, not be dropped.
 pub struct BaselineDiff {
-    pub diff: nodex_core::diff::GraphDiff,
+    pub comparison: Comparison,
     pub warnings: Vec<Warning>,
 }
 
@@ -893,13 +905,21 @@ pub fn violations_at(
         .graph(&tree, config, RefRead::PriorOf(current))
         .and_then(|outcome| Ok(outcome.with_citations(&files, config)?))
         .with_context(|| format!("the project at {} could not be graphed", at.name))?;
-    let unchanged =
-        baselined.then(|| nodex_core::diff::compute_diff(&outcome.graph, &outcome.graph));
+    let read = ProjectFiles::working_tree(&files).checked_out_from(work_tree);
+    let unchanged = baselined
+        .then(|| {
+            let documents = PriorDocuments::read(config, &outcome.graph, read)?;
+            Ok::<_, CoreError>(Comparison::new(
+                &outcome.graph,
+                &outcome.graph,
+                Arc::new(documents),
+            ))
+        })
+        .transpose()?;
     let report = nodex_core::rules::check(
         &outcome.graph,
         config,
-        nodex_core::builder::scanner::ProjectFiles::working_tree(&files)
-            .checked_out_from(work_tree),
+        read,
         &history,
         unchanged.as_ref().map_or(
             nodex_core::rules::Since::None,

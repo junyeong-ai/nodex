@@ -380,15 +380,14 @@ impl Config {
     /// would feed nothing.
     ///
     /// Asked of the registry rather than of a list of families kept here.
-    /// A list is a hand-maintained duplicate of [`crate::rules::Rule::diff_aware`],
-    /// and the family that forgets to join it is one whose configured
-    /// baseline never arms it: it declines into `skipped_rules` on a plain
-    /// `check` while the config says it is on. Derived, a new diff-aware
-    /// rule is covered by declaring itself one.
+    /// A list is a hand-maintained duplicate of
+    /// [`crate::rules::Rule::reads_a_baseline`], and the family that forgets
+    /// to join it is one whose configured baseline never arms it: it declines
+    /// into `skipped_rules` on a plain `check` while the config says it is on.
     pub fn reads_a_baseline(&self) -> bool {
         crate::rules::registered_rules(self)
             .iter()
-            .any(|rule| rule.diff_aware())
+            .any(|rule| rule.reads_a_baseline())
     }
 
     /// True when any rule this config registers judges history a step at a

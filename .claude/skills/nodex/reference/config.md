@@ -109,7 +109,13 @@ nodex runs whatever the block declares, so read it before running nodex in a rep
 ```json
 {"protocol": 1, "rule": "external/adr-outline", "tree": "/abs/project",
  "documents": [{"id": "adr-0001", "path": "docs/adr/0001.md", "kind": "adr",
-                "status": "active", "title": "…", "content": "…"}]}
+                "status": "active", "title": "…", "content": "…",
+                "frontmatter": {"tags": ["x"]},
+                "references": [{"relation": "references", "target": "0002.md", "id": "adr-0002",
+                                "location": {"type": "body", "start_line": 12, "end_line": 12}}],
+                "change": "changed",
+                "before": {"path": "docs/adr/0001.md", "kind": "adr", "status": "proposed",
+                           "title": "…", "content": "…", "frontmatter": {}}}]}
 ```
 
 ```json
@@ -119,4 +125,7 @@ nodex runs whatever the block declares, so read it before running nodex in a rep
 ```
 
 - Judge `content`, not the file on disk: a proposal is not written yet, and `tree` does not hold it.
+- `frontmatter` is what nodex read (`tags: x` arrives as a list), without the fields the document already carries beside it. A reference that resolved has `id`; one that did not has `cause`.
+- `change` is `added`, `changed` or `unchanged` against what the locks compare with: `immutable_baseline`, or without one the `--since` ref or, for a proposal, the working tree. `before` comes with `changed` alone.
+- A run with nothing to compare with sends no `change`. A program that judges changes counts those documents in `unjudged`, or an unarmed check reads as a pass.
 - Put what the finding is about in `data`, never its line or path. Gates match old and new findings by rule, document and `data`: without `data`, a write that swaps one problem for another passes; with a location in it, an unrelated edit is refused.

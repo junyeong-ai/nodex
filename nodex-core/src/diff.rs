@@ -398,8 +398,8 @@ fn edge_ref_from(edge: &Edge) -> EdgeRef {
 /// surfaces as a node add/remove (it is the snapshot join key, so a
 /// changed id is a different node), `status` as a [`StatusTransition`]
 /// and `path` as a [`PathChange`]; the body fingerprints are reported as
-/// a [`BodyChange`]; and `attrs` is expanded per-key below so callers get
-/// the precise field name. Every *other* serialised field is authored
+/// a [`BodyChange`]; and `attrs` is expanded per key so callers get the
+/// precise field name. Every *other* serialised field is authored
 /// frontmatter — so adding a new frontmatter field to [`Node`] is diffed
 /// automatically, and the only thing a new *internal* field must do is
 /// join this list (guarded by `field_change_field_universe_is_exhaustive`).
@@ -423,7 +423,7 @@ const FIELDS_EXCLUDED_FROM_FIELD_CHANGES: &[&str] = &[
 /// parallel list to drift. Empty collections / unset options are absent
 /// (the model's `skip_serializing_if`), exactly as everywhere else a
 /// node serialises.
-fn frontmatter_fields(node: &Node) -> serde_json::Map<String, serde_json::Value> {
+pub(crate) fn frontmatter_fields(node: &Node) -> serde_json::Map<String, serde_json::Value> {
     let serde_json::Value::Object(mut map) =
         serde_json::to_value(node).expect("Node is JSON-serialisable")
     else {
@@ -435,13 +435,12 @@ fn frontmatter_fields(node: &Node) -> serde_json::Map<String, serde_json::Value>
     for (field, values) in &node.frontmatter_relations {
         map.insert(field.clone(), serde_json::json!(values));
     }
+    for (field, value) in &node.attrs {
+        map.insert(field.clone(), value.clone());
+    }
     map
 }
 
-/// Emit a `FieldChange` for every authored frontmatter field whose value
-/// differs between snapshots. `attrs` (project-specific frontmatter) is
-/// expanded per-key so callers see the exact field name rather than one
-/// opaque `attrs` blob.
 pub(crate) fn same_frontmatter_fields(
     before: &Node,
     after: &Node,
@@ -470,26 +469,6 @@ fn collect_field_changes(b: &Node, a: &Node, out: &mut Vec<FieldChange>) {
                 field: field.to_string(),
                 before: before.cloned(),
                 after: after.cloned(),
-            });
-        }
-    }
-
-    // attrs — per-key delta so callers see the field name precisely.
-    let keys: BTreeSet<&str> = b
-        .attrs
-        .keys()
-        .chain(a.attrs.keys())
-        .map(String::as_str)
-        .collect();
-    for k in keys {
-        let bv = b.attrs.get(k);
-        let av = a.attrs.get(k);
-        if bv != av {
-            out.push(FieldChange {
-                id: id.to_string(),
-                field: k.to_string(),
-                before: bv.cloned(),
-                after: av.cloned(),
             });
         }
     }
@@ -826,7 +805,7 @@ mod tests {
         let projection = frontmatter_fields(&full);
         let projected: BTreeSet<&str> = projection.keys().map(String::as_str).collect();
         let mut expected_projection = expected_frontmatter;
-        expected_projection.insert("sources");
+        expected_projection.extend(["priority", "sources"]);
         assert_eq!(
             projected, expected_projection,
             "frontmatter_fields must project exactly the authored frontmatter set"

@@ -3,9 +3,12 @@ use clap::{Args, ValueEnum};
 use jiff::civil::Date;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use nodex_core::ProjectHistory;
+use nodex_core::builder::scanner::ProjectFiles;
 use nodex_core::check;
+use nodex_core::rules::external::PriorDocuments;
 use nodex_core::rules::{Severity, Since};
 
 use crate::format::emit_read_with;
@@ -262,8 +265,8 @@ struct CheckTarget {
     /// every violation the change introduces gates it — including a
     /// duplicate of a pre-existing one.
     baseline_violations: Option<Vec<nodex_core::Violation>>,
-    /// Diff that activates diff-aware rules, when one is available.
-    diff: Option<nodex_core::diff::GraphDiff>,
+    /// What the prior-state rules compare with, when there is one.
+    baseline: Option<nodex_core::Comparison>,
     /// History a step at a time for the rules that judge steps: the
     /// uncommitted change (under `--staged`, the staged one) against the
     /// heads, preceded by every commit an explicit `--since` adds. `None`
@@ -301,17 +304,19 @@ struct CheckTarget {
 
 impl CheckTarget {
     fn since(&self) -> Since<'_> {
-        match (&self.diff, &self.range) {
-            (diff, Some((changes, _))) if self.baseline_violations.is_some() => Since::Introduced {
-                diff: diff.as_ref(),
-                changes,
-            },
-            (diff, Some((changes, since))) => Since::Narrowed {
-                diff: diff.as_ref(),
+        match (&self.baseline, &self.range) {
+            (baseline, Some((changes, _))) if self.baseline_violations.is_some() => {
+                Since::Introduced {
+                    baseline: baseline.as_ref(),
+                    changes,
+                }
+            }
+            (baseline, Some((changes, since))) => Since::Narrowed {
+                baseline: baseline.as_ref(),
                 changes,
                 since,
             },
-            (Some(diff), None) => Since::Baseline(diff),
+            (Some(baseline), None) => Since::Baseline(baseline),
             (None, None) => Since::None,
         }
     }
@@ -340,7 +345,7 @@ fn resolve_target(
 
     let outcome = nodex_core::builder::build(root, &config, false).context("graph build failed")?;
     let current = outcome.graph;
-    let (diff, steps, range, carried, baseline_warnings) = resolve_diff(
+    let (baseline, steps, range, carried, baseline_warnings) = resolve_diff(
         root,
         args,
         &config,
@@ -363,7 +368,7 @@ fn resolve_target(
         CheckTarget {
             graph: current,
             baseline_violations: carried,
-            diff,
+            baseline,
             steps,
             range,
             proposals: None,
@@ -410,7 +415,7 @@ fn resolve_staged_target(
     .and_then(|outcome| outcome.with_citations(&files, &config))
     .context("graph build failed")?;
     let current = outcome.graph;
-    let (diff, steps, range, carried, baseline_warnings) = resolve_diff(
+    let (baseline, steps, range, carried, baseline_warnings) = resolve_diff(
         root,
         args,
         &config,
@@ -437,7 +442,7 @@ fn resolve_staged_target(
         CheckTarget {
             graph: current,
             baseline_violations: carried,
-            diff,
+            baseline,
             steps,
             range,
             proposals: None,
@@ -542,30 +547,33 @@ fn resolve_content_target(
     warnings.extend(probe.advisories().iter().cloned());
     let before = before.graph;
     let after = after.graph;
-    let diff = if config.rules.immutable_baseline.is_some() {
-        probe.diff(&after)
+    let (compared, before_compared) = if config.rules.immutable_baseline.is_some() {
+        (probe.compare(&after), probe.compare(&before))
     } else {
-        Some(nodex_core::diff::compute_diff(&before, &after))
+        let documents = Arc::new(PriorDocuments::read(
+            config,
+            &before,
+            ProjectFiles::working_tree(root),
+        )?);
+        let with = |graph| nodex_core::Comparison::new(&before, graph, Arc::clone(&documents));
+        (Some(with(&after)), Some(with(&before)))
     };
     let steps = probe.steps(&after);
     let history = ProjectHistory::of(config, root)?;
     let before_steps = probe.steps(&before);
-    let before_diff = if config.rules.immutable_baseline.is_some() {
-        probe.diff(&before)
-    } else {
-        Some(nodex_core::diff::compute_diff(&before, &before))
-    };
     let lock_ids: BTreeSet<_> = nodex_core::rules::registered_rules(config)
         .into_iter()
         .filter(|rule| rule.is_lock())
         .map(|rule| rule.id().to_string())
         .collect();
-    let baseline = check(
+    let carried = check(
         &before,
         config,
-        nodex_core::builder::scanner::ProjectFiles::working_tree(root),
+        ProjectFiles::working_tree(root),
         &history,
-        before_diff.as_ref().map_or(Since::None, Since::Baseline),
+        before_compared
+            .as_ref()
+            .map_or(Since::None, Since::Baseline),
         before_steps.as_deref(),
         today,
     )?
@@ -575,8 +583,8 @@ fn resolve_content_target(
     .collect();
     Ok(CheckTarget {
         graph: after,
-        baseline_violations: Some(baseline),
-        diff,
+        baseline_violations: Some(carried),
+        baseline: compared,
         steps,
         range: None,
         proposals: Some(proposals),
@@ -677,7 +685,7 @@ fn parse_proposals(
 }
 
 type DiffResolution = (
-    Option<nodex_core::diff::GraphDiff>,
+    Option<nodex_core::Comparison>,
     Option<Vec<nodex_core::Step>>,
     Option<(nodex_core::diff::GraphDiff, String)>,
     Option<Vec<nodex_core::Violation>>,
@@ -743,7 +751,7 @@ fn resolve_diff(
     let range = match changes {
         Some((BaselineResolution::Resolved(baseline), source)) => {
             prior.unread.extend(baseline.warnings);
-            Some((baseline.diff, source))
+            Some((baseline.comparison.diff().clone(), source))
         }
         Some((BaselineResolution::Inert { warning }, _)) => {
             prior.unread.push(warning);
@@ -754,7 +762,7 @@ fn resolve_diff(
         Some((BaselineResolution::NotApplicable, _)) => None,
         None => match (&prior.baseline, since) {
             (BaselineResolution::Resolved(baseline), Some(source)) => {
-                Some((baseline.diff.clone(), source))
+                Some((baseline.comparison.diff().clone(), source))
             }
             (BaselineResolution::Inert { .. }, Some(_)) => {
                 prior.unread.push(nodex_core::Warning::new(nodex_core::WarningCode::GateSuppression,
@@ -769,11 +777,14 @@ fn resolve_diff(
         steps,
         mut unread,
     } = prior;
-    let diff = match baseline {
+    let baseline = match baseline {
         BaselineResolution::Resolved(baseline) => {
-            let BaselineDiff { diff, warnings } = *baseline;
+            let BaselineDiff {
+                comparison,
+                warnings,
+            } = *baseline;
             unread.extend(warnings);
-            Some(diff)
+            Some(comparison)
         }
         BaselineResolution::Inert { warning } => {
             unread.push(warning);
@@ -786,12 +797,12 @@ fn resolve_diff(
             repository,
             since,
             config,
-            diff.is_some(),
+            baseline.is_some(),
             root,
             current.graph,
             today,
         )?),
         _ => None,
     };
-    Ok((diff, steps, range, carried, unread))
+    Ok((baseline, steps, range, carried, unread))
 }

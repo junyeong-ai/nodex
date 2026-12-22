@@ -93,8 +93,8 @@ pub use query::traverse::{
 };
 pub use query::{DetectionOutcome, NodeRef, RankingOutcome};
 pub use rules::{
-    CheckReport, DocumentPart, DriftHotspot, Rule, RuleContext, Severity, Since, SkippedRule,
-    ValueKind, Violation, ViolationDetails, check, preflight,
+    CheckReport, Comparison, DocumentPart, DriftHotspot, Rule, RuleContext, Severity, Since,
+    SkippedRule, ValueKind, Violation, ViolationDetails, check, preflight,
 };
 pub use scaffold::{ScaffoldResult, ScaffoldSpec, scaffold};
 pub use status::{GraphState, SnapshotDivergence, StatusReport, compute_status};

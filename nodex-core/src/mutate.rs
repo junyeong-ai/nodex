@@ -41,6 +41,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::builder::scanner::{ProjectFiles, Proposed};
 use crate::config::Config;
@@ -311,22 +312,25 @@ impl BaselineBinding {
         unbound: impl FnOnce() -> Result<Option<crate::ancestry::Ancestry>>,
     ) -> Result<BaselineProbe> {
         let mut advisories: Vec<Warning> = self.advisory().into_iter().collect();
-        let (baseline, ancestry) = match &self.binding {
+        let (baseline, documents, ancestry) = match &self.binding {
             Binding::Bound {
                 repository,
                 baseline,
             } => {
                 let graphed = build(repository, baseline)?;
                 advisories.extend(graphed.warnings);
-                (Some(graphed.graph), graphed.ancestry)
+                (Some(graphed.graph), graphed.documents, graphed.ancestry)
             }
-            Binding::NotApplicable | Binding::Inert { .. } => (None, unbound()?),
+            Binding::NotApplicable | Binding::Inert { .. } => {
+                (None, Default::default(), unbound()?)
+            }
         };
         if let Some(ancestry) = &ancestry {
             advisories.extend(ancestry.warnings().iter().cloned());
         }
         Ok(BaselineProbe {
             baseline,
+            documents: Arc::new(documents),
             ancestry,
             advisories,
         })
@@ -443,6 +447,8 @@ fn selected_merge_base(
 /// locks did not engage", which a run must surface whether it read or wrote.
 pub struct BaselineProbe {
     baseline: Option<crate::model::Graph>,
+    /// What the baseline holds of the documents external rules judge.
+    documents: Arc<crate::rules::external::PriorDocuments>,
     ancestry: Option<crate::ancestry::Ancestry>,
     advisories: Vec<Warning>,
 }
@@ -452,6 +458,8 @@ pub struct BaselineProbe {
 pub struct GraphedBaseline {
     /// The project as the baseline ref holds it.
     pub graph: crate::model::Graph,
+    /// What it holds of the documents external rules judge.
+    pub documents: crate::rules::external::PriorDocuments,
     /// The history the project judged descends from, where a registered rule
     /// judges steps ([`crate::rules::Rule::judges_steps`]); `None` otherwise.
     pub ancestry: Option<crate::ancestry::Ancestry>,
@@ -460,10 +468,11 @@ pub struct GraphedBaseline {
 }
 
 impl BaselineProbe {
-    pub fn diff(&self, graph: &crate::model::Graph) -> Option<crate::diff::GraphDiff> {
-        self.baseline
-            .as_ref()
-            .map(|baseline| crate::diff::compute_diff(baseline, graph))
+    /// `graph` compared with the baseline, where one is bound.
+    pub fn compare(&self, graph: &crate::model::Graph) -> Option<crate::rules::Comparison> {
+        self.baseline.as_ref().map(|baseline| {
+            crate::rules::Comparison::new(baseline, graph, Arc::clone(&self.documents))
+        })
     }
 
     pub fn steps(&self, graph: &crate::model::Graph) -> Option<Vec<crate::ancestry::Step>> {
@@ -680,7 +689,7 @@ impl BaselineProbe {
 
         let history = crate::history::ProjectHistory::of(config, root)?;
         let judge = |graph: &crate::model::Graph, files: ProjectFiles<'_>| {
-            let diff = self.diff(graph);
+            let baseline = self.compare(graph);
             let steps = self.steps(graph);
             crate::rules::run_rules(
                 crate::rules::registered_rules(config)
@@ -691,7 +700,8 @@ impl BaselineProbe {
                 config,
                 files,
                 &history,
-                diff.as_ref()
+                baseline
+                    .as_ref()
                     .map_or(crate::rules::Since::None, crate::rules::Since::Baseline),
                 steps.as_deref(),
                 today,
@@ -1588,12 +1598,17 @@ pub fn introduced(
     let after = crate::builder::build_with_overlay(root, config, proposal)?;
     let working =
         matches!(diff, ProposalDiff::OverWorkingTree) && config.rules.immutable_baseline.is_none();
-    let since = probe
-        .diff(&after.graph)
-        .or_else(|| working.then(|| crate::diff::compute_diff(before, &after.graph)));
-    let standing = probe
-        .diff(before)
-        .or_else(|| working.then(|| crate::diff::compute_diff(before, before)));
+    let (since, standing) = if working {
+        let documents = Arc::new(crate::rules::external::PriorDocuments::read(
+            config,
+            before,
+            ProjectFiles::working_tree(root),
+        )?);
+        let with = |graph| crate::rules::Comparison::new(before, graph, Arc::clone(&documents));
+        (Some(with(&after.graph)), Some(with(before)))
+    } else {
+        (probe.compare(&after.graph), probe.compare(before))
+    };
     let after_steps = probe.steps(&after.graph);
     let before_steps = probe.steps(before);
     // One reading of git for both passes: the proposal is unwritten
@@ -2178,6 +2193,7 @@ mod tests {
         let config = Config::default();
         let probe = BaselineProbe {
             baseline: None,
+            documents: Default::default(),
             ancestry: None,
             advisories: Vec::new(),
         };
@@ -2346,6 +2362,7 @@ mod tests {
                 Vec::new(),
                 crate::model::GraphMeta::default(),
             )),
+            documents: Default::default(),
             ancestry: None,
             advisories: Vec::new(),
         };

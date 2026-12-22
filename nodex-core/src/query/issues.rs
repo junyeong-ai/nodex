@@ -117,7 +117,7 @@ pub fn find_issues(
     config: &Config,
     root: &Path,
     history: &crate::history::ProjectHistory,
-    diff: Option<&crate::diff::GraphDiff>,
+    baseline: Option<&crate::rules::Comparison>,
     steps: Option<&[crate::ancestry::Step]>,
     today: Date,
 ) -> crate::error::Result<IssueReport> {
@@ -125,8 +125,9 @@ pub fn find_issues(
     let stale = find_stale(graph, config, today).map_or_else(Vec::new, |outcome| outcome.entries);
     let probe = crate::builder::file_probe::FileProbe::default();
     let files = crate::builder::scanner::ProjectFiles::working_tree(root).with_probe(&probe);
+    let diff = baseline.map(crate::rules::Comparison::diff);
     let unresolved_edges = find_unresolved_edges(graph, config, files, history, diff, steps);
-    // The caller supplies the same diff context `check` runs under (the
+    // The caller supplies the same baseline `check` runs under (the
     // CLI resolves `rules.immutable_baseline` exactly as `nodex check`
     // does), so the violations reported here and by a default `check`
     // never diverge; `None` leaves the diff-aware rules self-reporting
@@ -139,7 +140,7 @@ pub fn find_issues(
         config,
         files,
         history,
-        diff.map_or(crate::rules::Since::None, crate::rules::Since::Baseline),
+        baseline.map_or(crate::rules::Since::None, crate::rules::Since::Baseline),
         steps,
         unresolved_edges.clone(),
         today,
@@ -257,23 +258,7 @@ fn unresolved_from(
     let source_path = source_node
         .map(|n| crate::path_guard::forward_string(&n.path))
         .unwrap_or_default();
-    // What this reference's resolution looked up, in the plane its
-    // relation resolves in — the resolver's own dispatch, so the probes
-    // below and the policy matcher can never disagree with the build
-    // about what the reference was for.
-    let sought = crate::builder::resolver::sought_names(
-        edge.syntax(),
-        raw,
-        &edge.relation,
-        source_node.map(|n| n.path.as_path()),
-        &config.parser.extensions,
-    );
-    let cause = classify_unresolved(
-        *cause,
-        sought.paths(),
-        files,
-        crate::model::edge::is_path_only_relation(&edge.relation),
-    );
+    let (sought, cause) = refine_unresolved(edge, raw, *cause, source_node, config, files);
     // Whether the build's own lookup, run against every binding a recorded
     // revision offered, would have bound the reference.
     let history = recorded.filter(|_| cause.target_absent()).map(|recorded| {
@@ -360,6 +345,34 @@ fn assign_policy(
         return (row.severity, Some(row.name.clone()));
     }
     (UnresolvedSeverity::Warning, None)
+}
+
+/// What the resolution of `edge`, a reference to `raw` left unresolved with
+/// `cause`, looked up, and the cause as every surface reports it. The names
+/// come from the resolver's own dispatch, in the plane the relation resolves
+/// in, so no caller disagrees with the build about what the reference was for.
+pub(crate) fn refine_unresolved(
+    edge: &Edge,
+    raw: &str,
+    cause: UnresolvedCause,
+    source: Option<&Node>,
+    config: &Config,
+    files: crate::builder::scanner::ProjectFiles<'_>,
+) -> (crate::builder::resolver::Sought, UnresolvedCause) {
+    let sought = crate::builder::resolver::sought_names(
+        edge.syntax(),
+        raw,
+        &edge.relation,
+        source.map(|node| node.path.as_path()),
+        &config.parser.extensions,
+    );
+    let cause = classify_unresolved(
+        cause,
+        sought.paths(),
+        files,
+        crate::model::edge::is_path_only_relation(&edge.relation),
+    );
+    (sought, cause)
 }
 
 /// Refine the build-recorded [`UnresolvedCause`]. Only the path-shaped

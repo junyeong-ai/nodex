@@ -21,6 +21,7 @@ pub mod unresolved_reference;
 use jiff::civil::Date;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::builder::scanner::ProjectFiles;
 use crate::config::Config;
@@ -29,6 +30,28 @@ use crate::error::{Error, Result};
 use crate::model::Graph;
 
 pub use detail::{DocumentPart, DriftHotspot, Evidence, ValueKind, ViolationDetails};
+
+/// The project a pass is compared with: what changed since it, and the
+/// documents it holds, which an external rule's program is handed.
+#[derive(Debug, Clone)]
+pub struct Comparison {
+    diff: GraphDiff,
+    documents: Arc<external::PriorDocuments>,
+}
+
+impl Comparison {
+    /// `after` compared with `before`, whose documents are `documents`.
+    pub fn new(before: &Graph, after: &Graph, documents: Arc<external::PriorDocuments>) -> Self {
+        Self {
+            diff: crate::diff::compute_diff(before, after),
+            documents,
+        }
+    }
+
+    pub fn diff(&self) -> &GraphDiff {
+        &self.diff
+    }
+}
 
 /// The diff a pass reads, and what the report answers over.
 ///
@@ -45,31 +68,36 @@ pub enum Since<'a> {
     /// No diff: diff-aware rules skip and say so; the report is whole.
     None,
     /// A diff arms the diff-aware rules; the report is whole.
-    Baseline(&'a GraphDiff),
-    /// `diff` feeds prior-state rules; `changes` independently narrows the
+    Baseline(&'a Comparison),
+    /// `baseline` feeds prior-state rules; `changes` independently narrows the
     /// report through `Rule::touched_by`. `since` names the report's source
     /// so Git-backed rules can ask about the selected commit range.
     Narrowed {
-        diff: Option<&'a GraphDiff>,
+        baseline: Option<&'a Comparison>,
         changes: &'a GraphDiff,
         since: &'a str,
     },
-    /// The same two diffs, for a report that answers for the range by
+    /// The same two, for a report that answers for the range by
     /// subtracting what its start carried: nothing is narrowed.
     Introduced {
-        diff: Option<&'a GraphDiff>,
+        baseline: Option<&'a Comparison>,
         changes: &'a GraphDiff,
     },
 }
 
 impl<'a> Since<'a> {
-    /// The diff, whether or not it narrows.
-    pub fn diff(self) -> Option<&'a GraphDiff> {
+    /// What the prior-state rules compare with, whether or not it narrows.
+    fn baseline(self) -> Option<&'a Comparison> {
         match self {
             Since::None => None,
-            Since::Baseline(diff) => Some(diff),
-            Since::Narrowed { diff, .. } | Since::Introduced { diff, .. } => diff,
+            Since::Baseline(baseline) => Some(baseline),
+            Since::Narrowed { baseline, .. } | Since::Introduced { baseline, .. } => baseline,
         }
+    }
+
+    /// The diff those rules read.
+    pub fn diff(self) -> Option<&'a GraphDiff> {
+        self.baseline().map(Comparison::diff)
     }
 
     /// The change the report is asked about: a named range's, else the one
@@ -701,14 +729,20 @@ pub trait Rule: Send + Sync {
     }
     /// Whether this rule judges against a before-state, [`RuleContext::since`].
     ///
-    /// It decides enforcement as well as the manifest entry: a baseline is
-    /// resolved only where a registered rule answers `true`
-    /// (`Config::reads_a_baseline`), and `mutate::BaselineProbe::refusals`
-    /// asks only the rules that answer `true` here or to
-    /// [`Self::judges_steps`]. A rule that needs the diff and keeps the
-    /// default is skipped by a plain `check` and never asked by a write.
+    /// It decides enforcement as well as the manifest entry:
+    /// `mutate::BaselineProbe::refusals` asks only the rules that answer
+    /// `true` here or to [`Self::judges_steps`]. A rule that needs the diff
+    /// and keeps the default is skipped by a plain `check` and never asked by
+    /// a write.
     fn diff_aware(&self) -> bool {
         false
+    }
+    /// Whether a configured baseline is worth resolving for this rule: one is
+    /// resolved only where a registered rule answers `true`
+    /// (`Config::reads_a_baseline`). A rule that reads a baseline where there
+    /// is one and judges without it answers `true` here alone.
+    fn reads_a_baseline(&self) -> bool {
+        self.diff_aware()
     }
     /// Whether this rule is a *lock*: it freezes a named part of a
     /// document against the baseline, so a record already drifted from
@@ -1026,9 +1060,10 @@ pub(crate) fn run_rules(
     steps: Option<&[crate::ancestry::Step]>,
     today: Date,
 ) -> crate::error::Result<CheckReport> {
-    let external = external::ExternalAnswers::ask(&rules, graph, config, files)?;
     let probe = crate::builder::file_probe::FileProbe::default();
     let files = files.with_probe(&probe);
+    let prior = since.baseline().map(|baseline| &*baseline.documents);
+    let external = external::ExternalAnswers::ask(&rules, graph, config, files, prior)?;
     let asks_citations = rules
         .iter()
         .any(|rule| rule.id() == removed_citation::RemovedCitationRule::ID);

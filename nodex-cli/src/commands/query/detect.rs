@@ -107,10 +107,10 @@ pub(crate) fn run_issues(
         crate::commands::git_checkout::Steps::Uncommitted,
     )?;
     warnings.extend(unread);
-    let diff = match baseline {
+    let comparison = match baseline {
         BaselineResolution::Resolved(baseline) => {
             warnings.extend(baseline.warnings);
-            Some(baseline.diff)
+            Some(baseline.comparison)
         }
         BaselineResolution::Inert { warning } => {
             warnings.push(warning);
@@ -123,7 +123,7 @@ pub(crate) fn run_issues(
         &config,
         root,
         &nodex_core::ProjectHistory::of(&config, root)?,
-        diff.as_ref(),
+        comparison.as_ref(),
         steps.as_deref(),
         today,
     )?;
