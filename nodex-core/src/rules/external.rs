@@ -27,10 +27,10 @@
 //! The rest of a document is what the built-in rules read of it, so a program
 //! parses no YAML, resolves no link and runs no git to answer as they do.
 //! `frontmatter` holds its fields as nodex reads them. `references` are its
-//! authored references: `id` is the document one resolved to, and `cause` why
-//! one resolved to none. `change` is how the document stands against the
+//! authored references, by the relation it authored them under: `id` is the
+//! document one resolved to, and `cause` why one resolved to none. `change` is how the document stands against the
 //! project the pass is compared with, the one the locks judge against:
-//! `added`, `changed` (its bytes or its path differ, and `before` is what that
+//! `added`, `changed` (its text or its path differs, and `before` is what that
 //! project holds) or `unchanged`. Without a project to compare with there is
 //! no `change`, and a program that judges changes counts the document
 //! `unjudged`.
@@ -53,7 +53,7 @@
 //! zero, or answers outside the protocol refuses the command
 //! ([`Error::ExternalRule`]): a rule that could not judge never passes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
@@ -67,6 +67,7 @@ use crate::builder::scanner::ProjectFiles;
 use crate::config::{Config, ExternalRuleConfig};
 use crate::diff::Touched;
 use crate::error::{Error, Result};
+use crate::model::edge::SUPERSEDED_BY_RELATION;
 use crate::model::{Graph, Node, ReferenceLocation, ResolvedTarget, UnresolvedCause};
 
 /// The protocol version a request carries and an answer must repeat.
@@ -174,6 +175,7 @@ impl ExternalAnswers {
         prior: Option<&PriorDocuments>,
     ) -> Result<Self> {
         let mut answers = BTreeMap::new();
+        let mut references = None;
         for block in &config.rules.external {
             let id = qualified_id(&block.name);
             if !rules.iter().any(|rule| rule.id() == id) {
@@ -191,19 +193,28 @@ impl ExternalAnswers {
                     violations: Vec::new(),
                 }
             } else {
+                let references =
+                    references.get_or_insert_with(|| authored_references(graph, config, files));
                 let sent = files
                     .graphed_texts(&documents, config.scope.follow_symlinks)?
                     .into_iter()
                     .zip(&documents)
                     .map(|(content, node)| {
-                        let (change, before) = match prior.map(|prior| prior.against(node)) {
-                            Some((change, before)) => (Some(change), before),
+                        let read = Reading::of(node, content);
+                        let (change, before) = match prior {
+                            Some(prior) => {
+                                let (change, before) = prior.against(&node.id, &read);
+                                (Some(change), before)
+                            }
                             None => (None, None),
                         };
                         Document {
                             id: &node.id,
-                            read: Reading::of(node, content),
-                            references: references_of(graph, node, config, files),
+                            read,
+                            references: references
+                                .get(node.id.as_str())
+                                .cloned()
+                                .unwrap_or_default(),
                             change,
                             before,
                         }
@@ -250,7 +261,7 @@ struct Document<'a> {
 }
 
 /// A document as one project holds it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 struct Reading {
     path: String,
     kind: String,
@@ -263,9 +274,12 @@ struct Reading {
 impl Reading {
     fn of(node: &Node, content: String) -> Self {
         let mut frontmatter = crate::diff::frontmatter_fields(node);
-        for named in ["title", "kind"] {
-            frontmatter.remove(named);
-        }
+        frontmatter.retain(|field, _| match field.as_str() {
+            "title" | "kind" => false,
+            // Every node holds one, and `false` is what leaving it out says.
+            "orphan_ok" => node.orphan_ok,
+            _ => !super::schema::is_field_missing(node, field),
+        });
         Self {
             path: crate::path_guard::forward_string(&node.path),
             kind: node.kind.to_string(),
@@ -285,7 +299,7 @@ enum Change {
     Unchanged,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct AuthoredReference<'a> {
     relation: &'a str,
     /// As the document spells it.
@@ -297,96 +311,85 @@ struct AuthoredReference<'a> {
     cause: Option<UnresolvedCause>,
 }
 
-fn references_of<'a>(
+/// Every reference `graph` carries, by the document that wrote it, frontmatter
+/// first and then by line. A `superseded_by` is graphed as the successor's edge,
+/// and is handed back to its author.
+fn authored_references<'a>(
     graph: &'a Graph,
-    node: &Node,
     config: &Config,
     files: ProjectFiles<'_>,
-) -> Vec<AuthoredReference<'a>> {
-    graph
-        .outgoing_edges(&node.id)
-        .into_iter()
-        .flat_map(|edge| {
-            let (id, cause) = match &edge.target {
-                ResolvedTarget::Resolved { id } => (Some(id.as_str()), None),
-                ResolvedTarget::Unresolved { raw, cause } => {
-                    let (_, cause) = crate::query::issues::refine_unresolved(
-                        edge,
-                        raw,
-                        *cause,
-                        Some(node),
-                        config,
-                        files,
-                    );
-                    (None, Some(cause))
-                }
+) -> HashMap<&'a str, Vec<AuthoredReference<'a>>> {
+    let mut authored: HashMap<&str, Vec<AuthoredReference<'_>>> = HashMap::new();
+    for edge in graph.edges() {
+        let (id, cause) = match &edge.target {
+            ResolvedTarget::Resolved { id } => (Some(id.as_str()), None),
+            ResolvedTarget::Unresolved { raw, cause } => {
+                let source = graph.node(&edge.source);
+                let (_, cause) = crate::query::issues::refine_unresolved(
+                    edge, raw, *cause, source, config, files,
+                );
+                (None, Some(cause))
+            }
+        };
+        for reference in &edge.references {
+            let (relation, id) = match reference.source == edge.source {
+                true => (edge.relation.as_str(), id),
+                false => (SUPERSEDED_BY_RELATION, Some(edge.source.as_str())),
             };
-            edge.references
-                .iter()
-                .map(move |reference| AuthoredReference {
-                    relation: &edge.relation,
+            authored
+                .entry(&reference.source)
+                .or_default()
+                .push(AuthoredReference {
+                    relation,
                     target: &reference.target,
                     location: &reference.location,
                     id,
                     cause,
-                })
-        })
-        .collect()
+                });
+        }
+    }
+    for references in authored.values_mut() {
+        references.sort_by_key(|reference| match reference.location {
+            ReferenceLocation::Frontmatter { field } => (0, field.as_str()),
+            ReferenceLocation::Body { start_line, .. } => (*start_line, ""),
+        });
+    }
+    authored
 }
 
-/// The documents external rules judge as the project a pass is compared with
-/// holds them, by id. Read while that project's files are on disk: a ref's
-/// are checked out only for as long as it takes to graph them.
+/// The documents of the project a pass is compared with, as external rules are
+/// handed them, by id. Read while that project's files are on disk: a ref's are
+/// checked out only for as long as it takes to graph them.
 #[derive(Debug, Default)]
-pub struct PriorDocuments(BTreeMap<String, Prior>);
-
-#[derive(Debug)]
-struct Prior {
-    content_hash: String,
-    reading: Reading,
-}
+pub struct PriorDocuments(BTreeMap<String, Reading>);
 
 impl PriorDocuments {
-    /// What `graph` holds of every document an external rule judges, from the
-    /// `files` it was built of. A project that declares no external rule
-    /// reads none.
+    /// Every document of `graph`, from the `files` it was built of, whatever
+    /// its kind: one a rule judges now may have been of another. A project that
+    /// declares no external rule reads none.
     pub fn read(config: &Config, graph: &Graph, files: ProjectFiles<'_>) -> Result<Self> {
-        let judged: Vec<&Node> = graph
-            .nodes()
-            .values()
-            .filter(|node| {
-                let mut blocks = config.rules.external.iter();
-                blocks.any(|block| node.matches_kinds(&block.kinds))
-            })
-            .collect();
-        let texts = files.graphed_texts(&judged, config.scope.follow_symlinks)?;
+        if config.rules.external.is_empty() {
+            return Ok(Self::default());
+        }
+        let documents: Vec<&Node> = graph.nodes().values().collect();
+        let texts = files.graphed_texts(&documents, config.scope.follow_symlinks)?;
         Ok(Self(
-            judged
+            documents
                 .into_iter()
                 .zip(texts)
-                .map(|(node, content)| {
-                    let prior = Prior {
-                        content_hash: node.content_hash.clone(),
-                        reading: Reading::of(node, content),
-                    };
-                    (node.id.clone(), prior)
-                })
+                .map(|(node, content)| (node.id.clone(), Reading::of(node, content)))
                 .collect(),
         ))
     }
 
-    /// How `node` stands against what this holds of it, and that where the
-    /// two differ.
-    fn against(&self, node: &Node) -> (Change, Option<&Reading>) {
-        match self.0.get(&node.id) {
+    /// How the document `id`, now `read`, stands against what this holds of it,
+    /// and that where the two differ. Compared as a program is handed them, so a
+    /// checkout that converts line endings changes nothing.
+    fn against(&self, id: &str, read: &Reading) -> (Change, Option<&Reading>) {
+        match self.0.get(id) {
             None => (Change::Added, None),
-            Some(prior)
-                if prior.content_hash == node.content_hash
-                    && prior.reading.path == crate::path_guard::forward_string(&node.path) =>
-            {
-                (Change::Unchanged, None)
-            }
-            Some(prior) => (Change::Changed, Some(&prior.reading)),
+            Some(prior) if prior == read => (Change::Unchanged, None),
+            Some(prior) => (Change::Changed, Some(prior)),
         }
     }
 }

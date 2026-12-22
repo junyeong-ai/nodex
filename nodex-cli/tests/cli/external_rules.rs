@@ -245,7 +245,8 @@ fn a_program_is_handed_what_the_built_in_rules_read_of_a_document() {
     let tmp = scratch();
     let root = tmp.path();
     project(root, WORDS, &json!({"protocol": 1}));
-    let linking = "---\nid: a\ntitle: A\ntags: x\nteam: {name: core}\n---\n# A\n\n\
+    let linking = "---\nid: a\ntitle: A\ntags: x\nowner: ''\nteam: {name: core}\n\
+        superseded_by: b\n---\n# A\n\
         [b](b.md), [gone](gone.md) and [outside](../top.md)\n";
     write_doc(root, "docs/a.md", linking);
     write_doc(root, "top.md", "# Outside the scope\n");
@@ -255,18 +256,21 @@ fn a_program_is_handed_what_the_built_in_rules_read_of_a_document() {
     let read = document(&asked, "a");
     assert_eq!(
         read["frontmatter"],
-        json!({"tags": ["x"], "team": {"name": "core"}, "orphan_ok": false})
+        json!({"tags": ["x"], "team": {"name": "core"}, "superseded_by": "b"})
     );
-    let at = json!({"type": "body", "start_line": 9, "end_line": 9});
+    let at = json!({"type": "body", "start_line": 10, "end_line": 10});
     assert_eq!(
         read["references"],
         json!([
+            {"relation": "superseded_by", "target": "b", "id": "b",
+             "location": {"type": "frontmatter", "field": "superseded_by"}},
             {"relation": "references", "target": "b.md", "location": at, "id": "b"},
             {"relation": "references", "target": "gone.md", "location": at, "cause": "missing"},
             {"relation": "references", "target": "../top.md", "location": at,
              "cause": "excluded_from_scope"},
         ])
     );
+    assert_eq!(document(&asked, "b")["references"], json!([]));
     // Nothing to compare with is not the same answer as nothing changed.
     assert_eq!(read.get("change"), None, "{read}");
 
@@ -318,4 +322,31 @@ fn a_program_is_handed_what_the_built_in_rules_read_of_a_document() {
         assert_eq!(read["content"], proposed);
         assert_eq!(read["before"]["content"], B);
     }
+}
+
+/// A rule of some kinds is handed a document that came from another as the
+/// change it is, and one whose line endings alone a checkout converts as none.
+#[test]
+fn a_change_is_told_by_what_the_program_is_handed() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root, WORDS, &json!({"protocol": 1}));
+    let config = format!(
+        "{CONFIG}kinds = [\"adr\"]\n[kinds]\nallowed = [\"generic\", \"adr\"]\n\
+         [rules]\nimmutable_baseline = \"HEAD\"\n"
+    );
+    fs::write(root.join("nodex.toml"), config).unwrap();
+    write_doc(root, "docs/b.md", &B.replace("id: b", "id: b\nkind: adr"));
+    let git = git_runner(root);
+    git(&["init", "-q"]);
+    git(&["config", "core.autocrlf", "true"]);
+    git(&["add", "nodex.toml", "docs"]);
+    git(&["commit", "-q", "-m", "init"]);
+    write_doc(root, "docs/a.md", &A.replace("id: a", "id: a\nkind: adr"));
+
+    nodex(root).arg("check").assert().success();
+    let asked = request(root);
+    assert_eq!(document(&asked, "a")["change"], "changed");
+    assert_eq!(document(&asked, "a")["before"]["kind"], "generic");
+    assert_eq!(document(&asked, "b")["change"], "unchanged");
 }
