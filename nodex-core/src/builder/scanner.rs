@@ -192,14 +192,9 @@ impl<'a> ProjectFiles<'a> {
         self.work_tree
     }
 
-    /// The proposal, to be asked file by file, by the names a walk that follows
-    /// links or does not reaches one under.
-    pub(crate) fn proposals(&self, follow_symlinks: bool) -> Proposals<'a> {
-        Proposals {
-            root: self.root,
-            overlay: self.overlay,
-            by_entry: overlay_by_entry(self.root, self.overlay, follow_symlinks),
-        }
+    /// The proposal these files are read with, empty for a tree as it stands.
+    pub(crate) fn overlay(&self) -> &'a [(PathBuf, Proposed)] {
+        self.overlay
     }
 
     /// The text each of `nodes` was graphed from in this evaluation, read the
@@ -212,11 +207,16 @@ impl<'a> ProjectFiles<'a> {
         nodes: &[&crate::model::Node],
         follow_symlinks: bool,
     ) -> crate::error::Result<Vec<String>> {
-        let proposals = self.proposals(follow_symlinks);
+        let by_entry = overlay_by_entry(self.root, self.overlay, follow_symlinks);
         nodes
             .iter()
             .map(|node| {
-                let text = match proposals.content(&node.path) {
+                let text = match proposed_document_content(
+                    self.root,
+                    self.overlay,
+                    by_entry.as_ref(),
+                    &node.path,
+                ) {
                     Some(proposed) => proposed.to_string(),
                     None => {
                         let path = self.root.join(&node.path);
@@ -255,20 +255,6 @@ impl<'a> ProjectFiles<'a> {
                 |probe| probe.holds(self.root, rel, admit_dirs),
             ),
         }
-    }
-}
-
-/// What a proposal says of each file, whichever of its names it is asked by.
-pub(crate) struct Proposals<'a> {
-    root: &'a Path,
-    overlay: &'a [(PathBuf, Proposed)],
-    by_entry: Option<BTreeMap<PathBuf, &'a Proposed>>,
-}
-
-impl Proposals<'_> {
-    /// The text proposed for the file at `path`, where there is one.
-    pub(crate) fn content(&self, path: &Path) -> Option<&str> {
-        proposed_document_content(self.root, self.overlay, self.by_entry.as_ref(), path)
     }
 }
 
@@ -407,7 +393,7 @@ pub fn scan_scope(root: &Path, config: &Config) -> Result<ScopeScan> {
 /// fires, which is a silence no advisory can make honest — the document has
 /// no faithful content at the ref, so it has none here either.
 pub fn scan_ref(root: &Path, checkout: &Path, config: &Config) -> Result<ScopeScan> {
-    scan_documents(root, config, &[], Confinement::Confine(checkout))
+    scan_documents(root, config, &[], Confinement::within(checkout))
 }
 
 /// [`scan_scope`] with proposed content overlaid: each overlay
@@ -421,7 +407,7 @@ pub fn scan_scope_with_overlay(
     config: &Config,
     overlay: &[(PathBuf, Proposed)],
 ) -> Result<ScopeScan> {
-    scan_documents(root, config, overlay, Confinement::Follow)
+    scan_documents(root, config, overlay, Confinement::default())
 }
 
 /// The scope's compiled patterns: what a path's spelling alone decides —
@@ -483,7 +469,8 @@ impl ScopeSpelling {
     /// The links a walk would descend are the filesystem's to answer, and are
     /// not asked.
     pub fn admits(&self, rel_path: &Path) -> bool {
-        self.policy(false, None, None).admits(rel_path)
+        self.policy(false, Confinement::default(), None)
+            .admits(rel_path)
     }
 
     /// The literal directory or file each include pattern opens with, one per
@@ -499,7 +486,7 @@ impl ScopeSpelling {
     fn policy<'a>(
         &'a self,
         follow_symlinks: bool,
-        confine: Option<&'a Path>,
+        confine: Confinement<'a>,
         output: Option<&'a Path>,
     ) -> WalkPolicy<'a> {
         WalkPolicy {
@@ -515,17 +502,35 @@ impl ScopeSpelling {
     }
 }
 
-/// Whether a scan may leave the root it was asked about.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Confinement<'a> {
-    /// Resolve symlinks wherever they lead — the working tree's reader-follows
-    /// discipline.
-    Follow,
+/// The directory a scan may not leave through a link, for a link to a directory
+/// and for one to a file. `None` resolves it wherever it leads — the working
+/// tree's reader-follows discipline.
+#[derive(Clone, Copy, Default)]
+struct Confinement<'a> {
+    directories: Option<&'a Path>,
+    files: Option<&'a Path>,
+}
+
+impl<'a> Confinement<'a> {
     /// Keep to the *checkout*, which is the boundary of what the ref recorded.
     /// Not the project root: a project inside a larger repository may hold an
     /// in-scope link to a tracked sibling outside itself, and the ref records
     /// that sibling — treating it as an escape would drop real history.
-    Confine(&'a Path),
+    fn within(checkout: &'a Path) -> Self {
+        Self {
+            directories: Some(checkout),
+            files: Some(checkout),
+        }
+    }
+}
+
+/// What one scan found.
+struct Scanned {
+    scan: ScopeScan,
+    /// Whether a followed link put a directory under a second name, which
+    /// leaves a file below it under each.
+    aliased: bool,
+    unreadable: Vec<(PathBuf, std::io::Error)>,
 }
 
 fn scan_documents(
@@ -534,7 +539,11 @@ fn scan_documents(
     overlay: &[(PathBuf, Proposed)],
     confinement: Confinement<'_>,
 ) -> Result<ScopeScan> {
-    let (mut scan, aliased) = scan(
+    let Scanned {
+        mut scan,
+        aliased,
+        unreadable,
+    } = scan(
         root,
         &ScopeSpelling::new(config)?,
         config.scope.exclude.len(),
@@ -542,7 +551,10 @@ fn scan_documents(
         config.scope.follow_symlinks,
         overlay,
         confinement,
-    )?;
+    );
+    if let Some((path, source)) = unreadable.into_iter().next() {
+        return Err(Error::Io { path, source });
+    }
     // One document per entry. Where the walk found one name for every
     // directory this is the identity map, so it is not computed: resolving each
     // document's entry is a `canonicalize` per document.
@@ -554,10 +566,8 @@ fn scan_documents(
     Ok(scan)
 }
 
-/// Walk `root` for what `spelling` admits, and whether a followed link put a
-/// directory under a second name, which leaves a file below it under each.
-/// `excludes` counts the exclude patterns the project declared, which come
-/// before nodex's own.
+/// Walk `root` for what `spelling` admits. `excludes` counts the exclude
+/// patterns the project declared, which come before nodex's own.
 fn scan(
     root: &Path,
     spelling: &ScopeSpelling,
@@ -566,20 +576,22 @@ fn scan(
     follow_symlinks: bool,
     overlay: &[(PathBuf, Proposed)],
     confinement: Confinement<'_>,
-) -> Result<(ScopeScan, bool)> {
-    // A confined scan compares against the checkout's *real* location, so a
+) -> Scanned {
+    // A confined scan compares against the boundary's *real* location, so a
     // checkout reached through a symlink does not read as an escape from
     // itself.
-    let confine = match confinement {
-        Confinement::Follow => None,
-        Confinement::Confine(checkout) => {
-            Some(std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf()))
-        }
+    let real = |boundary: Option<&Path>| {
+        boundary.map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
     };
+    let (directories, files) = (real(confinement.directories), real(confinement.files));
     let output = output_location(root, output_dir);
-    let policy = spelling.policy(follow_symlinks, confine.as_deref(), output.as_deref());
+    let confine = Confinement {
+        directories: directories.as_deref(),
+        files: files.as_deref(),
+    };
+    let policy = spelling.policy(follow_symlinks, confine, output.as_deref());
     let mut found = WalkFindings::default();
-    walk_dir(root, root, &policy, &mut found)?;
+    walk_dir(root, root, &policy, &mut found);
     let WalkFindings {
         mut paths,
         mut dangling,
@@ -590,6 +602,7 @@ fn scan(
         dir_names,
         aliased,
         excluded,
+        unreadable,
     } = found;
 
     // Overlay paths join or leave the candidate set under the same static
@@ -644,7 +657,11 @@ fn scan(
             .filter(|&index| index < excludes)
             .collect(),
     };
-    Ok((scan, aliased))
+    Scanned {
+        scan,
+        aliased,
+        unreadable,
+    }
 }
 
 /// Where the output directory really is, so reaching it under any name is
@@ -662,27 +679,39 @@ fn output_location(root: &Path, output_dir: &str) -> Option<PathBuf> {
         .map(|(_, output)| output)
 }
 
-/// Scan for the files `[citations]` names, a document among them included,
-/// confined to `checkout` as [`scan_ref`] is where they are a ref's. Links are
-/// followed whatever `scope.follow_symlinks` says: that keeps one path per
-/// document, and a citing file is only read, so one reached under several
-/// names is listed under each. The `excludes_applied` are
-/// `citations.exclude`'s.
+/// Scan for the files `[citations]` names, a document among them included, and
+/// the directories below which none could be read. `checkout` is the ref's,
+/// where the files are one's.
+///
+/// Links are followed whatever `scope.follow_symlinks` says, since that keeps
+/// one path per document and a citing file is only read: one reached under
+/// several names is listed under each. A linked directory outside the project
+/// holds other projects' files, so it is one of the `escaping`. The
+/// `excludes_applied` are `citations.exclude`'s.
 pub(crate) fn scan_citing(
     files: ProjectFiles<'_>,
     checkout: Option<&Path>,
     config: &Config,
-) -> Result<ScopeScan> {
-    let (scan, _) = scan(
+) -> Result<(ScopeScan, Vec<PathBuf>)> {
+    let Scanned {
+        scan, unreadable, ..
+    } = scan(
         files.root,
         &ScopeSpelling::citing(config)?,
         config.citations.exclude.len(),
         &config.output.dir,
         true,
         files.overlay,
-        checkout.map_or(Confinement::Follow, Confinement::Confine),
-    )?;
-    Ok(scan)
+        Confinement {
+            directories: Some(files.root),
+            files: checkout,
+        },
+    );
+    let unreadable = unreadable
+        .into_iter()
+        .map(|(path, _)| path.trim_prefix(files.root).to_path_buf())
+        .collect();
+    Ok((scan, unreadable))
 }
 
 /// The compiled static scope policy: non-content pruning, hidden-segment
@@ -696,8 +725,8 @@ struct WalkPolicy<'a> {
     leads: &'a [IncludeLead],
     prune_dirs: &'a [String],
     follow_symlinks: bool,
-    /// The real location of the scanned root, when this scan must keep to it.
-    confine: Option<&'a Path>,
+    /// The real locations this scan must keep to.
+    confine: Confinement<'a>,
     /// The real location of `output.dir`, when it exists.
     ///
     /// `effective_exclude_patterns` excludes it by glob, which names one
@@ -741,13 +770,12 @@ impl WalkPolicy<'_> {
 }
 
 impl WalkPolicy<'_> {
-    /// Whether a resolved entry lies outside the root this scan is confined to.
-    /// Always false for an unconfined scan.
-    fn escapes(&self, resolved: Option<&Path>) -> bool {
-        let Some(confine) = self.confine else {
-            return false;
-        };
-        resolved.is_some_and(|real| !real.starts_with(confine))
+    /// Whether a resolved entry lies outside `boundary`, one of
+    /// [`Self::confine`]'s.
+    fn escapes(boundary: Option<&Path>, resolved: Option<&Path>) -> bool {
+        boundary
+            .zip(resolved)
+            .is_some_and(|(boundary, real)| !real.starts_with(boundary))
     }
 }
 
@@ -861,6 +889,8 @@ struct WalkFindings {
     aliased: bool,
     /// [`ScopeScan::excludes_applied`], over every effective exclude pattern.
     excluded: BTreeSet<usize>,
+    /// Directories whose entries could not all be listed.
+    unreadable: Vec<(PathBuf, std::io::Error)>,
 }
 
 /// The overlay bytes for `rel_path`, when the path is overlaid.
@@ -1116,12 +1146,7 @@ struct WalkDirectory {
     ancestors: Vec<PathBuf>,
 }
 
-fn walk_dir(
-    base: &Path,
-    root: &Path,
-    policy: &WalkPolicy<'_>,
-    found: &mut WalkFindings,
-) -> Result<()> {
+fn walk_dir(base: &Path, root: &Path, policy: &WalkPolicy<'_>, found: &mut WalkFindings) {
     // Iterative DFS over an explicit stack: the scanner follows symlinks on
     // read (filesystem metadata resolves them), so a symlinked directory that
     // points back into the tree — or a pathologically deep one — must not
@@ -1192,16 +1217,22 @@ fn walk_dir(
             .chain(std::iter::once(identity))
             .collect();
 
-        let entries = std::fs::read_dir(&dir).map_err(|e| Error::Io {
-            path: dir.clone(),
-            source: e,
-        })?;
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(source) => {
+                found.unreadable.push((dir, source));
+                continue;
+            }
+        };
 
         for entry in entries {
-            let entry = entry.map_err(|e| Error::Io {
-                path: dir.clone(),
-                source: e,
-            })?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(source) => {
+                    found.unreadable.push((dir.clone(), source));
+                    continue;
+                }
+            };
             let path = entry.path();
 
             let rel = path.trim_prefix(base);
@@ -1237,7 +1268,7 @@ fn walk_dir(
                     continue;
                 }
                 let target = resolve();
-                if policy.escapes(target.as_deref()) {
+                if WalkPolicy::escapes(policy.confine.directories, target.as_deref()) {
                     // A whole subtree the ref does not carry. Recorded rather
                     // than merely skipped: nothing below it will ever surface,
                     // so this entry is the only chance to say it was not read.
@@ -1269,7 +1300,8 @@ fn walk_dir(
             } else if file_type.is_some_and(|file_type| file_type.is_file()) {
                 let judged = policy.judge(rel);
                 if judged.admitted() {
-                    if policy.confine.is_some() && policy.escapes(resolve().as_deref()) {
+                    let confine = policy.confine.files;
+                    if confine.is_some() && WalkPolicy::escapes(confine, resolve().as_deref()) {
                         found.escaping.push(rel.to_path_buf());
                     } else {
                         found.paths.push(rel.to_path_buf());
@@ -1287,8 +1319,6 @@ fn walk_dir(
             }
         }
     }
-
-    Ok(())
 }
 
 /// Every name the scan would produce for a proposed file: one per name the
@@ -1368,7 +1398,7 @@ fn documents_by_file(
 /// name it is filed under. Two spellings of one directory give their entries the
 /// same answer; a document that links to another does not, because it is filed
 /// under a name of its own.
-fn entry_of(base: &Path, rel: &Path) -> PathBuf {
+pub(crate) fn entry_of(base: &Path, rel: &Path) -> PathBuf {
     let full = base.join(rel);
     full.parent()
         .and_then(|dir| std::fs::canonicalize(dir).ok())
@@ -1738,11 +1768,11 @@ mod tests {
                 leads: &leads,
                 prune_dirs: &[],
                 follow_symlinks: true,
-                confine: None,
+                confine: Confinement::default(),
                 output: None,
             };
             let mut found = WalkFindings::default();
-            walk_dir(dir.path(), dir.path(), &policy, &mut found).unwrap();
+            walk_dir(dir.path(), dir.path(), &policy, &mut found);
             assert_eq!(found.dir_names.len(), expected);
             paths.push(found.paths);
         }

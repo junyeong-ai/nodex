@@ -540,26 +540,24 @@ fn resolve_content_target(
         &standing,
         "gate this proposal against",
     ));
-    // A path neither scan admits is vacuously clean whatever it contains — a
-    // write gate would pass on a misaimed path having validated nothing. Said
+    // A path the scan does not admit is vacuously clean whatever it contains —
+    // a write gate would pass on a misaimed path having validated nothing. Said
     // out loud, so the green is never silent; the per-proposal `in_scope` flag
     // carries the same fact.
-    warnings.extend(
-        out_of_scope
-            .into_iter()
-            .filter(|path| !after.graph.citations().files.contains(path))
-            .map(|path| {
-                nodex_core::Warning::new(
-                    nodex_core::WarningCode::ScopeCoverage,
-                    format!(
-                        "path {:?} is out of scope — the proposed content was validated against \
-                         no rule (nodex governs no document there); verify the path or \
-                         scope.include",
-                        nodex_core::path_guard::forward_string(path)
-                    ),
-                )
-            }),
-    );
+    let judged = match config.citations.include.is_empty() {
+        true => "no rule judged the proposed content",
+        false => "no rule judged the proposed content but for what [citations] finds in it",
+    };
+    warnings.extend(out_of_scope.into_iter().map(|path| {
+        nodex_core::Warning::new(
+            nodex_core::WarningCode::ScopeCoverage,
+            format!(
+                "path {:?} is out of scope — nodex governs no document there, so {judged}; \
+                 verify the path or scope.include",
+                nodex_core::path_guard::forward_string(path)
+            ),
+        )
+    }));
     warnings.extend(probe.advisories().iter().cloned());
     let before = before.graph;
     let after = after.graph;

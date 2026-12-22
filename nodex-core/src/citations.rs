@@ -19,7 +19,7 @@ use rayon::prelude::*;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::builder::scanner::{ProjectFiles, ScopeScan, scan_citing};
+use crate::builder::scanner::{ProjectFiles, Proposed, ScopeScan, entry_of, scan_citing};
 use crate::config::Config;
 use crate::diff::GraphDiff;
 use crate::error::{Error, Result};
@@ -53,8 +53,17 @@ impl Citation {
 /// The files read for citations, and what they cite.
 #[derive(Debug, Clone, Default)]
 pub struct Citations {
-    pub files: Vec<PathBuf>,
+    pub files: Vec<CitingFile>,
     pub sites: Vec<Citation>,
+}
+
+/// A file read for citations.
+#[derive(Debug, Clone)]
+pub struct CitingFile {
+    /// From the project root, as `[citations]` names it.
+    path: PathBuf,
+    /// The file that path leads to.
+    file: PathBuf,
 }
 
 /// The names one set of documents answers to.
@@ -80,10 +89,16 @@ impl Names {
         }))
     }
 
-    /// These names, without the ones `standing` answers to.
-    fn without(mut self, standing: &Self) -> Self {
-        self.ids.retain(|id| !standing.ids.contains(id));
-        self.paths.retain(|path| !standing.paths.contains(path));
+    fn holds(&self, name: &Name) -> bool {
+        match name {
+            Name::Id(id) => self.ids.contains(id),
+            Name::Path(path) => self.paths.contains(path),
+        }
+    }
+
+    fn with(mut self, more: Self) -> Self {
+        self.ids.extend(more.ids);
+        self.paths.extend(more.paths);
         self
     }
 }
@@ -95,6 +110,8 @@ struct Finder {
     spelled: Vec<Name>,
     spellings: AhoCorasick,
     paths: BTreeSet<String>,
+    /// How many bytes the longest path takes, however it is written.
+    longest: usize,
 }
 
 /// One place in a text a document's name stands.
@@ -119,6 +136,10 @@ impl Finder {
             spellings: AhoCorasick::new(patterns).map_err(|e| {
                 Error::Internal(format!("the documents' names did not compile: {e}"))
             })?,
+            longest: (names.paths.iter().flat_map(|path| spellings(path)))
+                .map(|spelling| spelling.len())
+                .max()
+                .unwrap_or_default(),
             paths: names.paths,
         })
     }
@@ -198,25 +219,44 @@ impl Finder {
             if !base.is_empty() {
                 base.push('/');
             }
-            let below = self.paths.range(base.clone()..);
-            let longest = below
-                .take_while(|path| path.starts_with(&base))
-                .flat_map(|path| {
-                    spellings(&path[base.len()..]).map(move |spelling| (path, spelling))
-                })
-                .filter(|(_, spelling)| text[rest..].starts_with(spelling.as_ref()))
-                .map(|(path, spelling)| (path, rest + spelling.len()))
-                .filter(|(_, end)| !joined_after(text, *end))
-                .max_by_key(|(_, end)| *end);
-            if let Some((path, end)) = longest {
+            if let Some((path, end)) = self.path_at(&base, text, rest) {
                 found.push(Standing {
                     at: start..end,
-                    name: Name::Path(path.clone()),
+                    name: Name::Path(path),
                 });
             }
         }
         found
     }
+
+    /// The longest path that is `base` and then what `text` holds from `start`,
+    /// and where in `text` it ends. Asked of the paths by lookup: a bundle can
+    /// hold a relative path on every line, and few lead to a document.
+    fn path_at(&self, base: &str, text: &str, start: usize) -> Option<(String, usize)> {
+        let limit = text.floor_char_boundary(start + self.longest);
+        let mut window = text[start..limit].split('\n').next().unwrap_or_default();
+        if let Some(slash) = window.find('/') {
+            let directory = unlinked(base, &window[..=slash]);
+            let below = self.paths.range(directory.clone()..).next();
+            if !below.is_some_and(|path| path.starts_with(&directory)) {
+                window = &window[..slash];
+            }
+        }
+        let ends = window.char_indices().rev().map(|(at, c)| at + c.len_utf8());
+        ends.filter(|end| !joined_after(text, start + end))
+            .find_map(|end| {
+                let written = &window[..end];
+                [format!("{base}{written}"), unlinked(base, written)]
+                    .into_iter()
+                    .find(|path| self.paths.contains(path))
+                    .map(|path| (path, start + end))
+            })
+    }
+}
+
+/// `base` and then `written`, read as a link writes it.
+fn unlinked(base: &str, written: &str) -> String {
+    format!("{base}{}", written.replace("%20", " "))
 }
 
 /// How a path is written: as it is, and in a link, which holds no space.
@@ -250,13 +290,24 @@ fn joined_after(text: &str, end: usize) -> bool {
 /// carries the word on. A letter of another script does not: a Korean particle
 /// follows a path without a space, as Japanese runs up to one.
 fn joins(outside: char, edge: char) -> bool {
-    "_-/".contains(outside) || outside.is_alphanumeric() && (outside.is_ascii() || !edge.is_ascii())
+    let letter = outside.is_alphanumeric() || is_accent(outside);
+    "_-/".contains(outside) || letter && (is_latin(outside) || !is_latin(edge))
+}
+
+/// Whether `c` belongs to a word written in Latin letters: all of ASCII, the
+/// accented letters, and the accents that combine with one.
+fn is_latin(c: char) -> bool {
+    matches!(c, '\0'..='\u{24f}' | '\u{1e00}'..='\u{1eff}') || is_accent(c)
+}
+
+fn is_accent(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}')
 }
 
 /// The files `[citations]` names, read for the names of `graph`'s documents.
 pub(crate) struct Reading {
     pub(crate) citations: Citations,
-    /// Files the scan admits that could not be read, or not from here.
+    /// Files and directories the scan admits that could not be read.
     pub(crate) unread: Vec<String>,
     /// Every file `[citations]` names, the documents among them included.
     pub(crate) scan: ScopeScan,
@@ -270,11 +321,12 @@ pub(crate) fn read(
     config: &Config,
     graph: &Graph,
 ) -> Result<Reading> {
-    let scan = scan_citing(files, checkout, config)?;
-    let citing = beside_the_documents(files.root(), graph, &scan.paths);
-    let (sites, mut unread) = cite(files, &citing, Names::of_graph(graph))?;
+    let (scan, unreadable) = scan_citing(files, checkout, config)?;
+    let proposal = Proposal::of(files);
+    let citing = beside_the_documents(files.root(), &proposal, graph, &scan.paths);
+    let (sites, mut unread) = cite(&proposal, &citing, Names::of_graph(graph))?;
     unread.extend(
-        scan.escaping
+        unreadable
             .iter()
             .map(|path| crate::path_guard::forward_string(path)),
     );
@@ -288,10 +340,44 @@ pub(crate) fn read(
     })
 }
 
+/// A proposal, by the file each part of it is about: a citing path can be a
+/// link to that file.
+struct Proposal<'a> {
+    contents: HashMap<PathBuf, &'a str>,
+    removed: HashSet<PathBuf>,
+}
+
+impl<'a> Proposal<'a> {
+    fn of(files: ProjectFiles<'a>) -> Self {
+        let mut contents = HashMap::new();
+        let mut removed = HashSet::new();
+        for (path, proposed) in files.overlay() {
+            match proposed {
+                Proposed::Content(text) => {
+                    let paths = std::slice::from_ref(path);
+                    let file = files_at(files.root(), paths).remove(0).0.file;
+                    contents.insert(file, text.as_str());
+                }
+                // What goes is the entry named, be it a link or the file.
+                Proposed::Absent => {
+                    removed.insert(entry_of(files.root(), path));
+                }
+            }
+        }
+        Self { contents, removed }
+    }
+}
+
 /// Those of `named` that are no document of `graph`, whose own references are
 /// its edges, each file once and under its own path where that is named: a link
-/// to a document, or to another file named here, is that file again.
-fn beside_the_documents(root: &Path, graph: &Graph, named: &[PathBuf]) -> Vec<PathBuf> {
+/// to a document, or to another file named here, is that file again. A link to
+/// a file the proposal removes holds nothing.
+fn beside_the_documents(
+    root: &Path,
+    proposal: &Proposal<'_>,
+    graph: &Graph,
+    named: &[PathBuf],
+) -> Vec<CitingFile> {
     let documents: Vec<PathBuf> = graph
         .nodes()
         .values()
@@ -305,45 +391,45 @@ fn beside_the_documents(root: &Path, graph: &Graph, named: &[PathBuf]) -> Vec<Pa
         .collect();
     let mut taken: HashSet<PathBuf> = files_at(root, &documents)
         .into_iter()
-        .map(|(_, file, _)| file)
+        .map(|(document, _)| document.file)
+        .chain(proposal.removed.iter().cloned())
         .collect();
     let (linked, own): (Vec<_>, Vec<_>) = files_at(root, named)
         .into_iter()
-        .partition(|(_, _, linked)| *linked);
-    let mut citing: Vec<PathBuf> = own
+        .partition(|(_, linked)| *linked);
+    let mut citing: Vec<CitingFile> = own
         .into_iter()
         .chain(linked)
-        .filter_map(|(path, file, _)| taken.insert(file).then(|| path.clone()))
+        .filter_map(|(citing, _)| taken.insert(citing.file.clone()).then_some(citing))
         .collect();
-    citing.sort();
+    citing.sort_by(|a, b| a.path.cmp(&b.path));
     citing
 }
 
-/// The file each of `paths` reads, and whether a link leads to it. A directory
-/// is resolved once, not once for every file in it.
-fn files_at<'a>(root: &Path, paths: &'a [PathBuf]) -> Vec<(&'a PathBuf, PathBuf, bool)> {
-    let resolved = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
-    let real_root = resolved(root);
+/// The file each of `paths` leads to, and whether a link does. A directory is
+/// resolved once, not once for every file in it.
+fn files_at(root: &Path, paths: &[PathBuf]) -> Vec<(CitingFile, bool)> {
+    let resolved = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
+    let real_root = resolved(root.to_path_buf());
     let parents: HashSet<&Path> = paths.iter().filter_map(|path| path.parent()).collect();
     let directories: HashMap<&Path, PathBuf> = parents
         .into_par_iter()
-        .map(|directory| (directory, resolved(&root.join(directory))))
+        .map(|directory| (directory, resolved(root.join(directory))))
         .collect();
     paths
         .par_iter()
         .map(|path| {
-            let at = root.join(path);
             let directory = path.parent().and_then(|parent| directories.get(parent));
-            let file = match (std::fs::symlink_metadata(&at), directory, path.file_name()) {
-                (Ok(entry), Some(directory), Some(name)) if !entry.is_symlink() => {
-                    directory.join(name)
-                }
-                _ => resolved(&at),
+            let entry = match (directory, path.file_name()) {
+                (Some(directory), Some(name)) => directory.join(name),
+                _ => root.join(path),
             };
+            let link = std::fs::symlink_metadata(&entry).is_ok_and(|entry| entry.is_symlink());
+            let file = if link { resolved(entry) } else { entry };
             // Component by component: a canonical Windows path takes no `/`.
-            let own = real_root.join(path.components().collect::<PathBuf>());
-            let linked = file != own;
-            (path, file, linked)
+            let linked = file != real_root.join(path.components().collect::<PathBuf>());
+            let path = path.clone();
+            (CitingFile { path, file }, linked)
         })
         .collect()
 }
@@ -355,20 +441,19 @@ const BINARY_WINDOW: usize = 8000;
 /// binary file cites nothing, and bytes of a text that are not UTF-8 end the
 /// word they stand beside.
 fn cite(
-    files: ProjectFiles<'_>,
-    citing: &[PathBuf],
+    proposal: &Proposal<'_>,
+    citing: &[CitingFile],
     names: Names,
 ) -> Result<(Vec<Citation>, Vec<String>)> {
     let finder = Finder::new(names)?;
-    let proposed = files.proposals(true);
     let read: Vec<std::result::Result<Vec<Citation>, String>> = citing
         .par_iter()
-        .map(|file| {
-            let path = crate::path_guard::forward_string(file);
-            if let Some(text) = proposed.content(file) {
+        .map(|CitingFile { path, file }| {
+            let path = crate::path_guard::forward_string(path);
+            if let Some(text) = proposal.contents.get(file) {
                 return Ok(finder.cited_in(&path, text));
             }
-            let bytes = std::fs::read(files.root().join(file)).map_err(|_| path.clone())?;
+            let bytes = std::fs::read(file).map_err(|_| path.clone())?;
             if bytes[..bytes.len().min(BINARY_WINDOW)].contains(&0) {
                 return Ok(Vec::new());
             }
@@ -398,13 +483,17 @@ pub(crate) fn of_removed(
     if citing.is_empty() || documents.is_empty() {
         return Ok(vec![Vec::new(); documents.len()]);
     }
-    let names = Names::of(
+    let removed = Names::of(
         documents
             .iter()
             .map(|(path, id)| (path.to_string(), id.to_string())),
-    )
-    .without(&Names::of_graph(graph));
-    let (sites, _) = cite(files, citing, names)?;
+    );
+    let standing = Names::of_graph(graph);
+    let names = Names::of_graph(graph).with(removed);
+    // The standing names are looked for too: a removed one inside a longer one
+    // that stands is not what was written.
+    let (mut sites, _) = cite(&Proposal::of(files), citing, names)?;
+    sites.retain(|site| !standing.holds(&site.name));
     Ok(documents
         .iter()
         .map(|(path, id)| {
@@ -567,6 +656,9 @@ mod tests {
             "adr-0001-draft",
             "adr-0001.md",
             "v/adr-0001",
+            "éadr-0001",
+            "adr-0001é",
+            "adr-0001\u{301}",
         ] {
             assert!(cited("src/a.rs", text).is_empty(), "{text}");
         }
@@ -603,6 +695,7 @@ mod tests {
             ("src/a.rs", "@docs/adr/0001-use-kafka.md를"),
             ("src/deep/a.rs", "../../docs/adr/0001-use-kafka.md#x"),
             ("docs/run.sh", "./adr/0001-use-kafka.md"),
+            ("docs/adr/x.sh", "\"./../adr/0001-use-kafka.md\""),
         ] {
             let found = cited(file, text);
             assert_eq!(found.len(), 1, "{file}: {text}");

@@ -897,9 +897,22 @@ fn cite(
             &read.scan.excludes_applied,
         ));
     }
+    let outside = &read.scan.escaping;
+    if !outside.is_empty() {
+        let paths: Vec<String> = outside
+            .iter()
+            .map(|path| crate::path_guard::forward_string(path))
+            .collect();
+        disclosed.push(format!(
+            "{} link(s) [citations] names lead out of the project and were not followed, so \
+             what they cite is not known ({})",
+            paths.len(),
+            paths.join(", ")
+        ));
+    }
     if !read.unread.is_empty() {
         disclosed.push(format!(
-            "{} file(s) [citations] names could not be read, so what they cite is not known ({})",
+            "{} path(s) [citations] names could not be read, so what they cite is not known ({})",
             read.unread.len(),
             read.unread.join(", ")
         ));

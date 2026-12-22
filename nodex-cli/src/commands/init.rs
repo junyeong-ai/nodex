@@ -43,7 +43,8 @@ exclude = []
 
 # Files that are not documents and cite them: code, agent instructions,
 # workflows. A citation is a document's id, or its path from the project root
-# (`./` and `../` are read from the file itself), standing as a whole word.
+# or, opening `./` or `../`, from the file itself, standing as a whole word. A
+# bare file name is none: name a document at the root `./NAME.md`.
 # `query backlinks` and `query node` list them, one keeps a document from being
 # an orphan, and `removed_citation` reports those a removal or a move breaks.
 # nodex never edits these files.

@@ -222,12 +222,14 @@ fn a_proposal_answers_for_the_citations_it_breaks_and_repairs() {
     let repaired = ["--remove", "docs/new.md", "--content", "src/lib.rs=-"];
     let repaired = check(&repaired, "// gone\n");
     assert!(broken(&repaired["data"]).is_empty(), "{repaired}");
-    assert!(
-        !repaired["warnings"].to_string().contains("out of scope"),
-        "{repaired}"
-    );
     let both = ["--remove", "docs/new.md", "--remove", "src/lib.rs"];
     assert!(broken(&check(&both, "")["data"]).is_empty());
+
+    // A name inside a longer one that still stands is not what was written.
+    write_doc(root, "docs/plan.md", "---\nid: Plan\n---\n# P\n");
+    write_doc(root, "docs/big.md", "---\nid: Big Plan\n---\n# B\n");
+    write_doc(root, "src/lib.rs", "// Big Plan\n");
+    assert!(broken(&check(&["--remove", "docs/plan.md"], "")["data"]).is_empty());
 
     // The moved document is no file beside the graph, at either end.
     write_doc(
@@ -260,12 +262,27 @@ fn a_citing_file_is_read_once_whatever_links_lead_to_it() {
     symlink("../docs/b.md", root.join(".claude/b.md")).unwrap();
     symlink("../shared", root.join(".claude/shared")).unwrap();
     symlink("../docs", root.join(".claude/docs")).unwrap();
+    let outside = scratch();
+    write_doc(outside.path(), "notes.txt", "adr-c\n");
+    symlink(outside.path(), root.join(".claude/outside")).unwrap();
 
-    let cited = |id: &str| run_json(nodex(root).args(["query", "backlinks", id]));
-    assert_eq!(sites(&cited("adr-b")["citations"]), ["AGENTS.md:1"]);
+    let cited = |id: &str| run_envelope(nodex(root).args(["query", "backlinks", id]));
+    assert_eq!(sites(&cited("adr-b")["data"]["citations"]), ["AGENTS.md:1"]);
     let c = cited("adr-c");
     assert_eq!(
-        sites(&c["citations"]),
+        sites(&c["data"]["citations"]),
         [".claude/latin.txt:1", ".claude/shared/notes.txt:1"]
     );
+    let warnings = c["warnings"].to_string();
+    assert!(warnings.contains("(.claude/outside)"), "{warnings}");
+
+    // What a proposal says of a file, it says of every link to it.
+    write_doc(root, "docs/b.md", "---\nid: adr-b\n---\ndocs/b.md\n");
+    let removal = |edit: &str| {
+        let mut command = nodex(root);
+        command.args(["check", "--remove", "docs/b.md", "--content", edit]);
+        run_json(command.write_stdin("nothing\n"))
+    };
+    assert!(broken(&removal("AGENTS.md=-")).is_empty());
+    assert!(broken(&removal("CLAUDE.md=-")).is_empty());
 }
