@@ -74,9 +74,8 @@ kept some citations where they were.
   the `rule_coverage` rows with `subjects: 0` or `unjudged` above 0.
 - `check --since` covers only what the range touched and does not mention standing errors.
   Gate with `check`; `query issues` exits 0 whatever it lists.
-- `NOT_FOUND` also covers a file that does not parse or is out of scope: look at
-  `unbuildable_paths` in `nodex status`, and `nodex classify <path>`. With
-  `snapshot.unbuildable` above 0, those documents are missing from every answer.
+- `NOT_FOUND` also covers a file that does not parse, which `nodex check` reports, and one
+  out of scope, which `nodex classify <path>` tells.
 - `query search` matches id, title and tags; body text is `query nodes --body-contains`.
 - An empty `query similar` means no shared title word, tag or neighbour, not "no duplicate".
 - `query backlinks` counts citations; `query dependents` lists each document once.

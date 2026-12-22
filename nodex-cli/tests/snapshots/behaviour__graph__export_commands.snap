@@ -129,12 +129,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -157,12 +151,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -179,14 +167,6 @@ exit: 0
         "schema": "query.backlinks"
       },
       {
-        "flags": [
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
-          }
-        ],
         "path": [
           "query",
           "chain"
@@ -207,12 +187,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -228,12 +202,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -297,12 +265,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -330,12 +292,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -352,14 +308,6 @@ exit: 0
         "schema": "query.node"
       },
       {
-        "flags": [
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
-          }
-        ],
         "path": [
           "query",
           "covered-by"
@@ -380,12 +328,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -443,12 +385,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -488,12 +424,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -515,12 +445,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -536,12 +460,6 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [
@@ -570,12 +488,6 @@ exit: 0
             "repeatable": true,
             "required": false,
             "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
           }
         ],
         "path": [

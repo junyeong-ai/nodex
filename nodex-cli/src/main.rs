@@ -12,7 +12,7 @@ use commands::history::HistoryArgs;
 use commands::impact::ImpactArgs;
 use commands::lifecycle::LifecycleCommand;
 use commands::migrate::MigrateArgs;
-use commands::query::QueryArgs;
+use commands::query::QueryCommand;
 use commands::rename::RenameArgs;
 use commands::retarget::RetargetArgs;
 use commands::scaffold::ScaffoldArgs;
@@ -62,7 +62,7 @@ enum Command {
     Init,
     /// Parse all in-scope docs and build the graph
     Build(BuildArgs),
-    /// Report the graph snapshot's state (absent / unreadable / schema_mismatch / outdated / current)
+    /// Report whether graph.json matches the files (absent / unreadable / schema_mismatch / outdated / current)
     Status,
     /// Report whether the scope admits a document at each path, and the kind, id and status it infers there
     Classify(ClassifyArgs),
@@ -73,7 +73,8 @@ enum Command {
     /// The documents history held that the project no longer holds: under an id, at a path, or all
     History(HistoryArgs),
     /// Search and explore the graph
-    Query(QueryArgs),
+    #[command(subcommand)]
+    Query(QueryCommand),
     /// Run validation rules
     Check(CheckArgs),
     /// Manage document lifecycle
@@ -208,7 +209,7 @@ fn main() -> std::process::ExitCode {
             Command::Diff(args) => commands::diff::run(&root, args, pretty),
             Command::Impact(args) => commands::impact::run(&root, args, pretty),
             Command::History(args) => commands::history::run(&root, args, pretty),
-            Command::Query(args) => commands::query::run(&root, args, pretty, today),
+            Command::Query(query) => commands::query::run(&root, query, pretty, today),
             Command::Check(args) => commands::check::run(&root, args, pretty, today),
             Command::Lifecycle { sub } => commands::lifecycle::run(&root, sub, pretty, today),
             Command::Report => commands::report::run(&root, pretty, today),
@@ -657,7 +658,7 @@ mod tests {
     }
 
     /// Global flags are listed once, and a leaf lists every other flag an
-    /// invocation of it may spell, a group's (`query --allow-stale`) included.
+    /// invocation of it may spell.
     #[test]
     fn the_commands_manifest_spells_each_leafs_flags() {
         let manifest = commands::export::commands_manifest();
@@ -687,7 +688,6 @@ mod tests {
         assert!(content.takes_value && content.repeatable && !content.required);
         assert!(flag(&["scaffold"], "kind").required);
         assert!(!flag(&["rename"], "dry-run").takes_value);
-        flag(&["query", "nodes"], "allow-stale");
         assert!(
             manifest
                 .commands

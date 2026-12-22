@@ -136,7 +136,6 @@ orphan_grace_days = 4294967295
         "docs/a.md",
         "---\nid: a\ntitle: A\nkind: generic\nstatus: active\nreviewed: 2020-01-01\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     // Pathological `stale_days` values must not panic in date arithmetic.
     nodex(tmp.path()).arg("check").assert().success();
     nodex(tmp.path())

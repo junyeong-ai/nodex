@@ -12,8 +12,6 @@ exit: 0
       "CYCLE_DETECTED",
       "DUPLICATE_ID",
       "GIT_ERROR",
-      "GRAPH_MISSING",
-      "GRAPH_OUTDATED",
       "INTERNAL_ERROR",
       "INVALID_ARGUMENT",
       "INVALID_TRANSITION",
@@ -53,7 +51,6 @@ exit: 0
       "ranking_unscored",
       "reference_kept",
       "scope_coverage",
-      "snapshot_divergence",
       "threshold_undeclared",
       "violations_introduced"
     ]

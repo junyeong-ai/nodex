@@ -29,7 +29,6 @@
 curl -fsSL https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/install.sh | bash
 
 nodex init                  # 주석이 달린 nodex.toml 생성
-nodex build                 # 문서를 읽어 그래프 생성
 nodex query search "auth"   # 문서 찾기
 nodex check                 # 모든 규칙 검사, 오류가 있으면 종료 코드 1
 ```
@@ -47,7 +46,7 @@ flowchart LR
     git[("git 이력")]
     md ~~~ cfg ~~~ git
   end
-  repo --> build(["build"]) --> snap[("graph.json")] --> query["<b>query</b><br/>그래프에 질문"]
+  repo --> query["<b>query</b><br/>그래프에 질문"]
   repo --> check["<b>check</b><br/>초안, 커밋, 범위 검사"]
   repo --> write["<b>scaffold · rename · retarget · lifecycle</b><br/>통과한 변경만 쓰기"]
   repo --> past["<b>diff · impact · history</b><br/>git 시점 비교"]
@@ -55,7 +54,7 @@ flowchart LR
 
 - **문서는 노드입니다.** `id`, `kind`, `status`는 frontmatter에서 읽고, 없으면 경로로 정합니다.
 - **링크는 간선입니다.** frontmatter(`supersedes`, `related` 등)와 본문에서 읽습니다. 깨진 링크는 미해결 참조로 남아 눈에 보입니다.
-- **`query`는 오래된 그래프로 답하지 않습니다.** 빌드한 뒤 파일이 바뀌었으면 `GRAPH_OUTDATED`로 멈추므로 `nodex build`를 실행합니다. 다른 명령은 파일을 직접 읽습니다.
+- **모든 명령은 지금 있는 파일을 읽습니다.** 따로 갱신할 색인이 없습니다. `nodex build`는 다른 도구가 읽을 `graph.json`과, 바뀌지 않은 문서를 다시 해석하지 않게 하는 캐시를 씁니다.
 
 ## 예시
 
@@ -186,8 +185,8 @@ flowchart LR
 |---|---|
 | **준비** | |
 | `nodex init` | 주석이 달린 `nodex.toml` 생성 |
-| `nodex build` | 그래프 생성, `--full`은 캐시 무시 |
-| `nodex status` | 그래프가 최신인지 확인 |
+| `nodex build` | `graph.json`과 캐시 쓰기, `--full`은 기존 캐시 무시 |
+| `nodex status` | `graph.json`이 파일과 일치하는지 확인 |
 | `nodex classify <path>...` | 경로가 받게 될 kind, id, status |
 | `nodex migrate` | frontmatter 없는 파일에 넣을 내용 계획, `--apply`로 쓰기 |
 | **찾기** | |
@@ -264,15 +263,13 @@ flowchart LR
 | `CYCLE_DETECTED` | 문서들이 서로를 돌아가며 대체함 | `supersedes`나 `superseded_by` 하나를 제거 |
 | `DUPLICATE_ID` | 두 문서의 id가 같음 | 한쪽에 고유한 `id` 지정 |
 | `GIT_ERROR` | git 실패: 저장소가 아님, 없는 ref, 충돌이 남은 index, shallow clone | 저장소 상태를 수정 |
-| `GRAPH_MISSING` | 아직 그래프가 없음 | `nodex build` |
-| `GRAPH_OUTDATED` | 빌드한 뒤 파일, 설정, nodex 버전 중 하나가 바뀜 | `nodex build`, 업그레이드한 뒤라면 `--full` |
 | `INTERNAL_ERROR` | nodex의 결함 | 이슈로 신고 |
 | `INVALID_ARGUMENT` | 인자의 형식이 틀렸거나, 범위 밖이거나, 설정에 선언되지 않음 | 메시지가 알려 주는 허용 값을 사용 |
 | `INVALID_TRANSITION` | 문서의 현재 상태에서 할 수 없는 `lifecycle` 변경 | 그 kind의 상태 흐름을 확인 |
 | `IO_ERROR` | 파일을 읽거나 쓰지 못함 | 경로와 권한을 확인 |
 | `LOCKED` | 잠긴 부분을 바꾸는 쓰기이거나, 문서가 이미 기준선과 달라짐 | 달라진 부분을 되돌리거나, 새 문서로 대체 |
-| `NOT_FOUND` | 그 id나 경로의 문서가 없음 | `nodex query search`로 찾기. 읽지 못한 파일은 `nodex status`가 표시 |
-| `PARSE_ERROR` | 문서의 frontmatter가 없거나 해석되지 않음, 또는 `graph.json`이 손상됨 | frontmatter를 수정하거나 `nodex build --full` |
+| `NOT_FOUND` | 그 id나 경로의 문서가 없음 | `nodex query search`로 찾기. 읽지 못한 파일은 `nodex check`가 표시 |
+| `PARSE_ERROR` | 문서의 frontmatter가 없거나 해석되지 않음 | frontmatter 수정 |
 | `PATH_ESCAPES_ROOT` | 경로가 프로젝트를 벗어남 | 프로젝트 안의 경로를 사용 |
 | `SYMLINK_TARGET` | 쓰려는 파일이 심볼릭 링크임 | 실제 파일에 쓰기 |
 | `VERSION_MISMATCH` | nodex 버전이 `--check-version` 범위 밖이거나, 쓰기에서 `[meta] nodex_version` 범위 밖임 | 범위 안의 버전을 설치 |
@@ -301,8 +298,7 @@ flowchart LR
 | `id_changed` | frontmatter 없는 문서를 옮겨 id가 바뀜. 옛 id를 쓰던 참조가 끊김 |
 | `ranking_unscored` | 점수가 없는 후보를 순위에서 제외함 |
 | `reference_kept` | 정책에 따라, 또는 자기 자신을 가리키게 되어 참조를 그대로 둠 |
-| `scope_coverage` | 아무 파일과도 맞지 않는 glob, 읽지 못한 파일, 또는 kind 규칙이 없는 문서가 있음 |
-| `snapshot_divergence` | 그래프가 파일과 다르거나 비교하지 못함 |
+| `scope_coverage` | 아무 파일과도 맞지 않는 glob, 읽거나 해석하지 못한 파일, 또는 kind 규칙이 없는 문서가 있음 |
 | `threshold_undeclared` | 목록에 필요한 기준이 설정에 없음. 비어 있어도 문제가 없다는 뜻이 아님 |
 | `violations_introduced` | `scaffold`가 만든 문서에 아직 채울 필드가 있음 |
 
@@ -410,7 +406,7 @@ iwr -useb https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/insta
 ## 업그레이드
 
 1. [릴리스 노트](https://github.com/junyeong-ai/nodex/releases)의 **Compatibility**를 읽습니다.
-2. 프로젝트마다 `nodex build --full`을 실행합니다.
+2. 프로젝트마다 `nodex check`를 실행합니다. 없어진 설정 키가 있으면 알려 줍니다.
 3. `nodex export envelope-schema`로 타입 클라이언트를 다시 생성합니다.
 
 0.53 이하에서 올린다면 먼저 각 문서의 현재 id를 frontmatter에 적습니다. 적지 않으면 경로로 정한 id가 바뀝니다. 자세한 절차는 [v0.54.0 릴리스 노트](https://github.com/junyeong-ai/nodex/releases/tag/v0.54.0)에 있습니다.

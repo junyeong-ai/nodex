@@ -220,7 +220,6 @@ fn build_produces_deterministic_node_detail_across_rebuilds() {
         "---\nid: doc-c\ntitle: C\nkind: generic\nstatus: active\n---\n# C\nSee [a](docs/a.md).\n",
     );
 
-    nodex(tmp.path()).arg("build").assert().success();
     let first = run_json(nodex(tmp.path()).args(["query", "node", "doc-a"]));
     nodex(tmp.path())
         .args(["build", "--full"])
@@ -388,7 +387,6 @@ fn frontmatter_handles_bom_and_crlf() {
     let path = tmp.path().join("docs/bom.md");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, content).unwrap();
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "node", "bom-doc"]));
     assert_eq!(
         data.pointer("/node/title").and_then(Value::as_str),

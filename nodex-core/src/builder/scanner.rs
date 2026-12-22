@@ -190,8 +190,7 @@ impl<'a> ProjectFiles<'a> {
     /// way the build read it — the proposal's where one names the document
     /// under any of its spellings, the tree's otherwise — and canonicalized as
     /// the parser reads it. Bytes that are no longer the ones a node was built
-    /// from refuse as a stale graph rather than pass as a revision the graph
-    /// never read.
+    /// from refuse rather than pass as a revision the graph never read.
     pub(crate) fn graphed_texts(
         &self,
         nodes: &[&crate::model::Node],
@@ -214,16 +213,7 @@ impl<'a> ProjectFiles<'a> {
                             .map_err(|source| crate::error::Error::Io { path, source })?
                     }
                 };
-                if !node.matches_content(&text) {
-                    return Err(crate::error::Error::StaleGraph {
-                        asked: crate::error::Lookup::Path(node.path.clone()),
-                        divergence: format!(
-                            "{} changed since the graph was built",
-                            crate::path_guard::forward_string(&node.path)
-                        ),
-                    });
-                }
-                Ok(crate::parser::frontmatter::canonicalize(&text).into_owned())
+                node.canonical_text(&text)
             })
             .collect()
     }

@@ -1,21 +1,20 @@
 use anyhow::Result;
 use nodex_core::warning::{RankingExclusion, WarningDetails};
+use std::path::Path;
 
 use nodex_core::query::similar::{SimilarityOptions, SimilarityTarget};
 
-use crate::format::ItemsEnvelope;
+use nodex_core::builder::{self, BuildOutcome};
+
+use crate::format::{ItemsEnvelope, emit_read_with};
 
 use super::{
     SimilarityArgs, reject_non_finite_or_out_of_unit_range, reject_unknown_vocabulary,
     reject_zero_usize,
 };
 
-pub(crate) fn run_similar(
-    context: &super::QueryContext<'_>,
-    args: SimilarityArgs,
-    pretty: bool,
-) -> Result<()> {
-    let config = nodex_core::load_project(context.root)?;
+pub(crate) fn run_similar(root: &Path, args: SimilarityArgs, pretty: bool) -> Result<()> {
+    let config = nodex_core::load_project(root)?;
 
     if let Some(status) = args.status.as_deref() {
         reject_unknown_vocabulary("--status", &[status.to_string()], &config.statuses.allowed)?;
@@ -44,35 +43,34 @@ pub(crate) fn run_similar(
             .parent_dir
             .as_deref()
             .map(|path| {
-                nodex_core::path_guard::normalize_for_lookup(&path.to_string_lossy(), context.root)
+                nodex_core::path_guard::normalize_for_lookup(&path.to_string_lossy(), root)
                     .map(Into::into)
             })
             .transpose()?,
     };
 
-    let snapshot = context.load_graph(&config)?;
-    let (graph, mut warnings) = (snapshot.graph(), snapshot.warnings());
+    let BuildOutcome {
+        graph,
+        mut warnings,
+        ..
+    } = builder::read(root, &config)?;
 
     // clap's `ArgGroup(required=true)` on `similar_target` guarantees
     // exactly one of `--id` / `--title` was supplied; the third arm
     // is unreachable.
     let outcome = match (args.id.as_deref(), args.title.as_deref()) {
-        (Some(id), _) => snapshot.require(
-            context.root,
+        (Some(id), _) => nodex_core::query::similar::compute_similarity(
+            &graph,
             &config,
-            nodex_core::query::similar::compute_similarity(
-                graph,
-                &config,
-                &SimilarityTarget::Node(id),
-                &opts,
-            ),
+            &SimilarityTarget::Node(id),
+            &opts,
         )?,
         (None, Some(title)) => {
             let target = SimilarityTarget::Spec {
                 title,
                 tags: &args.tags,
             };
-            nodex_core::query::similar::compute_similarity(graph, &config, &target, &opts)?
+            nodex_core::query::similar::compute_similarity(&graph, &config, &target, &opts)?
         }
         (None, None) => {
             unreachable!("clap group enforces exactly one of --id / --title")
@@ -110,6 +108,6 @@ pub(crate) fn run_similar(
             }),
         );
     }
-    context.emit_read_with(ItemsEnvelope::new(items), warnings, &config, pretty);
+    emit_read_with(ItemsEnvelope::new(items), warnings, &config, pretty);
     Ok(())
 }

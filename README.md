@@ -29,7 +29,6 @@
 curl -fsSL https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/install.sh | bash
 
 nodex init                  # write an annotated nodex.toml
-nodex build                 # read the documents into a graph
 nodex query search "auth"   # find a document
 nodex check                 # run every rule; exit 1 on an error
 ```
@@ -47,7 +46,7 @@ flowchart LR
     git[("git history")]
     md ~~~ cfg ~~~ git
   end
-  repo --> build(["build"]) --> snap[("graph.json")] --> query["<b>query</b><br/>ask the graph"]
+  repo --> query["<b>query</b><br/>ask the graph"]
   repo --> check["<b>check</b><br/>judge a draft, a commit, a range"]
   repo --> write["<b>scaffold · rename · retarget · lifecycle</b><br/>write only what passes"]
   repo --> past["<b>diff · impact · history</b><br/>compare git refs"]
@@ -55,7 +54,7 @@ flowchart LR
 
 - **A document is a node.** Its `id`, `kind` and `status` come from frontmatter, or from its path.
 - **A link is an edge**, from frontmatter (`supersedes`, `related`, …) or from the body. A broken one stays visible as an unresolved reference.
-- **`query` never answers from an old graph.** If files changed since the last build, it stops with `GRAPH_OUTDATED`; run `nodex build`. The other commands read the files themselves.
+- **Every command reads the files as they are now.** There is no index to refresh. `nodex build` writes the graph to `graph.json` for other tools, and a cache that spares later commands parsing unchanged documents.
 
 ## Example
 
@@ -186,8 +185,8 @@ flowchart LR
 |---|---|
 | **Set up** | |
 | `nodex init` | Write an annotated `nodex.toml` |
-| `nodex build` | Build the graph; `--full` ignores the cache |
-| `nodex status` | Is the graph up to date? |
+| `nodex build` | Write `graph.json` and the cache; `--full` ignores the old cache |
+| `nodex status` | Does `graph.json` match the files? |
 | `nodex classify <path>...` | The kind, id and status a path would get |
 | `nodex migrate` | Plan frontmatter for bare files; `--apply` writes it |
 | **Find** | |
@@ -264,15 +263,13 @@ Branch on `code` and `details`, not on `message`. `warnings` is absent when ther
 | `CYCLE_DETECTED` | Documents supersede each other in a circle | Remove one `supersedes` or `superseded_by` |
 | `DUPLICATE_ID` | Two documents have one id | Give one its own `id` |
 | `GIT_ERROR` | git failed: no repository, an unknown ref, an unmerged index, a shallow clone | Fix the repository state |
-| `GRAPH_MISSING` | There is no graph yet | `nodex build` |
-| `GRAPH_OUTDATED` | The files, the config or the nodex version moved on since the build | `nodex build`; `--full` after an upgrade |
 | `INTERNAL_ERROR` | A defect in nodex | Report it |
 | `INVALID_ARGUMENT` | An argument is malformed, out of scope or not declared in the config | Use what the message says is accepted |
 | `INVALID_TRANSITION` | The document's status does not allow this `lifecycle` move | Check its kind's status flow |
 | `IO_ERROR` | A file could not be read or written | Check the path and its permissions |
 | `LOCKED` | The write changes what a lock holds, or the document already drifted from its baseline | Revert the drift, or supersede the document |
-| `NOT_FOUND` | No document has this id or path | `nodex query search`; `nodex status` lists files that did not parse |
-| `PARSE_ERROR` | A document's frontmatter is missing or does not parse, or `graph.json` is damaged | Fix the frontmatter, or `nodex build --full` |
+| `NOT_FOUND` | No document has this id or path | `nodex query search`; `nodex check` lists files that did not parse |
+| `PARSE_ERROR` | A document's frontmatter is missing or does not parse | Fix the frontmatter |
 | `PATH_ESCAPES_ROOT` | The path leaves the project | Use a path inside it |
 | `SYMLINK_TARGET` | The file to write is a symlink | Write to the real file |
 | `VERSION_MISMATCH` | This nodex is outside `--check-version`, or outside `[meta] nodex_version` for a write | Install a version in the range |
@@ -301,8 +298,7 @@ A warning says what the answer does not cover. The command still ran.
 | `id_changed` | A renamed document without frontmatter got a new id; references to the old one broke |
 | `ranking_unscored` | Candidates without a score were left out of a ranking |
 | `reference_kept` | A reference was left alone, by policy or because it would point at itself |
-| `scope_coverage` | A glob matched nothing, a file was not read, or a document has no kind rule |
-| `snapshot_divergence` | The graph differs from the files, or could not be compared |
+| `scope_coverage` | A glob matched nothing, a file was not read or did not parse, or a document has no kind rule |
 | `threshold_undeclared` | The listing needs a threshold the config does not set, so empty does not mean clean |
 | `violations_introduced` | `scaffold` wrote a document with fields still to fill in |
 
@@ -410,7 +406,7 @@ iwr -useb https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/insta
 ## Upgrading
 
 1. Read **Compatibility** in the [release notes](https://github.com/junyeong-ai/nodex/releases).
-2. Run `nodex build --full` in each project.
+2. Run `nodex check` in each project. It names a config key that no longer exists.
 3. Regenerate typed clients from `nodex export envelope-schema`.
 
 Coming from 0.53 or earlier, write each document's current id into its frontmatter first, or ids inferred from paths will change. See the [v0.54.0 notes](https://github.com/junyeong-ai/nodex/releases/tag/v0.54.0).

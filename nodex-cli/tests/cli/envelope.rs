@@ -136,32 +136,9 @@ fn malformed_config_emits_config_error_code_and_exit_2() {
 }
 
 #[test]
-fn corrupt_graph_json_emits_parse_error_code() {
-    let tmp = scratch();
-    init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
-    // Corrupt the graph.json the scanner wrote.
-    let graph_path = tmp.path().join("_index/graph.json");
-    fs::write(&graph_path, b"not valid json").unwrap();
-    let output = nodex(tmp.path())
-        .args(["query", "orphans"])
-        .output()
-        .expect("ran");
-    assert!(!output.status.success());
-    let parsed: Value =
-        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).expect("JSON");
-    assert_eq!(
-        parsed.pointer("/error/code").and_then(Value::as_str),
-        Some("PARSE_ERROR"),
-        "corrupt graph.json must classify as PARSE_ERROR"
-    );
-}
-
-#[test]
-fn query_in_missing_project_dir_emits_graph_missing_code() {
-    // -C into a path that doesn't exist has no snapshot to read: the
-    // query classifies through the typed chain as GRAPH_MISSING — never
-    // the catch-all INTERNAL_ERROR.
+fn query_in_missing_project_dir_emits_io_error() {
+    // Classified through the typed chain, never as the catch-all
+    // INTERNAL_ERROR.
     let nonexistent = "/nonexistent-nodex-dir-abc-xyz";
     // Spawned directly rather than through `nodex()`: the binary under
     // test needs no working directory, and `assert_cmd` would supply the
@@ -179,8 +156,7 @@ fn query_in_missing_project_dir_emits_graph_missing_code() {
         serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).expect("JSON");
     assert_eq!(
         parsed.pointer("/error/code").and_then(Value::as_str),
-        Some("GRAPH_MISSING"),
-        "no snapshot must surface as GRAPH_MISSING, not INTERNAL_ERROR"
+        Some("IO_ERROR"),
     );
 }
 
@@ -203,7 +179,6 @@ fn init_twice_emits_already_exists_code() {
 fn query_backlinks_unknown_id_emits_not_found_code() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "backlinks", "ghost-id"])
         .output()
@@ -224,7 +199,6 @@ fn query_backlinks_unknown_id_emits_not_found_code() {
 fn query_chain_unknown_id_emits_not_found_code() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "chain", "ghost-id"])
         .output()
@@ -242,7 +216,6 @@ fn query_chain_unknown_id_emits_not_found_code() {
 fn query_node_unknown_path_emits_not_found_code() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "node", "--path", "docs/does-not-exist.md"])
         .output()
@@ -260,7 +233,6 @@ fn query_node_unknown_path_emits_not_found_code() {
 fn query_node_unknown_emits_not_found_code() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "node", "does-not-exist"])
         .output()
@@ -614,7 +586,6 @@ fn meta_version_pin_warns_reads_but_blocks_mutations() {
         "[meta]\nnodex_version = \"<0.0.1\"\n",
     )
     .unwrap();
-    nodex(tmp.path()).arg("build").assert().success();
 
     let envelope = run_envelope(nodex(tmp.path()).args(["query", "nodes"]));
     let warnings = envelope
@@ -694,7 +665,6 @@ fn query_tags_subcommand_is_removed() {
     // Verify the legacy form no longer parses.
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "tags", "anything"])
         .output()

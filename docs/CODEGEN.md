@@ -226,9 +226,6 @@ reviewer's machine.
   self-contained (no `$ref` / `$defs` anywhere) for tools that do not
   follow references (notably `json-schema-to-zod`). Two emission forms,
   one canonical model.
-- Snapshot query envelopes additionally carry `snapshot` (verification scope and
-  coverage). It is envelope metadata, not part of the generated command `data`
-  model. A content-verified snapshot can still report unbuildable documents.
 - Envelope warnings can carry optional typed `details`. Ranking exclusions use
   `{type: "ranking_unscored", count, reason}`; dispatch on these fields rather
   than parsing warning messages. Payload-only codegen does not validate warnings.

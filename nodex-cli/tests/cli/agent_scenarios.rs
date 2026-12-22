@@ -1,9 +1,7 @@
 //! Agent workflows that cross several commands, each asserted as one
 //! scenario.
 
-use crate::support::{
-    error_code, git_runner, init_project, nodex, run_envelope, run_json, scratch, write_doc,
-};
+use crate::support::{error_code, git_runner, init_project, nodex, run_json, scratch, write_doc};
 use serde_json::Value;
 use std::fs;
 use tempfile::TempDir;
@@ -21,7 +19,6 @@ fn ai_markdown_reference_identity_survives_namesakes_and_moves() {
     );
     let source = "---\nid: start\n---\n[implicit](guide.md#local)\n[explicit](./guide.md)\n";
     write_doc(root, "docs/start.md", source);
-    nodex(root).arg("build").assert().success();
     let detail = run_json(nodex(root).args(["query", "node", "start"]));
     assert_eq!(detail["outgoing"].as_array().unwrap().len(), 1);
     assert_eq!(detail["outgoing"][0]["target"], "local-guide");
@@ -40,7 +37,6 @@ fn ai_markdown_reference_identity_survives_namesakes_and_moves() {
         .success();
     let changed = fs::read_to_string(root.join("docs/start.md")).unwrap();
     assert!(changed.contains("../guides/current.md#local"));
-    nodex(root).arg("build").assert().success();
     let detail = run_json(nodex(root).args([
         "query",
         "node",
@@ -132,7 +128,6 @@ fn ai_node_reads_are_bounded_by_requested_information() {
             "A body line.\n".repeat(2000)
         ),
     );
-    nodex(root).arg("build").assert().success();
     let detail = run_json(nodex(root).args(["query", "node", "long"]));
     assert!(serde_json::to_vec(&detail).unwrap().len() < 2000);
     let missing =
@@ -156,39 +151,12 @@ fn ai_node_reads_are_bounded_by_requested_information() {
 }
 
 #[test]
-fn ai_queries_verify_content_unless_snapshot_reads_are_explicit() {
-    let tmp = scratch();
-    let root = tmp.path();
-    write_doc(root, "nodex.toml", "[scope]\ninclude = [\"**/*.md\"]\n");
-    write_doc(root, "a.md", "---\nid: a\nrelated: [b]\n---\n# A\n");
-    write_doc(root, "b.md", "---\nid: b\n---\n# B\n");
-    nodex(root).arg("build").assert().success();
-    write_doc(root, "a.md", "---\nid: a\n---\n# A\n");
-    let output = nodex(root)
-        .args(["query", "backlinks", "b"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let refused: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(refused["error"]["code"], "GRAPH_OUTDATED");
-    let old = run_envelope(nodex(root).args(["query", "--allow-stale", "backlinks", "b"]));
-    assert_eq!(old["data"]["total"], 1);
-    assert_eq!(old["snapshot"]["verification"], "membership");
-    nodex(root).arg("build").assert().success();
-    assert_eq!(
-        run_json(nodex(root).args(["query", "backlinks", "b"]))["total"],
-        0
-    );
-}
-
-#[test]
 fn ai_init_supports_repeated_readmes_and_migrated_identity_survives_move() {
     let tmp = scratch();
     let root = tmp.path();
     init_project(root);
     write_doc(root, "apps/a/README.md", "# A\n");
     write_doc(root, "apps/b/README.md", "# B\n");
-    nodex(root).arg("build").assert().success();
     let nodes = run_json(nodex(root).args(["query", "nodes"]));
     let items = nodes["items"].as_array().unwrap();
     assert_eq!(items.len(), 2);
@@ -203,7 +171,6 @@ fn ai_init_supports_repeated_readmes_and_migrated_identity_survives_move() {
         .args(["rename", "apps/a/README.md", "apps/a/overview.md"])
         .assert()
         .success();
-    nodex(root).arg("build").assert().success();
     let moved = run_json(nodex(root).args(["query", "node", "--path", "apps/a/overview.md"]));
     assert_eq!(moved["node"]["id"], id);
 }
@@ -218,7 +185,6 @@ fn ai_similarity_compares_tag_case_consistently_with_listings() {
         "[scope]\ninclude = [\"**/*.md\"]\n[similarity.weights]\ntitle=0.0\ntags=1.0\nlinked=0.0\n",
     );
     write_doc(root, "a.md", "---\nid: a\ntags: [Auth]\n---\n# Policy\n");
-    nodex(root).arg("build").assert().success();
     assert_eq!(
         run_json(nodex(root).args(["query", "nodes", "--tag", "auth"]))["total"],
         1
@@ -369,7 +335,6 @@ fn ai_missing_fields_agree_with_schema_presence_for_collections() {
             &format!("---\nid: '{id}'\ntitle: '{id}'\n{field}---\n"),
         );
     }
-    nodex(root).arg("build").assert().success();
     let missing =
         run_json(nodex(root).args(["query", "nodes", "--missing", "refs", "--fields", "id,refs"]));
     assert_eq!(

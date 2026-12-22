@@ -34,7 +34,8 @@ pub enum WarningCode {
     /// glob matching no file, a `scope.exclude` that kept nothing out), a
     /// document no `identity` rule names, a part
     /// of the tree the walk never read (an undescended directory symlink, an
-    /// empty scan), or a path handed to `check --content` that the scope does
+    /// empty scan), a document that did not parse and so is in no query's
+    /// answer, or a path handed to `check --content` that the scope does
     /// not admit — where a clean verdict certifies nothing at all.
     ///
     /// Stated as the relation rather than as a list of causes, because each
@@ -52,20 +53,6 @@ pub enum WarningCode {
     /// invalidation after an edit or an upgrade rather than a fault, and
     /// costs a cold rebuild rather than an answer.
     Cache,
-    /// The `graph.json` snapshot does not answer for the working tree, and
-    /// the two ways it can fail to want opposite things. It diverges from
-    /// what is on disk — `nodex build` refreshes it. Or the staleness probe
-    /// that would have compared them failed, and a rebuild does not help:
-    /// the probe's one fallible step is the scope walk a build begins with,
-    /// so whatever stopped the comparison stops the build too, and the
-    /// message names the path to make readable first.
-    ///
-    /// The result is served either way — staleness advises, never gates.
-    ///
-    /// A snapshot that cannot be *read* is not this: there is no snapshot to
-    /// be stale, so it is a typed error (`GRAPH_MISSING`, `IO_ERROR`,
-    /// `PARSE_ERROR`) that ends the command.
-    SnapshotDivergence,
     /// A write landed carrying Error-severity findings it introduced, which
     /// the seam reports rather than refuses: a `scaffold` written from config
     /// defaults alone, whose findings on its own new document are the
@@ -176,7 +163,6 @@ impl WarningCode {
     pub const ALL: &'static [WarningCode] = &[
         Self::ScopeCoverage,
         Self::Cache,
-        Self::SnapshotDivergence,
         Self::ViolationsIntroduced,
         Self::IdChanged,
         Self::BinaryCompat,
@@ -250,7 +236,6 @@ mod tests {
             match code {
                 WarningCode::ScopeCoverage
                 | WarningCode::Cache
-                | WarningCode::SnapshotDivergence
                 | WarningCode::ViolationsIntroduced
                 | WarningCode::IdChanged
                 | WarningCode::BinaryCompat
@@ -269,7 +254,7 @@ mod tests {
                 assert_ne!(a, b, "WarningCode::ALL has a duplicate entry");
             }
         }
-        assert_eq!(WarningCode::ALL.len(), 14);
+        assert_eq!(WarningCode::ALL.len(), 13);
     }
 
     #[test]

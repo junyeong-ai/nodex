@@ -34,11 +34,9 @@ fn superseding_a_cited_document_reports_each_live_citation() {
         "---\nid: guide\ntitle: Guide\nkind: generic\nstatus: active\nrelated: [old]\n---\n\
          # Guide\n\nFollows [the old decision](old.md).\n",
     );
-    nodex(root).arg("build").assert().success();
     run_envelope(nodex(root).args(["lifecycle", "supersede", "old", "--to", "new"]));
 
     let stale_citations = || {
-        nodex(root).arg("build").assert().success();
         let issues = run_json(nodex(root).args(["query", "issues"]));
         issues["violations"]
             .as_array()

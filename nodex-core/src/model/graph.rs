@@ -229,7 +229,7 @@ fn build_edge_indices(
 /// Serialised schema revision. Every breaking change to the on-disk
 /// shape of `graph.json` bumps this; readers refuse any file whose
 /// recorded version does not equal `SCHEMA_VERSION`, with
-/// `nodex build --full` as the escape hatch.
+/// `nodex build` as the escape hatch.
 pub const SCHEMA_VERSION: u32 = 18;
 
 /// Serialise meta + nodes + edges + parse failures with a schema-version envelope. Indices are derived
@@ -263,7 +263,7 @@ impl<'de> Deserialize<'de> for Graph {
         if raw.schema_version != SCHEMA_VERSION {
             return Err(serde::de::Error::custom(format!(
                 "graph.json schema_version {} does not match this binary ({}); \
-                 run `nodex build --full` to regenerate",
+                 run `nodex build` to regenerate",
                 raw.schema_version, SCHEMA_VERSION
             )));
         }
@@ -276,7 +276,7 @@ impl<'de> Deserialize<'de> for Graph {
         if let Some((key, node)) = raw.nodes.iter().find(|(key, node)| *key != &node.id) {
             return Err(serde::de::Error::custom(format!(
                 "graph.json node keyed {key:?} carries id {:?}; the map key must equal the \
-                 node id — regenerate with `nodex build --full`",
+                 node id — regenerate with `nodex build`",
                 node.id
             )));
         }
@@ -316,7 +316,7 @@ mod tests {
             "error must mention schema_version: {msg}"
         );
         assert!(
-            msg.contains("nodex build --full"),
+            msg.contains("nodex build"),
             "error must hint at the regeneration command: {msg}"
         );
     }

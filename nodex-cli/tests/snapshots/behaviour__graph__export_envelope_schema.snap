@@ -15,81 +15,6 @@ exit: 0
             "ok": {
               "const": true
             },
-            "snapshot": {
-              "$schema": "https://json-schema.org/draft/2020-12/schema",
-              "properties": {
-                "divergence": {
-                  "anyOf": [
-                    {
-                      "properties": {
-                        "added": {
-                          "format": "uint",
-                          "minimum": 0,
-                          "type": "integer"
-                        },
-                        "changed": {
-                          "format": "uint",
-                          "minimum": 0,
-                          "type": [
-                            "integer",
-                            "null"
-                          ]
-                        },
-                        "config_changed": {
-                          "type": "boolean"
-                        },
-                        "removed": {
-                          "format": "uint",
-                          "minimum": 0,
-                          "type": "integer"
-                        }
-                      },
-                      "required": [
-                        "config_changed",
-                        "added",
-                        "removed"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "unbuildable": {
-                  "format": "uint",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "unfollowed": {
-                  "format": "uint",
-                  "minimum": 0,
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "verification": {
-                  "allOf": [
-                    {
-                      "enum": [
-                        "membership",
-                        "content",
-                        "unavailable"
-                      ],
-                      "type": "string"
-                    }
-                  ],
-                  "description": "Scope of the successful freshness probe; unavailable means it failed."
-                }
-              },
-              "required": [
-                "verification",
-                "unbuildable"
-              ],
-              "title": "SnapshotRead",
-              "type": "object"
-            },
             "warnings": {
               "items": {
                 "additionalProperties": false,
@@ -107,7 +32,6 @@ exit: 0
                       "ranking_unscored",
                       "reference_kept",
                       "scope_coverage",
-                      "snapshot_divergence",
                       "threshold_undeclared",
                       "violations_introduced"
                     ],
@@ -6452,7 +6376,7 @@ exit: 0
               },
               {
                 "const": "schema_mismatch",
-                "description": "The recorded `schema_version` differs from this binary's\n[`SCHEMA_VERSION`]; regenerate with `nodex build --full`.",
+                "description": "The recorded `schema_version` differs from this binary's\n[`SCHEMA_VERSION`]; `nodex build` rewrites it.",
                 "type": "string"
               },
               {
@@ -6478,14 +6402,11 @@ exit: 0
                 "type": "array"
               },
               "changed_paths": {
-                "description": "Covered paths whose current bytes hash differently from the\nrecorded `content_hash`. `None` = not probed (the membership\nprobe never reads document content) — unmeasured, never \"fresh\".",
+                "description": "Covered paths whose current bytes hash differently from the\nrecorded `content_hash`.",
                 "items": {
                   "type": "string"
                 },
-                "type": [
-                  "array",
-                  "null"
-                ]
+                "type": "array"
               },
               "config_changed": {
                 "description": "The graph-shaping config surface (`builder::graph_config_hash`)\nno longer matches the recorded `meta.config_hash`. Also true\nafter a binary upgrade (the hash carries the version salt).",
@@ -6502,7 +6423,8 @@ exit: 0
             "required": [
               "config_changed",
               "added_paths",
-              "removed_paths"
+              "removed_paths",
+              "changed_paths"
             ],
             "type": "object"
           }

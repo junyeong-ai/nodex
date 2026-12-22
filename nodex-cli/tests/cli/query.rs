@@ -16,7 +16,6 @@ fn similar_status_filters_candidates_without_changing_the_target() {
             &format!("---\nid: {id}\ntitle: Shared policy\nstatus: {status}\n---\n# Policy\n"),
         );
     }
-    nodex(root).arg("build").assert().success();
     let all = run_json(nodex(root).args(["query", "similar", "--title", "Shared policy"]));
     assert_eq!(all["total"], 2);
     for (id, status) in [("live", "active"), ("past", "archived")] {
@@ -52,7 +51,6 @@ fn similar_status_filters_candidates_without_changing_the_target() {
 fn query_orphans_returns_items_total_shape() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "orphans"]));
     assert!(data.get("items").is_some(), "items key present");
     assert!(data.get("total").is_some(), "total key present");
@@ -94,7 +92,6 @@ orphan_ok_kinds = ["skill"]
         "docs/regular.md",
         "---\nid: regular\ntitle: Regular\nkind: generic\nstatus: active\n---\n# Regular\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "orphans"]));
     let total = data.get("total").and_then(Value::as_u64).unwrap_or(99);
     assert_eq!(
@@ -149,7 +146,6 @@ orphan_grace_days = 0
         "docs/skill/entry.md",
         "---\nid: skill-entry\ntitle: Entry\nkind: skill\nstatus: active\n---\n# Entry\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "orphans"]));
     let total = data.get("total").and_then(Value::as_u64).unwrap_or(0);
     assert_eq!(
@@ -162,7 +158,6 @@ orphan_grace_days = 0
 fn query_issues_returns_summary_shape() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "issues"]));
     let summary = data.get("summary").expect("summary key present");
     assert!(summary.get("total").is_some());
@@ -184,7 +179,6 @@ fn superseded_by_surfaces_as_incoming_supersedes_edge() {
         "docs/new.md",
         "---\nid: doc-new\ntitle: New\nkind: generic\nstatus: active\n---\n# New\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     // Canonical supersedes edge direction is newer → older. Deriving it
     // from `superseded_by` on doc-old means doc-new now has an
@@ -232,7 +226,6 @@ fn chain_reports_every_branch_of_a_consolidation_end_to_end() {
         "docs/merged.md",
         "---\nid: doc-merged\ntitle: Merged\nkind: generic\nstatus: active\nsupersedes: [doc-a, doc-b]\n---\n# Merged\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let ids = |anchor: &str| -> Vec<String> {
         let data = run_json(nodex(tmp.path()).args(["query", "chain", anchor]));
@@ -286,7 +279,6 @@ fn query_node_by_path_returns_same_envelope_as_by_id() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let by_id = run_json(nodex(tmp.path()).args(["query", "node", "doc-a"]));
     let by_path = run_json(nodex(tmp.path()).args(["query", "node", "--path", "docs/a.md"]));
@@ -305,7 +297,6 @@ fn query_node_normalises_dot_slash_prefix() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let canonical = run_json(nodex(tmp.path()).args(["query", "node", "--path", "docs/a.md"]));
     let with_dot = run_json(nodex(tmp.path()).args(["query", "node", "--path", "./docs/a.md"]));
     assert_eq!(canonical, with_dot, "./prefix must normalise to bare form");
@@ -320,7 +311,6 @@ fn query_node_normalises_absolute_path_under_root() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let abs = tmp.path().join("docs/a.md");
     let abs_str = abs.to_str().expect("utf-8 path");
     let by_rel = run_json(nodex(tmp.path()).args(["query", "node", "--path", "docs/a.md"]));
@@ -335,7 +325,6 @@ fn query_node_normalises_absolute_path_under_root() {
 fn query_node_absolute_path_outside_root_is_rejected() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "node", "--path", "/etc/passwd"])
         .output()
@@ -357,7 +346,6 @@ fn query_node_parent_dir_traversal_is_rejected() {
     // node that was never addressable.
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "node", "--path", "../foo.md"])
         .output()
@@ -375,7 +363,6 @@ fn query_node_parent_dir_traversal_is_rejected() {
 fn query_node_rejects_both_id_and_path_set() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "node", "doc-a", "--path", "docs/a.md"])
         .output()
@@ -388,7 +375,6 @@ fn query_node_rejects_both_id_and_path_set() {
 fn query_node_rejects_neither_id_nor_path() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "node"])
         .output()
@@ -405,7 +391,6 @@ fn query_similar_limit_zero_rejected() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "similar", "--id", "doc-a", "--limit", "0"])
         .output()
@@ -436,7 +421,6 @@ fn query_similar_min_score_infinity_rejected() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "similar", "--id", "doc-a", "--min-score", "inf"])
         .output()
@@ -467,7 +451,6 @@ fn query_similar_min_score_nan_rejected() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "similar", "--id", "doc-a", "--min-score", "NaN"])
         .output()
@@ -485,7 +468,6 @@ fn query_similar_min_score_nan_rejected() {
 fn query_recent_rejects_unknown_kind() {
     let tmp = scratch();
     init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "recent", "--kind", "ghost-kind"])
         .output()
@@ -510,7 +492,6 @@ fn query_covered_by_normalises_dot_slash_prefix() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\ncovers: [src/lib.rs]\n---\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let bare = run_json(nodex(tmp.path()).args(["query", "covered-by", "src/lib.rs"]));
     let with_dot = run_json(nodex(tmp.path()).args(["query", "covered-by", "./src/lib.rs"]));
     assert_eq!(bare, with_dot, "./prefix must normalise");
@@ -537,7 +518,6 @@ fn query_covered_by_reads_a_covers_value_the_way_the_build_reads_it() {
         "docs/x.md",
         "---\nid: cov\ntitle: C\nkind: generic\nstatus: active\ncovers:\n  - \"./src/a.rs\"\n---\nb\n",
     );
-    nodex(root).arg("build").assert().success();
     let total = |needle: &str| {
         run_json(nodex(root).args(["query", "covered-by", needle]))
             .get("total")
@@ -561,7 +541,6 @@ fn query_similar_rejects_unknown_kind() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "similar", "--title", "X", "--kind", "ghost-kind"])
         .output()
@@ -589,7 +568,6 @@ fn query_covered_by_normalises_dot_prefix_and_dot_dot_segments() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\ncovers:\n  - src/lib.rs\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     for needle in [
         "src/lib.rs",
@@ -634,7 +612,6 @@ orphan_grace_days = 0
         "a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\nSee [self](a.md)\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let orphans = run_json(nodex(tmp.path()).args(["query", "orphans"]));
     let ids: Vec<&str> = orphans
@@ -745,7 +722,6 @@ fn covers_emits_edges_and_reverse_lookup_works() {
         "docs/runbook.md",
         "---\nid: runbook-auth\ntitle: Runbook\nkind: generic\nstatus: active\ncovers: src/auth.rs\n---\n# Runbook\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     // Forward: each doc records its `covers` paths as outgoing edges.
     let detail = run_json(nodex(tmp.path()).args(["query", "node", "adr-auth"]));
@@ -787,7 +763,6 @@ fn similar_finds_existing_doc_with_token_overlap() {
         "other/c.md",
         "---\nid: doc-c\ntitle: Completely Unrelated Topic\nkind: guide\nstatus: active\n---\n# Other\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data = run_json(nodex(tmp.path()).args(["query", "similar", "--id", "doc-a"]));
     let items = data.get("items").and_then(Value::as_array).expect("items");
@@ -826,7 +801,6 @@ fn query_similar_limit_caps_results() {
         "docs/c.md",
         "---\nid: doc-c\ntitle: Auth Retry Backoff\nkind: generic\nstatus: active\n---\n# Backoff\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data =
         run_json(nodex(tmp.path()).args(["query", "similar", "--id", "doc-a", "--limit", "1"]));
@@ -848,7 +822,6 @@ fn query_similar_min_score_filters_low_matches() {
         "other/far.md",
         "---\nid: doc-far\ntitle: Completely Different Topic\nkind: guide\nstatus: active\n---\n# Far\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data = run_json(nodex(tmp.path()).args([
         "query",
@@ -886,7 +859,6 @@ fn recent_lists_docs_within_window_newest_first() {
             "---\nid: doc-stale\ntitle: Stale\nkind: generic\nstatus: active\nupdated: {stale_date}\n---\n# Stale\n"
         ),
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let data =
         run_json(nodex(tmp.path()).args(["query", "recent", "--days", "7", "--field", "updated"]));
     let items = data.get("items").and_then(Value::as_array).expect("items");
@@ -917,7 +889,6 @@ fn query_components_partitions_disconnected_subgraphs() {
         "docs/c.md",
         "---\nid: doc-c\ntitle: C\nkind: generic\nstatus: active\n---\n# C\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "components"]));
     let items = data.get("items").and_then(Value::as_array).expect("items");
     // Largest first: {a,b} (size 2), then {c} (size 1).
@@ -950,7 +921,6 @@ fn query_neighborhood_expands_by_depth() {
         "docs/c.md",
         "---\nid: doc-c\ntitle: C\nkind: generic\nstatus: active\n---\n# C\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let d1 = run_json(nodex(tmp.path()).args(["query", "neighborhood", "doc-a", "--depth", "1"]));
     let ids_d1: Vec<&str> = d1
         .get("nodes")
@@ -1003,7 +973,6 @@ wikilink_enabled = true
         "docs/c.md",
         "---\nid: doc-c\ntitle: C\nkind: generic\nstatus: active\n---\n# C\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     // doc-b receives a backlink from doc-a via the [[doc-b]] wikilink
     // (resolved against the path index since docs/doc-b.md doesn't
     // exist; falls through to id lookup is left as a future
@@ -1066,7 +1035,6 @@ fn seed_listing_corpus(tmp: &std::path::Path) {
 fn query_nodes_empty_filter_returns_every_node_sorted_by_id() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "nodes"]));
     let items = data["items"].as_array().expect("items array");
     let ids: Vec<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
@@ -1095,7 +1063,6 @@ fn query_nodes_fields_projects_declared_frontmatter_under_attrs() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\nowner: alice\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data = run_json(nodex(tmp.path()).args(["query", "nodes", "--fields", "id,owner"]));
     let item = &data["items"].as_array().expect("items")[0];
@@ -1125,7 +1092,6 @@ fn query_nodes_where_filters_by_field_equality() {
         "docs/b.md",
         "---\nid: doc-b\ntitle: B\nkind: generic\nstatus: active\nowner: bob\n---\n# B\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "nodes", "--where", "owner=alice"]));
     let ids: Vec<&str> = data["items"]
         .as_array()
@@ -1145,7 +1111,6 @@ fn query_nodes_where_rejects_unknown_field_and_malformed_clause() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let config_error = |args: &[&str]| {
         let out = nodex(tmp.path()).args(args).output().expect("ran");
         assert!(!out.status.success(), "expected failure for {args:?}");
@@ -1185,7 +1150,6 @@ fn query_nodes_where_filters_by_path() {
         "docs/b.md",
         "---\nid: doc-b\ntitle: B\nkind: generic\nstatus: active\n---\n# B\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "nodes", "--where", "path=docs/a.md"]));
     let ids: Vec<&str> = data["items"]
         .as_array()
@@ -1207,7 +1171,6 @@ fn query_nodes_fields_rejects_an_undeclared_field() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "nodes", "--fields", "not_a_field"])
         .output()
@@ -1226,7 +1189,6 @@ fn query_nodes_fields_rejects_an_undeclared_field() {
 fn query_nodes_kind_filter_is_or_within_category() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "nodes", "--kind", "spec,adr"]));
     let ids: Vec<&str> = data["items"]
         .as_array()
@@ -1241,7 +1203,6 @@ fn query_nodes_kind_filter_is_or_within_category() {
 fn query_nodes_kind_and_status_intersect_across_categories() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(
         nodex(tmp.path()).args(["query", "nodes", "--kind", "spec", "--status", "active"]),
     );
@@ -1258,7 +1219,6 @@ fn query_nodes_kind_and_status_intersect_across_categories() {
 fn query_nodes_tag_or_by_default() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "nodes", "--tag", "auth,policy"]));
     let ids: Vec<&str> = data["items"]
         .as_array()
@@ -1274,7 +1234,6 @@ fn query_nodes_tag_or_by_default() {
 fn query_nodes_all_tags_switches_or_to_and() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let data =
         run_json(nodex(tmp.path()).args(["query", "nodes", "--tag", "auth,policy", "--all-tags"]));
     let ids: Vec<&str> = data["items"]
@@ -1290,7 +1249,6 @@ fn query_nodes_all_tags_switches_or_to_and() {
 fn query_nodes_limit_caps_after_sort() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["query", "nodes", "--limit", "2"]));
     let ids: Vec<&str> = data["items"]
         .as_array()
@@ -1308,7 +1266,6 @@ fn query_nodes_limit_reports_honest_counts() {
     // is everything".
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
 
     let capped = run_json(nodex(tmp.path()).args(["query", "nodes", "--limit", "2"]));
     assert_eq!(capped["total"].as_u64(), Some(4), "total = every match");
@@ -1354,7 +1311,6 @@ fn query_nodes_fields_projects_each_item() {
 fn query_nodes_rejects_unknown_field() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "nodes", "--fields", "id,bogus"])
         .output()
@@ -1376,7 +1332,6 @@ fn query_search_and_orphans_limit_report_honest_counts() {
     // surfaces, not just `nodes`.
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
 
     let orphans = run_json(nodex(tmp.path()).args(["query", "orphans", "--limit", "1"]));
     let total = orphans["total"].as_u64().expect("total");
@@ -1420,7 +1375,6 @@ fn query_backlinks_stale_components_limit_report_honest_counts() {
         "l2.md",
         "---\nid: l2\ntitle: L2\nkind: generic\nstatus: active\nreviewed: 2020-01-01\n---\n[t](target.md)\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     for args in [
         vec!["query", "backlinks", "target", "--limit", "1"],
@@ -1465,7 +1419,6 @@ fn query_search_rejects_unknown_status() {
     // vocabulary-taking flag refuses.
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "search", "doc", "--status", "all"])
         .output()
@@ -1489,7 +1442,6 @@ fn query_search_rejects_empty_keyword() {
     // zero-limit guards.
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "search", ""])
         .output()
@@ -1521,7 +1473,6 @@ fn query_node_with_body_attaches_canonical_body() {
         "docs/empty.md",
         "---\nid: doc-empty\ntitle: E\nkind: generic\nstatus: active\n---\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let with = run_json(nodex(tmp.path()).args(["query", "node", "doc-a", "--with-body"]));
     assert_eq!(
@@ -1544,7 +1495,6 @@ fn query_node_with_body_attaches_canonical_body() {
 fn query_nodes_rejects_unknown_kind() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "nodes", "--kind", "doesnotexist"])
         .output()
@@ -1564,7 +1514,6 @@ fn query_nodes_rejects_unknown_kind() {
 fn query_nodes_rejects_unknown_status() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "nodes", "--status", "bogusstatus"])
         .output()
@@ -1578,7 +1527,6 @@ fn query_nodes_rejects_unknown_status() {
 fn query_nodes_rejects_empty_csv_entry() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "nodes", "--kind", ""])
         .output()
@@ -1592,7 +1540,6 @@ fn query_nodes_rejects_empty_csv_entry() {
 fn query_nodes_rejects_zero_limit() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
     let output = nodex(tmp.path())
         .args(["query", "nodes", "--limit", "0"])
         .output()
@@ -1623,7 +1570,6 @@ fn query_dependents_follows_the_reverse_chain_to_the_depth_asked() {
         "docs/c.md",
         "---\nid: doc-c\ntitle: C\nkind: generic\nstatus: active\nimplements: [doc-b]\n---\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data = run_json(nodex(tmp.path()).args(["query", "dependents", "doc-a", "--depth", "2"]));
     let deps = data["dependents"].as_array().expect("dependents array");
@@ -1658,7 +1604,6 @@ fn query_dependents_names_direct_dependents_unless_asked_for_more_hops() {
         "docs/c.md",
         "---\nid: doc-c\ntitle: C\nkind: generic\nstatus: active\nimplements: [doc-b]\n---\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data = run_json(nodex(tmp.path()).args(["query", "dependents", "doc-a"]));
     assert_eq!(data["max_depth"], 1);
@@ -1676,7 +1621,6 @@ fn query_dependents_unknown_relation_emits_typed_argument_error() {
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let output = nodex(tmp.path())
         .args(["query", "dependents", "doc-a", "--relations", "implments"])
@@ -1735,7 +1679,6 @@ fn similarity_filters_candidates_before_selection_without_metadata_boosts() {
             &format!("---\nid: {id}\nkind: {kind}\nstatus: {status}\ntitle: {title}\n---\n"),
         );
     }
-    nodex(root).arg("build").assert().success();
     let result = run_json(nodex(root).args([
         "query",
         "similar",
@@ -1811,7 +1754,6 @@ fn similarity_rejects_unused_target_tags_and_discloses_unrankable_queries() {
         "docs/b.md",
         "---\nid: b\nkind: adr\ntitle: Policy\n---\n",
     );
-    nodex(root).arg("build").assert().success();
     let unused = nodex(root)
         .args(["query", "similar", "--id", "a", "--tags", "auth"])
         .output()

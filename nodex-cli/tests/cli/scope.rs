@@ -416,7 +416,6 @@ fn a_document_under_a_followed_link_can_be_renamed_at_the_name_the_graph_gives_i
         "---\nid: idx\ntitle: I\nkind: generic\nstatus: active\n---\n[k](keep.md)\n",
     );
     unix_fs::symlink("real", root.join("docs/alias")).unwrap();
-    nodex(root).arg("build").assert().success();
 
     let named = run_json(nodex(root).args(["query", "node", "keep"]))
         .pointer("/node/path")
@@ -435,7 +434,6 @@ fn a_document_under_a_followed_link_can_be_renamed_at_the_name_the_graph_gives_i
     // The reference the move claimed to rewrite has to resolve afterwards —
     // a rename that reports success and dangles a link is the same defect
     // wearing a green envelope.
-    nodex(root).arg("build").assert().success();
     let issues = run_json(nodex(root).arg("query").arg("issues"));
     assert_eq!(
         issues.get("unresolved_edges").and_then(Value::as_array),
@@ -629,7 +627,6 @@ fn a_document_the_scan_holds_under_two_names_says_which_one_it_uses() {
         &named.replace("keep.md", "new.md"),
     ]));
     let path = written["path"].as_str().expect("path");
-    nodex(root).arg("build").assert().success();
     let found = run_json(nodex(root).args(["query", "node", "--path", path]));
     assert_eq!(
         found.pointer("/node/path").and_then(Value::as_str),
@@ -665,7 +662,6 @@ fn a_seam_naming_a_document_by_an_unused_name_is_told_the_one_in_use() {
         "---\nid: ref-a\ntitle: R\nkind: generic\nstatus: active\n---\n[a](link/a.md)\n",
     );
     unix_fs::symlink("../real", root.join("docs/link")).unwrap();
-    nodex(root).arg("build").assert().success();
 
     let in_use = run_json(nodex(root).args(["query", "node", "a"]))
         .pointer("/node/path")
@@ -704,7 +700,6 @@ fn a_seam_naming_a_document_by_an_unused_name_is_told_the_one_in_use() {
         Some(1),
         "{moved}"
     );
-    nodex(root).arg("build").assert().success();
     let issues = run_json(nodex(root).arg("query").arg("issues"));
     assert_eq!(
         issues.get("unresolved_edges").and_then(Value::as_array),

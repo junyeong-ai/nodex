@@ -140,12 +140,6 @@ fn an_external_rule_judges_the_bytes_each_pass_reads_and_gates_what_it_introduce
         "{envelope}"
     );
     assert!(!root.join("docs/c.md").exists());
-
-    // A snapshot the tree has moved past holds no bytes to hand over.
-    nodex(root).arg("build").assert().success();
-    write_doc(root, "docs/a.md", &A.replace("TODO", "edited"));
-    let envelope = envelope_of(nodex(root).args(["query", "issues", "--allow-stale"]));
-    assert_eq!(envelope["error"]["code"], "GRAPH_OUTDATED", "{envelope}");
 }
 
 #[test]
@@ -191,7 +185,6 @@ fn an_external_rule_that_cannot_answer_refuses_the_command() {
         ),
     ] {
         project(root, program, &json!({"protocol": 1}));
-        nodex(root).arg("build").assert().success();
         for args in [&["check"][..], &["query", "issues"]] {
             let output = nodex(root).args(args).output().unwrap();
             assert_eq!(output.status.code(), Some(2), "{args:?}");

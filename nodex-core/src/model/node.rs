@@ -149,6 +149,15 @@ impl Node {
         self.content_hash == crate::hash::sha256_hex(content)
     }
 
+    /// `content` as the parser reads it, once it is known to be the revision
+    /// this node was graphed from.
+    pub(crate) fn canonical_text(&self, content: &str) -> crate::Result<String> {
+        if !self.matches_content(content) {
+            return Err(crate::Error::WriteConflict(self.path.clone()));
+        }
+        Ok(crate::parser::frontmatter::canonicalize(content).into_owned())
+    }
+
     /// True when this node's kind passes a config `kinds` filter: empty
     /// means no restriction, otherwise the kind must be listed. A lock block
     /// is read through `rules::lock_holds` instead, which takes the kind of

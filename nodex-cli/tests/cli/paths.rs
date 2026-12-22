@@ -266,7 +266,6 @@ fn dot_prefixed_mutation_paths_normalize_like_check_content() {
          [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
     )
     .unwrap();
-    nodex(root).arg("build").assert().success();
 
     nodex(root)
         .args(["scaffold", "--kind", "generic", "--title", "Dot"])
@@ -280,7 +279,6 @@ fn dot_prefixed_mutation_paths_normalize_like_check_content() {
         .assert()
         .success();
     assert!(root.join("docs/dot2.md").exists());
-    nodex(root).arg("build").assert().success();
     let data = run_json(nodex(root).args(["query", "node", "--path", "docs/dot2.md"]));
     assert!(
         data.pointer("/node/id").and_then(Value::as_str).is_some(),
@@ -357,7 +355,6 @@ fn a_document_whose_name_holds_a_backslash_is_graphed_where_it_lives() {
         odd,
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n[t](target.md)\n",
     );
-    nodex(root).arg("build").assert().success();
 
     let listed = run_json(nodex(root).args(["query", "nodes", "--fields", "id,path"]));
     let paths: Vec<&str> = listed["items"]
@@ -380,7 +377,6 @@ fn a_document_whose_name_holds_a_backslash_is_graphed_where_it_lives() {
         "{env}"
     );
     assert!(env.get("warnings").is_none(), "nothing was skipped: {env}");
-    nodex(root).arg("build").assert().success();
     let issues = run_json(nodex(root).arg("query").arg("issues"));
     assert_eq!(
         issues.get("unresolved_edges").and_then(Value::as_array),

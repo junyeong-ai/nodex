@@ -1,24 +1,28 @@
 use anyhow::Result;
 use jiff::civil::Date;
+use std::path::Path;
 
-use crate::format::ItemsEnvelope;
+use nodex_core::builder::{self, BuildOutcome};
+
+use crate::format::{ItemsEnvelope, emit_read_with};
 
 use super::reject_zero_usize;
 
 pub(crate) fn run_orphans(
-    context: &super::QueryContext<'_>,
+    root: &Path,
     limit: Option<usize>,
     pretty: bool,
     today: Date,
 ) -> Result<()> {
-    let config = nodex_core::load_project(context.root)?;
+    let config = nodex_core::load_project(root)?;
     if let Some(n) = limit {
         reject_zero_usize(n, "--limit")?;
     }
-    let snapshot = context.load_graph(&config)?;
-    let (graph, warnings) = (snapshot.graph(), snapshot.warnings());
-    let outcome = nodex_core::query::detect::find_orphans(graph, &config, today);
-    context.emit_read_with(
+    let BuildOutcome {
+        graph, warnings, ..
+    } = builder::read(root, &config)?;
+    let outcome = nodex_core::query::detect::find_orphans(&graph, &config, today);
+    emit_read_with(
         ItemsEnvelope::capped(outcome.entries, limit)
             .with_coverage(outcome.subjects, outcome.unjudged),
         warnings,
@@ -29,18 +33,21 @@ pub(crate) fn run_orphans(
 }
 
 pub(crate) fn run_stale(
-    context: &super::QueryContext<'_>,
+    root: &Path,
     limit: Option<usize>,
     pretty: bool,
     today: Date,
 ) -> Result<()> {
-    let config = nodex_core::load_project(context.root)?;
+    let config = nodex_core::load_project(root)?;
     if let Some(n) = limit {
         reject_zero_usize(n, "--limit")?;
     }
-    let snapshot = context.load_graph(&config)?;
-    let (graph, mut warnings) = (snapshot.graph(), snapshot.warnings());
-    let outcome = match nodex_core::query::detect::find_stale(graph, &config, today) {
+    let BuildOutcome {
+        graph,
+        mut warnings,
+        ..
+    } = builder::read(root, &config)?;
+    let outcome = match nodex_core::query::detect::find_stale(&graph, &config, today) {
         Some(outcome) => outcome,
         None => {
             warnings.push(nodex_core::Warning::new(
@@ -52,7 +59,7 @@ pub(crate) fn run_stale(
             nodex_core::query::DetectionOutcome::inert()
         }
     };
-    context.emit_read_with(
+    emit_read_with(
         ItemsEnvelope::capped(outcome.entries, limit)
             .with_coverage(outcome.subjects, outcome.unjudged),
         warnings,
@@ -63,21 +70,24 @@ pub(crate) fn run_stale(
 }
 
 pub(crate) fn run_issues(
-    context: &super::QueryContext<'_>,
+    root: &Path,
     baseline: &crate::commands::baseline::BaselineArg,
     pretty: bool,
     today: Date,
 ) -> Result<()> {
-    let mut config = nodex_core::load_project(context.root)?;
+    let mut config = nodex_core::load_project(root)?;
     baseline.apply_to(&mut config);
-    let snapshot = context.load_graph(&config)?;
-    let (graph, mut warnings) = (snapshot.graph(), snapshot.warnings());
+    let BuildOutcome {
+        graph,
+        mut warnings,
+        ..
+    } = builder::read(root, &config)?;
 
     // The same diff context a default `check` runs under — the
     // configured `rules.immutable_baseline`, resolved through the one
     // shared substrate — so "what's broken?" and `check` can never
     // disagree about the immutability violations, nor about the inert
-    // advisory (baseline set, immutability rules declared, context.root not a
+    // advisory (baseline set, immutability rules declared, root not a
     // git work tree — one wording, constructed in the substrate). The
     // baseline build's own warnings (e.g. a document unparseable at
     // the baseline, which silently disables its diff-aware rules) ride
@@ -88,11 +98,11 @@ pub(crate) fn run_issues(
         steps,
         unread,
     } = crate::commands::git_checkout::baseline_diff(
-        context.root,
+        root,
         &config,
         Current {
-            graph,
-            files: context.root,
+            graph: &graph,
+            files: root,
         },
         crate::commands::git_checkout::Steps::Uncommitted,
     )?;
@@ -109,14 +119,14 @@ pub(crate) fn run_issues(
         BaselineResolution::NotApplicable => None,
     };
     let report = nodex_core::query::issues::find_issues(
-        graph,
+        &graph,
         &config,
-        context.root,
-        &nodex_core::ProjectHistory::of(&config, context.root)?,
+        root,
+        &nodex_core::ProjectHistory::of(&config, root)?,
         diff.as_ref(),
         steps.as_deref(),
         today,
     )?;
-    context.emit_read_with(report, warnings, &config, pretty);
+    emit_read_with(report, warnings, &config, pretty);
     Ok(())
 }

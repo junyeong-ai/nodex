@@ -216,6 +216,19 @@ pub(crate) fn collect_frontmatter(
     out
 }
 
+/// The canonical body of `node`, read again from the file it was graphed from.
+pub fn read_body(root: &std::path::Path, node: &Node) -> crate::Result<String> {
+    let path = root.join(&node.path);
+    let content = std::fs::read_to_string(&path).map_err(|source| crate::Error::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let text = node.canonical_text(&content)?;
+    let (_, body) = crate::parser::frontmatter::split_frontmatter(&text)
+        .map_err(|source| crate::Error::Parse { path, source })?;
+    Ok(body.to_string())
+}
+
 /// Whole days from `date` to `today`. Clamps negatives (future dates
 /// from clock skew or post-dating) to 0 and saturates at `u32::MAX`,
 /// so every "days ago" / "days since" surface computes the same value

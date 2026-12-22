@@ -18,10 +18,5 @@ exit: 0
     ],
     "total": 1
   },
-  "ok": true,
-  "snapshot": {
-    "unbuildable": 0,
-    "unfollowed": 0,
-    "verification": "content"
-  }
+  "ok": true
 }

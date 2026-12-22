@@ -446,7 +446,6 @@ fn rename_anchors_the_id_of_the_effective_frontmatter_kind() {
         "docs/noid.md",
         "---\nkind: guide\ntitle: NoId\nstatus: active\n---\n# N\n",
     );
-    nodex(root).arg("build").assert().success();
 
     let env = run_envelope(nodex(root).args(["rename", "docs/noid.md", "docs/renamed.md"]));
     assert_eq!(
@@ -459,7 +458,6 @@ fn rename_anchors_the_id_of_the_effective_frontmatter_kind() {
             .unwrap()
             .contains("id: \"guide-noid\"")
     );
-    nodex(root).arg("build").assert().success();
     let data = run_json(nodex(root).args(["query", "node", "--path", "docs/renamed.md"]));
     assert_eq!(
         data.pointer("/node/id").and_then(Value::as_str),
@@ -652,7 +650,6 @@ fn rename_does_not_fall_back_to_spelling_through_a_dangling_link() {
         Some(false),
         "the moved link reaches nothing, so the move is refused: {envelope}"
     );
-    nodex(project).arg("build").assert().success();
     let nodes = run_json(nodex(project).args(["query", "nodes"]));
     let ids: Vec<&str> = nodes
         .get("items")
@@ -715,7 +712,6 @@ fn rename_refuses_a_target_stepping_out_of_a_regular_file() {
         Some(false),
         "the kernel cannot step out of a file, so neither may the gate: {envelope}"
     );
-    nodex(project).arg("build").assert().success();
     let nodes = run_json(nodex(project).args(["query", "nodes"]));
     let paths: Vec<&str> = nodes
         .get("items")
@@ -826,7 +822,6 @@ fn rename_refuses_a_target_that_lands_on_the_source_itself() {
         Some(false),
         "the moved link would point at the path the move emptied: {envelope}"
     );
-    nodex(project).arg("build").assert().success();
     let nodes = run_json(nodex(project).args(["query", "nodes"]));
     assert_eq!(
         nodes.get("total").and_then(Value::as_u64),
@@ -882,7 +877,6 @@ fn rename_refuses_a_target_reaching_the_source_through_another_link() {
         Some(false),
         "the chain runs through the path the move empties: {envelope}"
     );
-    nodex(project).arg("build").assert().success();
     let nodes = run_json(nodex(project).args(["query", "nodes"]));
     assert_eq!(
         nodes.get("total").and_then(Value::as_u64),
@@ -1050,7 +1044,6 @@ fn rename_cross_dir_moved_file_with_self_and_outbound_links() {
         "t/auth.md",
         "---\nid: auth\ntitle: Auth\nkind: generic\nstatus: active\n---\n# Auth\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     nodex(tmp.path())
         .args(["rename", "a/b/x.md", "a/x.md"])
         .assert()
@@ -1065,7 +1058,6 @@ fn rename_cross_dir_moved_file_with_self_and_outbound_links() {
         moved.contains("[auth](../t/auth.md)"),
         "outbound relative link rebased to the new directory: {moved}"
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let issues = run_json(nodex(tmp.path()).args(["query", "issues"]));
     assert_eq!(
         issues["unresolved_edges"].as_array().map(Vec::len),
@@ -1164,7 +1156,6 @@ fn rename_repoints_reference_style_link_definitions() {
          See [full][r] and [coll][] and [short].\n\n\
          [r]: old.md\n[coll]: old.md\n[short]: old.md\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["rename", "old.md", "new.md"]));
     assert!(
         data["references_updated"]
@@ -1183,7 +1174,6 @@ fn rename_repoints_reference_style_link_definitions() {
         3,
         "all three definitions repointed: {b}"
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let issues = run_json(nodex(tmp.path()).args(["query", "issues"]));
     assert_eq!(
         issues["unresolved_edges"].as_array().map(Vec::len),
@@ -1245,7 +1235,6 @@ fn rename_repoints_reference_link_with_case_divergent_label() {
         "b.md",
         "---\nid: b\ntitle: B\nkind: generic\nstatus: active\n---\n# B\nSee [x][REF].\n\n[ref]: old.md\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let pre = run_json(nodex(tmp.path()).args(["query", "backlinks", "a"]));
     assert_eq!(
         pre["total"].as_u64(),
@@ -1267,7 +1256,6 @@ fn rename_repoints_reference_link_with_case_divergent_label() {
             .contains("[ref]: new.md"),
         "definition repointed"
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let issues = run_json(nodex(tmp.path()).args(["query", "issues"]));
     assert_eq!(
         issues["unresolved_edges"].as_array().map(Vec::len),
@@ -1318,7 +1306,6 @@ fn rename_does_not_repoint_link_bound_to_a_different_file() {
     let s_content =
         "---\nid: s\ntitle: S\nkind: generic\nstatus: active\n---\n# S\n[x](shared.md)\n";
     write_doc(tmp.path(), "docs/sub/s.md", s_content);
-    nodex(tmp.path()).arg("build").assert().success();
 
     nodex(tmp.path())
         .args(["rename", "shared.md", "renamed.md"])
@@ -1329,7 +1316,6 @@ fn rename_does_not_repoint_link_bound_to_a_different_file() {
         s_content,
         "link bound to the local file must survive byte-identical"
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let backlinks = run_json(nodex(tmp.path()).args(["query", "backlinks", "shared-sub"]));
     assert_eq!(
         backlinks["total"].as_u64(),
@@ -1366,7 +1352,6 @@ fn rename_does_not_repoint_wikilink_bound_to_a_bare_sibling() {
     let ref_content =
         "---\nid: linker\ntitle: L\nkind: generic\nstatus: active\n---\n# L\n[[shared]]\n";
     write_doc(tmp.path(), "wiki/ref.md", ref_content);
-    nodex(tmp.path()).arg("build").assert().success();
     // Pre-condition: the wikilink binds the bare file, not the .md.
     let pre = run_json(nodex(tmp.path()).args(["query", "backlinks", "bare-shadow"]));
     assert_eq!(
@@ -1384,7 +1369,6 @@ fn rename_does_not_repoint_wikilink_bound_to_a_bare_sibling() {
         ref_content,
         "wikilink bound to the bare sibling must survive byte-identical"
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let post = run_json(nodex(tmp.path()).args(["query", "backlinks", "bare-shadow"]));
     assert_eq!(
         post["total"].as_u64(),
@@ -1544,7 +1528,6 @@ fn rename_rebases_moved_file_relative_references() {
         "t/auth.md",
         "---\nid: auth\ntitle: Auth\nkind: generic\nstatus: active\n---\n# Auth\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     let data = run_json(nodex(tmp.path()).args(["rename", "a/b/x.md", "a/x.md"]));
 
     let moved = fs::read_to_string(tmp.path().join("a/x.md")).unwrap();
@@ -1568,7 +1551,6 @@ fn rename_rebases_moved_file_relative_references() {
         "moved file must not be double-counted: {updated:?}"
     );
     // The rebased link binds in the rebuilt graph (no unresolved edge).
-    nodex(tmp.path()).arg("build").assert().success();
     let issues = run_json(nodex(tmp.path()).args(["query", "issues"]));
     let unresolved = issues
         .pointer("/unresolved_edges/total")
@@ -1693,7 +1675,6 @@ fn rename_path_derived_id_anchors_into_frontmatter() {
         "docs/b.md",
         "---\nid: generic-b\ntitle: B\nkind: generic\nstatus: active\nrelated:\n  - generic-a\n---\n# B\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data = run_json(nodex(tmp.path()).args(["rename", "docs/a.md", "docs/a-renamed.md"]));
     assert_eq!(
@@ -1716,7 +1697,6 @@ fn rename_path_derived_id_anchors_into_frontmatter() {
     // still resolves. A backlink query on `generic-a` must surface
     // `generic-b` — the original guarantee a path-derived rename was
     // silently breaking.
-    nodex(tmp.path()).arg("build").assert().success();
     let backlinks = run_json(nodex(tmp.path()).args(["query", "backlinks", "generic-a"]));
     let ids: Vec<&str> = backlinks
         .get("items")

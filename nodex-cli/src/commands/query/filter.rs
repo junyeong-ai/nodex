@@ -1,9 +1,12 @@
 use anyhow::Result;
 use jiff::civil::Date;
+use std::path::Path;
 
 use nodex_core::query::recent::{RecentOptions, RecentSince};
 
-use crate::format::ItemsEnvelope;
+use nodex_core::builder::{self, BuildOutcome};
+
+use crate::format::{ItemsEnvelope, emit_read_with};
 
 use super::{
     NodesArgs, RecentArgs, SearchArgs, reject_empty_csv_entries, reject_unknown_vocabulary,
@@ -17,12 +20,8 @@ fn is_spine_field(field: &str) -> bool {
     nodex_core::query::NODE_REF_FIELDS.contains(&field)
 }
 
-pub(crate) fn run_nodes(
-    context: &super::QueryContext<'_>,
-    args: NodesArgs,
-    pretty: bool,
-) -> Result<()> {
-    let config = nodex_core::load_project(context.root)?;
+pub(crate) fn run_nodes(root: &Path, args: NodesArgs, pretty: bool) -> Result<()> {
+    let config = nodex_core::load_project(root)?;
     reject_empty_csv_entries("--kind", &args.kind)?;
     reject_empty_csv_entries("--status", &args.status)?;
     reject_empty_csv_entries("--tag", &args.tag)?;
@@ -94,8 +93,9 @@ pub(crate) fn run_nodes(
         .into());
     }
 
-    let snapshot = context.load_graph(&config)?;
-    let (graph, warnings) = (snapshot.graph(), snapshot.warnings());
+    let BuildOutcome {
+        graph, warnings, ..
+    } = builder::read(root, &config)?;
     let filter = nodex_core::NodeFilter {
         kinds: args.kind,
         statuses: args.status,
@@ -121,16 +121,16 @@ pub(crate) fn run_nodes(
     };
     let items = match args.body_contains.as_deref() {
         Some(text) => nodex_core::find_nodes_containing(
-            &snapshot,
-            context.root,
+            &graph,
+            root,
             &filter,
             text,
             &spine_fields,
             &extra_fields,
         )?,
-        None => nodex_core::find_nodes_projected(graph, &filter, &spine_fields, &extra_fields),
+        None => nodex_core::find_nodes_projected(&graph, &filter, &spine_fields, &extra_fields),
     };
-    context.emit_read_with(
+    emit_read_with(
         ItemsEnvelope::capped(items, args.limit),
         warnings,
         &config,
@@ -139,11 +139,7 @@ pub(crate) fn run_nodes(
     Ok(())
 }
 
-pub(crate) fn run_search(
-    context: &super::QueryContext<'_>,
-    args: SearchArgs,
-    pretty: bool,
-) -> Result<()> {
+pub(crate) fn run_search(root: &Path, args: SearchArgs, pretty: bool) -> Result<()> {
     let keyword = &args.keyword;
     let statuses: Option<Vec<String>> = args.status.map(|value| {
         value
@@ -164,7 +160,7 @@ pub(crate) fn run_search(
         )
         .into());
     }
-    let config = nodex_core::load_project(context.root)?;
+    let config = nodex_core::load_project(root)?;
     // An unknown status would silently match zero nodes and return a
     // successful empty result — the silent-skip failure mode every
     // other vocabulary-taking flag (`query nodes --status`, `--kind`)
@@ -176,10 +172,11 @@ pub(crate) fn run_search(
     if let Some(n) = args.limit {
         reject_zero_usize(n, "--limit")?;
     }
-    let snapshot = context.load_graph(&config)?;
-    let (graph, warnings) = (snapshot.graph(), snapshot.warnings());
-    let items = nodex_core::search(graph, &config.search.weights, keyword, statuses.as_deref());
-    context.emit_read_with(
+    let BuildOutcome {
+        graph, warnings, ..
+    } = builder::read(root, &config)?;
+    let items = nodex_core::search(&graph, &config.search.weights, keyword, statuses.as_deref());
+    emit_read_with(
         ItemsEnvelope::capped(items, args.limit),
         warnings,
         &config,
@@ -188,18 +185,10 @@ pub(crate) fn run_search(
     Ok(())
 }
 
-pub(crate) fn run_recent(
-    context: &super::QueryContext<'_>,
-    args: RecentArgs,
-    pretty: bool,
-    today: Date,
-) -> Result<()> {
-    let config = nodex_core::load_project(context.root)?;
-    // Validate inputs BEFORE `load_graph` so an invalid flag surfaces
-    // as `INVALID_ARGUMENT` even when `graph.json` is missing — symmetric
-    // with `run_similar`. Reject zero on `--days` /
-    // `--limit` (a zero-day window is degenerate; a zero limit
-    // silently empties the listing).
+pub(crate) fn run_recent(root: &Path, args: RecentArgs, pretty: bool, today: Date) -> Result<()> {
+    let config = nodex_core::load_project(root)?;
+    // A zero-day window is degenerate; a zero limit silently empties the
+    // listing.
     if args.since.is_none() {
         reject_zero_u32(args.days, "--days")?;
     }
@@ -207,8 +196,9 @@ pub(crate) fn run_recent(
     if let Some(k) = &args.kind {
         reject_unknown_vocabulary("--kind", std::slice::from_ref(k), &config.kinds.allowed)?;
     }
-    let snapshot = context.load_graph(&config)?;
-    let (graph, warnings) = (snapshot.graph(), snapshot.warnings());
+    let BuildOutcome {
+        graph, warnings, ..
+    } = builder::read(root, &config)?;
 
     let since = match args.since {
         Some(d) => RecentSince::Date(d),
@@ -220,7 +210,7 @@ pub(crate) fn run_recent(
         field: args.field.into(),
         limit: Some(args.limit),
     };
-    let items = nodex_core::query::recent::find_recent(graph, &opts, today);
-    context.emit_read_with(ItemsEnvelope::new(items), warnings, &config, pretty);
+    let items = nodex_core::query::recent::find_recent(&graph, &opts, today);
+    emit_read_with(ItemsEnvelope::new(items), warnings, &config, pretty);
     Ok(())
 }

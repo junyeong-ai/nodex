@@ -133,7 +133,6 @@ fn query_issues_runs_the_same_baseline_as_check() {
         "docs/d.md",
         "---\nid: generic-d\ntitle: D\nkind: generic\nstatus: archived\n---\n# D\n\nTAMPERED\n",
     );
-    nodex(root).arg("build").assert().success();
 
     // check (default baseline) flags it…
     nodex(root).arg("check").assert().failure().code(1);
@@ -278,7 +277,6 @@ fn check_and_query_issues_surface_the_same_inert_baseline_advisory() {
         "docs/d.md",
         "---\nid: generic-d\ntitle: D\nkind: generic\nstatus: active\n---\n# D\n",
     );
-    nodex(root).arg("build").assert().success();
 
     let advisory = |env: &Value| -> Option<String> {
         env.get("warnings")
@@ -2273,7 +2271,6 @@ fn a_baseline_that_carries_the_project_and_scans_nothing_says_so_on_both_planes(
     git(&["init"]);
     git(&["add", "-A"]);
     git(&["commit", "-m", "initial"]);
-    nodex(root).arg("build").assert().success();
 
     for args in [vec!["check"], vec!["query", "issues"]] {
         let env = run_envelope(nodex(root).args(&args));
@@ -2951,7 +2948,6 @@ fn an_invocation_baseline_judges_a_merge_group_by_its_commits_alone() {
         .unwrap();
     assert_eq!(proposal.status.code(), Some(1));
     assert_eq!(violated_rules(&proposal), sealed);
-    nodex(root).arg("build").assert().success();
     let issues = nodex(root)
         .args(["query", "issues"])
         .args(flag)
@@ -3019,7 +3015,6 @@ fn an_invocation_baseline_git_cannot_resolve_is_refused_as_the_invocation() {
         "docs/b.md",
         "---\nid: b\ntitle: B\nstatus: open\n---\nB.\n",
     );
-    nodex(root).arg("build").assert().success();
     for args in [
         vec!["check"],
         vec!["check", "--staged"],

@@ -96,11 +96,7 @@ pub use rules::{
     ValueKind, Violation, ViolationDetails, check, preflight,
 };
 pub use scaffold::{ScaffoldResult, ScaffoldSpec, scaffold};
-pub use status::{
-    DivergenceOutcome, DivergenceProbe, GraphState, Snapshot, SnapshotChanges, SnapshotDivergence,
-    SnapshotRead, SnapshotVerification, StatusReport, compute_divergence, compute_status,
-    load_current_graph, load_graph,
-};
+pub use status::{GraphState, SnapshotDivergence, StatusReport, compute_status};
 pub use warning::{Warning, WarningCode};
 
 use std::path::Path;

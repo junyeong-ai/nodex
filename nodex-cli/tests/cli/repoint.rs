@@ -22,7 +22,6 @@ fn markdown_uri_paths_resolve_and_rename_with_query_and_fragment_preserved() {
         "docs/source.md",
         "---\nid: source\n---\n[encoded](space%20name.md?plain=1#part)\n[external](S3://bucket/missing.md)\n[remote](//host/missing.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let issues = run_json(nodex(root).args(["query", "issues"]));
     assert!(issues["unresolved_edges"].as_array().unwrap().is_empty());
     let target = run_json(nodex(root).args(["query", "backlinks", "target"]));
@@ -34,7 +33,6 @@ fn markdown_uri_paths_resolve_and_rename_with_query_and_fragment_preserved() {
     let source = fs::read_to_string(root.join("docs/source.md")).unwrap();
     assert!(source.contains("new%23name.md?plain=1#part"), "{source}");
     assert!(source.contains("S3://bucket/missing.md"));
-    nodex(root).arg("build").assert().success();
     let issues = run_json(nodex(root).args(["query", "issues"]));
     assert!(issues["unresolved_edges"].as_array().unwrap().is_empty());
     let target = run_json(nodex(root).args(["query", "backlinks", "target"]));
@@ -178,7 +176,6 @@ fn a_move_says_nothing_about_a_self_reference_it_leaves_correctly_spelled() {
         moved.contains("[x](../a/other.md)"),
         "the reference to a document that stood still is rebased: {moved}"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "mover"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -216,7 +213,6 @@ fn a_rename_carries_the_moved_document_own_reference_to_itself() {
             .contains("[self](r2.md)"),
         "the self-reference follows the document"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "issues"]));
     assert_eq!(
         env.pointer("/data/unresolved_edges")
@@ -269,7 +265,6 @@ fn a_rename_leaves_references_to_a_document_whose_identity_it_cannot_carry() {
             .any(|w| w.contains("generic-bare") && w.contains("generic-renamed")),
         "the rename names the identity it could not carry: {warnings:?}"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "issues"]));
     let unresolved = env
         .pointer("/data/unresolved_edges")
@@ -314,7 +309,6 @@ fn a_move_writes_no_repoint_where_the_moved_file_changes_which_document_it_is() 
         "---\nid: referrer\ntitle: R\nkind: generic\nstatus: active\n---\n[t](a/link.md)\n",
     );
     std::os::unix::fs::symlink("target.md", root.join("a/link.md")).unwrap();
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "a/link.md", "b/link.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
     assert!(
@@ -323,7 +317,6 @@ fn a_move_writes_no_repoint_where_the_moved_file_changes_which_document_it_is() 
             .contains("[t](a/link.md)"),
         "the reference is left as it is rather than pointed at another document"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "referrer"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -374,7 +367,6 @@ fn a_rename_repoints_a_reference_the_graph_bound_past_a_file_carrying_no_documen
         referrer.contains("[target](z.md)"),
         "repointed in its own frame: {referrer}"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "mover"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -464,7 +456,6 @@ fn a_repoint_says_the_frame_out_loud_where_the_plain_spelling_is_taken() {
         "a/ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n[x](t.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "a/t.md", "a/u.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
     assert!(
@@ -473,7 +464,6 @@ fn a_repoint_says_the_frame_out_loud_where_the_plain_spelling_is_taken() {
             .contains("[x](u.md)"),
         "spelled so nothing can take it"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -518,7 +508,6 @@ fn a_newcomer_at_the_root_does_not_take_a_reference_that_says_its_frame() {
         "a/ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n[target](x.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "other.md", "x.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
     assert!(
@@ -527,7 +516,6 @@ fn a_newcomer_at_the_root_does_not_take_a_reference_that_says_its_frame() {
             .contains("[target](x.md)"),
         "spelled so nothing can take it"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -618,10 +606,8 @@ fn a_move_counts_only_the_references_it_leaves_a_place_for() {
         "ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n[t](old.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "old.md", "shadowy.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -664,10 +650,8 @@ fn a_move_writes_no_repoint_that_frees_a_place_for_another_relation() {
         "docs/r.md",
         "---\nid: r\ntitle: R\nkind: generic\nstatus: active\n---\n[t](../a.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "a.md", "b.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "r"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -706,10 +690,8 @@ fn a_move_writes_no_repoint_a_second_reader_of_one_span_turns_into_an_edge() {
         "ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n[target](old.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "old.md", "new.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -802,7 +784,6 @@ fn a_repoint_says_a_wikilink_frame_in_the_vocabulary_wikilinks_have() {
         "a/ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\nsee [[u]] and [x](u.md) here\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "a/u.md", "a/x.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
     let body = fs::read_to_string(root.join("a/ref.md")).unwrap();
@@ -810,7 +791,6 @@ fn a_repoint_says_a_wikilink_frame_in_the_vocabulary_wikilinks_have() {
         body.contains("[[a/x]]") && body.contains("[x](x.md)"),
         "each form says its frame in its own words: {body}"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let reached: Vec<&str> = env
         .pointer("/data/outgoing")
@@ -912,7 +892,6 @@ fn a_move_announces_every_edge_the_document_comes_out_holding() {
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n[[old]][t](old.md)\n",
     );
     let reached = |root: &std::path::Path| -> Vec<String> {
-        nodex(root).arg("build").assert().success();
         let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
         env.pointer("/data/outgoing")
             .and_then(Value::as_array)
@@ -976,10 +955,8 @@ fn a_move_writes_no_repoint_that_reads_one_place_as_room_for_two_edges() {
         "ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n[[old]]\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "old.md", "x-old.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -1024,10 +1001,8 @@ fn a_move_writes_no_repoint_that_takes_a_covered_reference_at_both_its_words() {
         "ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n[t](old.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "old.md", "x-old.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -1112,14 +1087,12 @@ fn a_move_repoints_past_a_capture_of_an_edge_the_document_already_carries() {
         "ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\nshadow\n\n[t](old.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "old.md", "shadowy.md"]));
     assert_eq!(
         env.pointer("/data/total_updated").and_then(Value::as_u64),
         Some(1),
         "the repoint lands: {env:?}"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -1204,14 +1177,12 @@ fn a_move_says_nothing_about_a_reference_that_names_what_it_named() {
         "ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n@ref(x)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "x.md", "y2.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
     assert!(
         env.get("warnings").is_none(),
         "the reference kept its document, so nothing happened to it: {env:?}"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -1253,7 +1224,6 @@ fn a_document_arriving_at_the_root_does_not_take_a_reference_that_says_here() {
         "docs/r.md",
         "---\nid: r\ntitle: R\nkind: generic\nstatus: active\n---\n[d](./sub/x.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "mv/y.md", "sub/x.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
     assert!(env.get("warnings").is_none(), "nothing to say: {env:?}");
@@ -1263,7 +1233,6 @@ fn a_document_arriving_at_the_root_does_not_take_a_reference_that_says_here() {
             .contains("[d](./sub/x.md)"),
         "and nothing to write"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "r"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -1393,7 +1362,6 @@ fn a_move_writes_no_repoint_that_gives_the_document_an_edge_of_its_own() {
         "ref.md",
         "---\nid: ref\ntitle: R\nkind: generic\nstatus: active\n---\n@r(nodes/old.md)\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "nodes/old.md", "nodes/new-shadow.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
     assert!(
@@ -1402,7 +1370,6 @@ fn a_move_writes_no_repoint_that_gives_the_document_an_edge_of_its_own() {
             .contains("@r(nodes/old.md)"),
         "the spelling that would have minted an edge is not written"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "ref"]));
     let outgoing = env
         .pointer("/data/outgoing")
@@ -1442,7 +1409,6 @@ fn a_move_gives_up_only_the_repoint_that_would_mint_an_edge() {
         "a/x.md",
         "---\nid: ax\ntitle: X\nkind: generic\nstatus: active\n---\nx\n",
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["rename", "a/m.md", "b/mx.md"]));
     assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
     let moved = fs::read_to_string(root.join("b/mx.md")).unwrap();
@@ -1454,7 +1420,6 @@ fn a_move_gives_up_only_the_repoint_that_would_mint_an_edge() {
         moved.contains("[self](m.md)"),
         "the one that would mint is the only one given up: {moved}"
     );
-    nodex(root).arg("build").assert().success();
     let env = run_envelope(nodex(root).args(["query", "node", "m"]));
     let outgoing = env
         .pointer("/data/outgoing")

@@ -9,7 +9,6 @@ use std::path::PathBuf;
 pub enum Lookup {
     Id(String),
     Path(PathBuf),
-    Snapshot,
 }
 
 /// What the project held when a lookup missed.
@@ -54,7 +53,6 @@ impl std::fmt::Display for Lookup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Id(id) => write!(f, "id {id:?}"),
-            Self::Snapshot => write!(f, "graph snapshot"),
             Self::Path(path) => {
                 write!(f, "path {:?}", crate::path_guard::forward_string(path))
             }
@@ -150,35 +148,6 @@ pub enum Error {
     #[error("missing node: {asked}{corpus}")]
     MissingNode { asked: Lookup, corpus: Corpus },
 
-    /// No graph snapshot exists at the project's `<output.dir>/graph.json`.
-    /// Distinct from [`Error::Io`] so "unbuilt project" is machine-
-    /// distinguishable from a real read failure — consumers dispatch on
-    /// the code, never on message text.
-    #[error("graph snapshot missing at {path} — run `nodex build`")]
-    MissingGraph { path: PathBuf },
-
-    #[error(
-        "graph snapshot at {path} uses schema_version {snapshot_version}, but this binary supports \
-         {supported_version} — run `nodex build --full` to regenerate"
-    )]
-    GraphSchemaMismatch {
-        path: PathBuf,
-        snapshot_version: u32,
-        supported_version: u32,
-    },
-
-    /// A lookup missed against a graph snapshot that no longer matches the
-    /// working tree, so absence from the snapshot is not absence from the
-    /// project. Distinct from [`Error::MissingNode`] because the remedy
-    /// differs — a rebuild, not a corrected id — and because a consumer
-    /// dispatching on `NOT_FOUND` would otherwise conclude the document does
-    /// not exist when it is sitting on disk.
-    #[error(
-        "{asked} cannot be read consistently from a graph snapshot that no longer matches the working tree \
-             ({divergence}) — run `nodex build`"
-    )]
-    StaleGraph { asked: Lookup, divergence: String },
-
     #[error("document changed since it was read: {0} — retry against the current revision")]
     WriteConflict(PathBuf),
 
@@ -239,8 +208,6 @@ impl Error {
             Self::DuplicateId { .. } => "DUPLICATE_ID",
             Self::Transition { .. } => "INVALID_TRANSITION",
             Self::MissingNode { .. } => "NOT_FOUND",
-            Self::MissingGraph { .. } => "GRAPH_MISSING",
-            Self::StaleGraph { .. } | Self::GraphSchemaMismatch { .. } => "GRAPH_OUTDATED",
             Self::WriteConflict(_) => "WRITE_CONFLICT",
             Self::Exists(_) => "ALREADY_EXISTS",
             Self::OutsideRoot(_) => "PATH_ESCAPES_ROOT",

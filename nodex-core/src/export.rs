@@ -653,8 +653,6 @@ const ERROR_CODES: &[&str] = &[
     "DUPLICATE_ID",
     "INVALID_TRANSITION",
     "NOT_FOUND",
-    "GRAPH_MISSING",
-    "GRAPH_OUTDATED",
     "WRITE_CONFLICT",
     "ALREADY_EXISTS",
     "PATH_ESCAPES_ROOT",
@@ -1582,7 +1580,6 @@ fn envelope_shape() -> Value {
                 "properties": {
                     "ok": { "const": true },
                     "data": true,
-                    "snapshot": inline_schema_refs(&schema_of::<crate::SnapshotRead>()).expect("snapshot schema references resolve"),
                     "warnings": {
                         "type": "array",
                         "items": {
@@ -2487,10 +2484,7 @@ mod tests {
                 | Error::DuplicateId { .. }
                 | Error::Transition { .. }
                 | Error::MissingNode { .. }
-                | Error::MissingGraph { .. }
-                | Error::GraphSchemaMismatch { .. }
                 | Error::WriteConflict(_)
-                | Error::StaleGraph { .. }
                 | Error::Exists(_)
                 | Error::OutsideRoot(_)
                 | Error::SymlinkTarget(_)
@@ -2535,17 +2529,7 @@ mod tests {
                 asked: crate::error::Lookup::Id("x".into()),
                 corpus: crate::error::Corpus::Documents,
             },
-            Error::MissingGraph { path: p() },
-            Error::GraphSchemaMismatch {
-                path: p(),
-                snapshot_version: 1,
-                supported_version: crate::model::graph::SCHEMA_VERSION,
-            },
             Error::WriteConflict(p()),
-            Error::StaleGraph {
-                asked: crate::error::Lookup::Id("x".into()),
-                divergence: "x".into(),
-            },
             Error::Exists(p()),
             Error::OutsideRoot(p()),
             Error::SymlinkTarget(p()),

@@ -10,16 +10,6 @@ use std::path::{Path, PathBuf};
 
 use nodex_core::query::recent::{DEFAULT_LIMIT, DEFAULT_SINCE_DAYS, RecentField};
 
-/// `nodex query`: one leaf, and the flag every leaf takes.
-#[derive(Args)]
-pub struct QueryArgs {
-    /// Read the indexed snapshot without verifying document content.
-    #[arg(long, global = true)]
-    pub allow_stale: bool,
-    #[command(subcommand)]
-    pub sub: QueryCommand,
-}
-
 /// Query subcommands. Each variant carries exactly the arguments its
 /// query needs; the top-level dispatcher just passes this value to
 /// [`run`].
@@ -182,8 +172,7 @@ pub struct NodesArgs {
     /// Require each field to be absent (CSV); e.g. --missing reviewed --status active.
     #[arg(long, value_delimiter = ',')]
     pub missing: Vec<String>,
-    /// Narrow to documents whose body contains TEXT (case-insensitive), read
-    /// at the revision the snapshot indexed.
+    /// Narrow to documents whose body contains TEXT (case-insensitive).
     #[arg(long, value_name = "TEXT")]
     pub body_contains: Option<String>,
 }
@@ -270,52 +259,8 @@ impl From<FieldArg> for RecentField {
     }
 }
 
-pub(super) struct QueryContext<'a> {
-    root: &'a Path,
-    require_current: bool,
-    snapshot: std::cell::RefCell<Option<nodex_core::SnapshotRead>>,
-}
-
-impl QueryContext<'_> {
-    fn load_graph(&self, config: &nodex_core::Config) -> nodex_core::Result<nodex_core::Snapshot> {
-        let snapshot = if self.require_current {
-            nodex_core::load_current_graph(self.root, config)
-        } else {
-            nodex_core::load_graph(self.root, config)
-        }?;
-        self.snapshot.replace(Some(snapshot.read_info().clone()));
-        Ok(snapshot)
-    }
-
-    /// How every snapshot query answers: `format::emit_read_with` plus the
-    /// envelope's `snapshot`, which says what was verified and how many
-    /// documents no answer holds because they did not parse. A leaf emitting
-    /// through `format` directly drops it.
-    fn emit_read_with<T: serde::Serialize>(
-        &self,
-        data: T,
-        warnings: Vec<nodex_core::Warning>,
-        config: &nodex_core::Config,
-        pretty: bool,
-    ) {
-        crate::format::emit_read_snapshot(
-            data,
-            warnings,
-            config,
-            self.snapshot.borrow().clone(),
-            pretty,
-        );
-    }
-}
-
-pub fn run(root: &Path, args: QueryArgs, pretty: bool, today: Date) -> Result<()> {
-    let context = QueryContext {
-        root,
-        require_current: !args.allow_stale,
-        snapshot: std::cell::RefCell::new(None),
-    };
-    let root = &context;
-    match args.sub {
+pub fn run(root: &Path, query: QueryCommand, pretty: bool, today: Date) -> Result<()> {
+    match query {
         QueryCommand::Search(args) => filter::run_search(root, args, pretty),
         QueryCommand::Backlinks { id, limit } => traverse::run_backlinks(root, &id, limit, pretty),
         QueryCommand::Chain { id } => traverse::run_chain(root, &id, pretty),

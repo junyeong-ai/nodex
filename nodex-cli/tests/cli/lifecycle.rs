@@ -20,7 +20,6 @@ fn lifecycle_supersede_writes_minimal_diff() {
         "docs/new.md",
         "---\nid: doc-new\ntitle: New\nkind: generic\nstatus: active\n---\n# New\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
     nodex(tmp.path())
         .args(["lifecycle", "supersede", "doc-old", "--to", "doc-new"])
         .assert()

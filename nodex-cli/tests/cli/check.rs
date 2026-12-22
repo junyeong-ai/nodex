@@ -79,7 +79,6 @@ fn check_flags_field_broken_doc_as_field_parse_violation() {
         "docs/a.md",
         "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\ncreated: yesterday\n---\n# A\n",
     );
-    nodex(root).arg("build").assert().success();
 
     // The node is present despite the broken field.
     let node = run_json(nodex(root).args(["query", "node", "generic-a"]));
@@ -219,7 +218,6 @@ orphan_ok_kinds = ["generic"]
         "specs/sub.md",
         "---\nid: spec-x-sub\ntitle: Sub\nkind: generic\nstatus: active\n---\n# Sub\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data = run_json(nodex(tmp.path()).args(["query", "issues"]));
     let unresolved = data
@@ -317,7 +315,6 @@ severity = "info"
         "---\nid: doc-b\ntitle: B\nkind: generic\nstatus: active\n---\n\
          # B\n\nsuperseded by [[doc-purged]] at the time\n",
     );
-    nodex(project).arg("build").assert().success();
 
     let data = run_json(nodex(project).args(["query", "issues"]));
     let severities: std::collections::BTreeMap<&str, &str> = data
@@ -465,7 +462,6 @@ severity = "error"
         json!({"type": "unrecorded"}),
         "{check}"
     );
-    nodex(root).arg("build").assert().success();
     let issues = run_json(nodex(root).args(["query", "issues"]));
     let histories: Vec<(&str, &Value)> = issues["unresolved_edges"]
         .as_array()
@@ -531,7 +527,6 @@ severity = "info"
         "docs/a.md",
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n\nSee [spec](../specs/x.md) and [gone](missing.md).\n",
     );
-    nodex(tmp.path()).arg("build").assert().success();
 
     let data = run_json(nodex(tmp.path()).args(["query", "issues"]));
     let unresolved = data
@@ -1711,7 +1706,6 @@ severity="info"
                 .count(),
             1
         );
-        nodex(root).arg("build").assert().success();
         let issues = run_json(nodex(root).args(["query", "issues"]));
         assert_eq!(issues["unresolved_edges"].as_array().unwrap().len(), 2);
     }

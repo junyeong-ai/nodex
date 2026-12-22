@@ -147,12 +147,9 @@ pub fn find_nodes_projected(
 }
 
 /// [`find_nodes_projected`] narrowed to the documents whose canonical body
-/// contains `text`, compared case-insensitively. Each candidate is read at the
-/// revision the snapshot indexed ([`crate::Snapshot::body`]), so a document
-/// changed since the build refuses the answer instead of being searched as it
-/// now reads.
+/// contains `text`, compared case-insensitively.
 pub fn find_nodes_containing(
-    snapshot: &crate::Snapshot,
+    graph: &Graph,
     root: &std::path::Path,
     filter: &NodeFilter,
     text: &str,
@@ -161,14 +158,10 @@ pub fn find_nodes_containing(
 ) -> crate::Result<Vec<NodeListingEntry>> {
     use rayon::prelude::*;
     let needle = text.to_lowercase();
-    let candidates = matching(snapshot.graph(), filter);
+    let candidates = matching(graph, filter);
     let contains: Vec<bool> = candidates
         .par_iter()
-        .map(|node| {
-            snapshot
-                .body(root, &node.id)
-                .map(|body| body.to_lowercase().contains(&needle))
-        })
+        .map(|node| super::read_body(root, node).map(|body| body.to_lowercase().contains(&needle)))
         .collect::<crate::Result<_>>()?;
     Ok(candidates
         .into_iter()

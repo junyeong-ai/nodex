@@ -90,7 +90,6 @@ fn report_god_nodes_exclude_self_loops_matching_query_backlinks() {
         "docs/y.md",
         "---\nid: y\ntitle: Y\nstatus: active\nrelated: [hub]\n---\n# Y\n",
     );
-    nodex(root).arg("build").assert().success();
 
     // Consistency anchor: query backlinks agrees selfonly has zero.
     let bl = run_envelope(nodex(root).args(["query", "backlinks", "selfonly"]));
@@ -179,10 +178,4 @@ fn report_generates_markdown_without_replacing_query_snapshots() {
             .contains("**2 nodes**")
     );
     assert_eq!(fs::read(root.join("_index/graph.json")).unwrap(), snapshot);
-    let query = nodex(root).args(["query", "nodes"]).output().unwrap();
-    assert_eq!(query.status.code(), Some(2));
-    assert_eq!(
-        serde_json::from_slice::<Value>(&query.stdout).unwrap()["error"]["code"],
-        "GRAPH_OUTDATED"
-    );
 }

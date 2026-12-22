@@ -172,6 +172,10 @@ enum BuildMode<'a> {
     /// path not yet on disk). Never persists the cache. An empty overlay
     /// is the read-only working-tree build.
     Overlay(&'a [(PathBuf, Proposed)]),
+    /// Read-only: graph the working tree to answer a question about its
+    /// documents. States what the answer cannot hold and leaves the config's
+    /// fit to the commands that judge the project.
+    Read,
     /// Read-only: graph a materialised git ref, whose checkout root bounds
     /// what the ref recorded. The cache stays invocation-local and the scan
     /// keeps to the checkout, because a path
@@ -220,6 +224,13 @@ impl BuildSession {
 /// Build the full document graph from the working tree.
 pub fn build(root: &Path, config: &Config, full_rebuild: bool) -> Result<BuildOutcome> {
     build_inner(root, config, BuildMode::WorkingTree { full_rebuild }, None)
+}
+
+/// Graph the working tree as it stands, for a command that answers from it.
+/// Writes nothing: the parse cache the last build left is read, and the
+/// documents changed since are parsed again.
+pub fn read(root: &Path, config: &Config) -> Result<BuildOutcome> {
+    build_inner(root, config, BuildMode::Read, None)
 }
 
 /// Graph what a materialised git ref recorded under `root` — and nothing
@@ -293,7 +304,7 @@ fn build_inner(
     let full_rebuild = matches!(mode, BuildMode::WorkingTree { full_rebuild: true });
     let overlay: &[(PathBuf, Proposed)] = match mode {
         BuildMode::Overlay(overlay) => overlay,
-        BuildMode::WorkingTree { .. } | BuildMode::Ref { .. } => &[],
+        BuildMode::WorkingTree { .. } | BuildMode::Read | BuildMode::Ref { .. } => &[],
     };
     let persist_cache = matches!(mode, BuildMode::WorkingTree { .. });
     let prior_of = match mode {
@@ -743,7 +754,8 @@ fn build_inner(
     //
     // A prior read states its reach and does not judge the config against
     // the tree ([`RefRead`]).
-    let config_fit = if prior {
+    let answers_only = matches!(mode, BuildMode::Read);
+    let config_fit = if prior || answers_only {
         Vec::new()
     } else {
         scope_coverage_warnings(config, &selected, &excludes_applied, &node_map)
@@ -762,6 +774,18 @@ fn build_inner(
     // behind such a link otherwise validates green against a corpus that no
     // longer holds them, with nothing on the validation surface to say so.
     warnings.extend(scanner::boundary_warning(&unfollowed_in_scope, "graph"));
+    if answers_only && !parse_failures.is_empty() {
+        let paths: Vec<&str> = parse_failures.iter().map(|f| f.path.as_str()).collect();
+        warnings.push(Warning::new(
+            WarningCode::ScopeCoverage,
+            format!(
+                "{} document(s) did not parse, so no answer holds them ({}); `nodex check` \
+                 says why",
+                paths.len(),
+                paths.join(", ")
+            ),
+        ));
+    }
     if let Some(msg) = cache_warning {
         warnings.push(Warning::new(WarningCode::Cache, msg));
     }
@@ -2019,18 +2043,13 @@ mod tests {
         );
         // …and covered-but-unbuildable for the divergence probe (never
         // membership divergence a rebuild could not clear).
-        let outcome = crate::status::compute_divergence(
-            &outcome.graph,
-            &config,
-            dir.path(),
-            crate::status::DivergenceProbe::Content,
-        )
-        .expect("probe");
+        let (divergence, _) =
+            crate::status::diverge(&outcome.graph, &config, dir.path()).expect("probe");
         assert!(
-            outcome.divergence.added_paths.is_empty(),
-            "a recorded failure is covered, not added: {outcome:?}"
+            divergence.added_paths.is_empty(),
+            "a recorded failure is covered, not added: {divergence:?}"
         );
-        assert_eq!(outcome.divergence.changed_paths, Some(vec![]));
+        assert!(divergence.changed_paths.is_empty());
     }
 
     #[cfg(unix)]
@@ -2108,16 +2127,10 @@ mod tests {
         // still-unreadable reads as changed, and so does a later
         // readable-and-empty file — sha256("") is a real digest, the
         // sentinel is not.
-        let changed_while_blocked = crate::status::compute_divergence(
-            &outcome.graph,
-            &config,
-            dir.path(),
-            crate::status::DivergenceProbe::Content,
-        )
-        .expect("probe")
-        .divergence
-        .changed_paths
-        .expect("content probe measures");
+        let changed_while_blocked = crate::status::diverge(&outcome.graph, &config, dir.path())
+            .expect("probe")
+            .0
+            .changed_paths;
         assert!(
             changed_while_blocked.contains(&"docs/blocked.md".to_string()),
             "unreadable now ⇒ unconfirmable: {changed_while_blocked:?}"
@@ -2125,16 +2138,10 @@ mod tests {
 
         std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o644)).unwrap();
         std::fs::write(&blocked, "").unwrap();
-        let changed_when_empty = crate::status::compute_divergence(
-            &outcome.graph,
-            &config,
-            dir.path(),
-            crate::status::DivergenceProbe::Content,
-        )
-        .expect("probe")
-        .divergence
-        .changed_paths
-        .expect("content probe measures");
+        let changed_when_empty = crate::status::diverge(&outcome.graph, &config, dir.path())
+            .expect("probe")
+            .0
+            .changed_paths;
         assert!(
             changed_when_empty.contains(&"docs/blocked.md".to_string()),
             "an unreadable-at-build file must never read current: {changed_when_empty:?}"

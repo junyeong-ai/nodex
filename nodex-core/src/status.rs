@@ -1,15 +1,10 @@
-//! Snapshot introspection: every read of `graph.json` and every
-//! freshness judgement about it lives here.
+//! Whether the `graph.json` the last build wrote still says what the project
+//! says: [`compute_status`] behind `nodex status`, which classifies the file
+//! into one of five machine-coded states and par-hashes the corpus against
+//! the per-node `content_hash` the build recorded.
 //!
-//! [`load_graph`] is the single snapshot-read seam — a missing file is
-//! the typed [`Error::MissingGraph`] (`GRAPH_MISSING`), and every
-//! successful read carries an exact membership+config divergence
-//! warning when the snapshot no longer matches the working tree (a
-//! warning, never a gate; a probe failure degrades to a warning).
-//! [`compute_status`] is the full content probe behind `nodex status`:
-//! it classifies the snapshot into one of five machine-coded states and
-//! par-hashes the corpus against the per-node `content_hash` the build
-//! recorded.
+//! No command answers from the file. A query graphs the working tree
+//! ([`crate::builder::read`]); the file is for a consumer that reads it.
 //!
 //! Coverage is nodes ∪ [`Graph::parse_failures`]: a path the build saw
 //! but could not parse is *covered* by the snapshot — it never counts
@@ -24,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::config::Config;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::model::Graph;
 use crate::model::graph::SCHEMA_VERSION;
 
@@ -38,7 +33,7 @@ pub enum GraphState {
     /// invalid shape); [`StatusReport::unreadable_reason`] carries the cause.
     Unreadable,
     /// The recorded `schema_version` differs from this binary's
-    /// [`SCHEMA_VERSION`]; regenerate with `nodex build --full`.
+    /// [`SCHEMA_VERSION`]; `nodex build` rewrites it.
     SchemaMismatch,
     /// The snapshot parsed but diverges from the working tree (content,
     /// membership, or graph-shaping config).
@@ -107,59 +102,32 @@ pub struct SnapshotDivergence {
     /// Covered paths no longer in scope on disk.
     pub removed_paths: Vec<String>,
     /// Covered paths whose current bytes hash differently from the
-    /// recorded `content_hash`. `None` = not probed (the membership
-    /// probe never reads document content) — unmeasured, never "fresh".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub changed_paths: Option<Vec<String>>,
+    /// recorded `content_hash`.
+    pub changed_paths: Vec<String>,
 }
 
 impl SnapshotDivergence {
-    /// True when any probed dimension diverges.
-    pub fn is_divergent(&self) -> bool {
+    fn is_divergent(&self) -> bool {
         self.config_changed
             || !self.added_paths.is_empty()
             || !self.removed_paths.is_empty()
-            || self.changed_paths.as_ref().is_some_and(|c| !c.is_empty())
+            || !self.changed_paths.is_empty()
     }
 }
 
-/// How much of the working tree a divergence probe measures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DivergenceProbe {
-    /// Config-hash comparison plus one scope walk — no document content
-    /// is read or hashed.
-    /// `changed_paths` stays `None`.
-    Membership,
-    /// Membership plus a parallel content hash of every covered
-    /// in-scope file against the recorded `content_hash`.
-    Content,
-}
-
-/// Diff a snapshot against the working tree. Membership is computed
-/// from the single scope authority (`scanner::scan_scope`) against the
-/// snapshot's coverage — nodes ∪ recorded parse failures. Under
-/// [`DivergenceProbe::Content`], an unreadable covered file counts as
-/// changed: the snapshot cannot be confirmed faithful for it. The same
-/// holds from the other side: a hard-I/O parse failure records the
-/// empty-string sentinel hash, which no byte digest equals, so a file
-/// the *build* could not read also never confirms `current` — even if
-/// it is readable (or empty) at probe time.
-pub fn compute_divergence(
+/// Diff a snapshot against the working tree, and hand back the scan it was
+/// diffed over. Membership is computed from the single scope authority
+/// (`scanner::scan_scope`) against the snapshot's coverage — nodes ∪ recorded
+/// parse failures. An unreadable covered file counts as changed: the snapshot
+/// cannot be confirmed faithful for it. The same holds from the other side: a
+/// hard-I/O parse failure records the empty-string sentinel hash, which no
+/// byte digest equals, so a file the *build* could not read also never
+/// confirms `current` — even if it is readable (or empty) at probe time.
+pub(crate) fn diverge(
     graph: &Graph,
     config: &Config,
     root: &Path,
-    probe: DivergenceProbe,
-) -> Result<DivergenceOutcome> {
-    measure_divergence(graph, config, root, probe, false)
-}
-
-fn measure_divergence(
-    graph: &Graph,
-    config: &Config,
-    root: &Path,
-    probe: DivergenceProbe,
-    require_readable: bool,
-) -> Result<DivergenceOutcome> {
+) -> Result<(SnapshotDivergence, crate::builder::scanner::ScopeScan)> {
     let scan = crate::builder::scanner::scan_scope(root, config)?;
     let scanned: BTreeSet<String> = scan
         .paths
@@ -194,66 +162,29 @@ fn measure_divergence(
         .collect();
     let config_changed = graph.meta().config_hash != crate::builder::graph_config_hash(config);
 
-    let changed_paths = match probe {
-        DivergenceProbe::Membership => None,
-        DivergenceProbe::Content => {
-            let intersecting: Vec<(&String, &&str)> = covered
-                .iter()
-                .filter(|(path, _)| scanned.contains(*path))
-                .collect();
-            let measured: Vec<Result<Option<String>>> = intersecting
-                .par_iter()
-                .map(|(path, recorded)| {
-                    let abs = root.join(Path::new(path));
-                    match std::fs::read(&abs) {
-                        Ok(bytes) => Ok((crate::hash::sha256_hex(&bytes) != **recorded)
-                            .then(|| (*path).clone())),
-                        Err(source) if require_readable => Err(Error::Io { path: abs, source }),
-                        Err(_) => Ok(Some((*path).clone())),
-                    }
-                })
-                .collect();
-            let mut changed: Vec<String> = measured
-                .into_iter()
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .flatten()
-                .collect();
-            changed.sort();
-            Some(changed)
-        }
-    };
+    let intersecting: Vec<(&String, &&str)> = covered
+        .iter()
+        .filter(|(path, _)| scanned.contains(*path))
+        .collect();
+    let mut changed_paths: Vec<String> = intersecting
+        .par_iter()
+        .filter(|(path, recorded)| {
+            std::fs::read(root.join(Path::new(path)))
+                .map_or(true, |bytes| crate::hash::sha256_hex(&bytes) != **recorded)
+        })
+        .map(|(path, _)| (*path).clone())
+        .collect();
+    changed_paths.sort();
 
-    Ok(DivergenceOutcome {
-        divergence: SnapshotDivergence {
+    Ok((
+        SnapshotDivergence {
             config_changed,
             added_paths,
             removed_paths,
             changed_paths,
         },
         scan,
-    })
-}
-
-/// A divergence verdict together with the scan it was reached over.
-///
-/// The verdict alone cannot be read: "the snapshot matches the working tree"
-/// and "the snapshot and the working tree are both empty" are the same
-/// answer, and only the second is a project nothing has ever read. Every
-/// other reach in this crate travels with its finding for that reason —
-/// [`crate::rules::RuleRun`] for a rule, [`crate::builder::BuildOutcome`] for
-/// a build — and a probe that scans is no different.
-///
-/// The reach is the scan itself rather than a count of it, because more than
-/// one thing about a scan bounds what a snapshot can answer: what it selected,
-/// and the boundaries it declined to cross. A carrier that named only the
-/// first would have to grow a field per question, and each new question would
-/// be silent until it did. In-process only: the serialized shape a consumer
-/// sees is [`SnapshotDivergence`].
-#[derive(Debug)]
-pub struct DivergenceOutcome {
-    pub divergence: SnapshotDivergence,
-    pub scan: crate::builder::scanner::ScopeScan,
+    ))
 }
 
 #[derive(serde::Deserialize)]
@@ -287,17 +218,6 @@ impl SnapshotHeader {
         deserializer.end()?;
         Ok(header)
     }
-
-    fn require_supported(&self, path: &Path) -> Result<()> {
-        if self.schema_version != SCHEMA_VERSION {
-            return Err(Error::GraphSchemaMismatch {
-                path: path.to_path_buf(),
-                snapshot_version: self.schema_version,
-                supported_version: SCHEMA_VERSION,
-            });
-        }
-        Ok(())
-    }
 }
 
 /// Probe `<output.dir>/graph.json` and classify it into one of the five
@@ -329,7 +249,7 @@ pub fn compute_status(root: &Path, config: &Config) -> Result<(StatusReport, Vec
             return Ok((report, Vec::new()));
         }
     };
-    if probe.require_supported(&graph_path).is_err() {
+    if probe.schema_version != SCHEMA_VERSION {
         let mut report = StatusReport::new(GraphState::SchemaMismatch, rel_path);
         report.snapshot_schema_version = Some(probe.schema_version);
         report.snapshot_nodex_version = probe
@@ -351,8 +271,8 @@ pub fn compute_status(root: &Path, config: &Config) -> Result<(StatusReport, Vec
         }
     };
 
-    let outcome = compute_divergence(&graph, config, root, DivergenceProbe::Content)?;
-    let state = if outcome.divergence.is_divergent() {
+    let (divergence, scan) = diverge(&graph, config, root)?;
+    let state = if divergence.is_divergent() {
         GraphState::Outdated
     } else {
         GraphState::Current
@@ -365,8 +285,8 @@ pub fn compute_status(root: &Path, config: &Config) -> Result<(StatusReport, Vec
         .iter()
         .map(|f| f.path.clone())
         .collect();
-    if outcome.divergence.is_divergent() {
-        report.divergence = Some(outcome.divergence);
+    if divergence.is_divergent() {
+        report.divergence = Some(divergence);
     }
     // `current` over a project the scan never reached is the state this probe
     // cannot express: a snapshot of nothing matches a working tree of nothing
@@ -376,318 +296,15 @@ pub fn compute_status(root: &Path, config: &Config) -> Result<(StatusReport, Vec
     let mut warnings = Vec::new();
     if graph.corpus() == crate::error::Corpus::Empty {
         warnings.extend(crate::builder::scanner::coverage_warning(
-            &outcome.scan,
+            &scan,
             "report on",
         ));
     }
     warnings.extend(crate::builder::scanner::boundary_warning(
-        &outcome.scan.unfollowed_in_scope,
+        &scan.unfollowed_in_scope,
         "report on",
     ));
     Ok((report, warnings))
-}
-
-/// Read the project's graph snapshot — the only seam through which a
-/// command consumes `graph.json`. Returns the graph plus any staleness
-/// warnings for the caller's envelope:
-///
-/// - a missing file is the typed [`Error::MissingGraph`] (`GRAPH_MISSING`),
-///   so "unbuilt" is machine-distinguishable from a permissions failure;
-/// - an incompatible schema is [`Error::GraphSchemaMismatch`]
-///   (`GRAPH_OUTDATED`), requiring a rebuild before any payload is decoded;
-/// - a readable snapshot gets the cheap exact probe
-///   ([`DivergenceProbe::Membership`]); divergence renders one prose
-///   warning — advisory only, never a gate;
-/// - a probe failure also degrades to a warning (the `BuildCache::load`
-///   precedent): staleness advice must never block a read.
-///
-/// Absence of the warning asserts membership + config fidelity only;
-/// content is deliberately not hashed on this path, so that reading the
-/// graph costs one scope walk. [`Snapshot::require`] escalates to the
-/// content probe on the one question the cheap probe cannot answer.
-pub fn load_graph(root: &Path, config: &Config) -> Result<Snapshot> {
-    read_snapshot(root, config, false)
-}
-
-/// Read a snapshot only if its configuration, membership and content match
-/// the working tree at the time of the probe. Does not rebuild or write files.
-pub fn load_current_graph(root: &Path, config: &Config) -> Result<Snapshot> {
-    read_snapshot(root, config, true)
-}
-
-fn read_snapshot(root: &Path, config: &Config, require_current: bool) -> Result<Snapshot> {
-    let graph_path = root.join(&config.output.dir).join("graph.json");
-    let content = match std::fs::read_to_string(&graph_path) {
-        Ok(content) => content,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(Error::MissingGraph { path: graph_path });
-        }
-        Err(source) => {
-            return Err(Error::Io {
-                path: graph_path,
-                source,
-            });
-        }
-    };
-    let header = SnapshotHeader::parse(&content).map_err(|e| Error::Parse {
-        path: graph_path.clone(),
-        source: crate::error::ParseError::Json(e),
-    })?;
-    header.require_supported(&graph_path)?;
-    let graph: Graph = serde_json::from_str(&content).map_err(|e| Error::Parse {
-        path: graph_path,
-        source: crate::error::ParseError::Json(e),
-    })?;
-
-    let mut warnings = Vec::new();
-    let mut read = SnapshotRead {
-        verification: SnapshotVerification::Unavailable,
-        divergence: None,
-        unbuildable: graph.parse_failures().len(),
-        unfollowed: None,
-    };
-    let probe = if require_current {
-        DivergenceProbe::Content
-    } else {
-        DivergenceProbe::Membership
-    };
-    match measure_divergence(&graph, config, root, probe, require_current) {
-        Ok(outcome) => {
-            read.verification = if require_current {
-                SnapshotVerification::Content
-            } else {
-                SnapshotVerification::Membership
-            };
-            read.unfollowed = Some(outcome.scan.unfollowed_in_scope.len());
-            read.divergence = outcome.divergence.is_divergent().then(|| SnapshotChanges {
-                config_changed: outcome.divergence.config_changed,
-                added: outcome.divergence.added_paths.len(),
-                removed: outcome.divergence.removed_paths.len(),
-                changed: outcome.divergence.changed_paths.as_ref().map(Vec::len),
-            });
-            if outcome.divergence.is_divergent() {
-                if require_current {
-                    return Err(Error::StaleGraph {
-                        asked: crate::error::Lookup::Snapshot,
-                        divergence: divergence_cause(&outcome.divergence),
-                    });
-                }
-                warnings.push(crate::Warning::new(
-                    crate::WarningCode::SnapshotDivergence,
-                    divergence_advisory(&outcome.divergence),
-                ));
-            }
-            // A snapshot and a working tree that agree on nothing agree
-            // perfectly, so fidelity is the one thing this probe can report
-            // and the emptiness is the one thing it cannot. Asked of both
-            // sides, because a snapshot that still holds records answers from
-            // them whatever the scan now finds, and the divergence above is
-            // what states that.
-            if graph.corpus() == crate::error::Corpus::Empty {
-                warnings.extend(crate::builder::scanner::coverage_warning(
-                    &outcome.scan,
-                    "query",
-                ));
-            }
-            // A document behind a boundary the walk did not cross is one no
-            // answer read from this snapshot can contain, and the snapshot is
-            // faithful to a corpus that never held it.
-            //
-            // These two of the scan's channels and no others, because these
-            // two are the ones a reader is owed: a document exists and the
-            // answer cannot contain it. `dangling` cannot be claimed at
-            // all: whether such an entry was ever a document is unknowable,
-            // and an advisory about it would assert one existed. `escaping`
-            // belongs to a ref scan, and an alias loses nothing.
-            warnings.extend(crate::builder::scanner::boundary_warning(
-                &outcome.scan.unfollowed_in_scope,
-                "query",
-            ));
-        }
-        Err(e) => {
-            if require_current {
-                return Err(e);
-            }
-            warnings.push(crate::Warning::new(
-                crate::WarningCode::SnapshotDivergence,
-                format!(
-                    "graph staleness probe failed: {} — results may not reflect the working tree",
-                    crate::error::chain(&e)
-                ),
-            ));
-        }
-    }
-    Ok(Snapshot {
-        graph,
-        warnings,
-        read,
-    })
-}
-
-/// A graph read from `graph.json`, together with what is known about how far
-/// it has drifted from the working tree.
-///
-/// A lookup that misses is a question about the project rather than about
-/// this reading of it: absence from a snapshot is only absence from the
-/// project once the snapshot is known to match. Routing every missed lookup
-/// through [`require`](Self::require) is what keeps the two apart — the
-/// alternative is a confident `NOT_FOUND` about a document sitting on disk,
-/// which a consumer dispatching on the code cannot tell from the real thing.
-///
-/// The working tree that settles the question is passed to `require` rather
-/// than stored here, so this type owns everything it holds and stays free of
-/// lifetime parameters — the snapshot is a value a caller may keep, while
-/// the measurement it may need is a borrow taken at the moment of asking.
-#[derive(Debug)]
-pub struct Snapshot {
-    graph: Graph,
-    warnings: Vec<crate::Warning>,
-    read: SnapshotRead,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct SnapshotRead {
-    /// Scope of the successful freshness probe; unavailable means it failed.
-    pub verification: SnapshotVerification,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub divergence: Option<SnapshotChanges>,
-    pub unbuildable: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unfollowed: Option<usize>,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SnapshotVerification {
-    Membership,
-    Content,
-    Unavailable,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-pub struct SnapshotChanges {
-    pub config_changed: bool,
-    pub added: usize,
-    pub removed: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub changed: Option<usize>,
-}
-
-impl Snapshot {
-    pub fn read_info(&self) -> &SnapshotRead {
-        &self.read
-    }
-    /// The graph as the snapshot holds it.
-    pub fn graph(&self) -> &Graph {
-        &self.graph
-    }
-
-    /// Read the canonical body of the exact file revision stored in this graph.
-    pub fn body(&self, root: &Path, id: &str) -> Result<String> {
-        let node = self.graph.require_node(id)?;
-        let path = root.join(&node.path);
-        let content = std::fs::read_to_string(&path).map_err(|source| Error::Io {
-            path: path.clone(),
-            source,
-        })?;
-        if !node.matches_content(&content) {
-            return Err(Error::StaleGraph {
-                asked: crate::error::Lookup::Id(id.to_string()),
-                divergence: format!("{} changed since the build", node.path.display()),
-            });
-        }
-        let canonical = crate::parser::frontmatter::canonicalize(&content);
-        let (_, body) = crate::parser::frontmatter::split_frontmatter(&canonical)
-            .map_err(|source| Error::Parse { path, source })?;
-        Ok(body.to_string())
-    }
-
-    /// The staleness advisories this read produced, for the caller's
-    /// envelope. Advisory only, never a gate.
-    pub fn warnings(&self) -> Vec<crate::Warning> {
-        self.warnings.clone()
-    }
-
-    /// An answer from this snapshot, with a missed lookup resolved against the
-    /// working tree. Every other outcome passes through untouched.
-    pub fn require<T>(&self, root: &Path, config: &Config, answer: Result<T>) -> Result<T> {
-        match answer {
-            Err(Error::MissingNode { asked, .. }) => Err(self.absence_of(root, config, asked)),
-            other => other,
-        }
-    }
-
-    /// What it means that this snapshot does not hold `id`, measured rather
-    /// than assumed, and asked only once a lookup has already missed.
-    ///
-    /// The probe a read pays for is membership-only, which is enough to
-    /// *report* drift but never enough to *deny* a document: an in-place edit
-    /// that gives a document a new id leaves the path set and the config hash
-    /// untouched, so that probe agrees while the id the caller asked for sits
-    /// on disk. So a miss — and only a miss, which ends the command — pays for
-    /// the content probe, whose verdict decides between the three answers a
-    /// consumer must be able to tell apart, each with a remedy that can
-    /// actually succeed:
-    ///
-    /// - the snapshot matches the working tree, so the id is genuinely not in
-    ///   the project (`NOT_FOUND` — correct the id);
-    /// - the snapshot has drifted, so it never read what holds that id
-    ///   (`GRAPH_OUTDATED` — rebuild);
-    /// - the working tree could not be read, so nothing about it has been
-    ///   established at all. That is neither absence nor staleness, and a
-    ///   rebuild cannot restore access. The probe's own error names the
-    ///   condition that must be repaired before absence can be established.
-    fn absence_of(&self, root: &Path, config: &Config, asked: crate::error::Lookup) -> Error {
-        match measure_divergence(&self.graph, config, root, DivergenceProbe::Content, true) {
-            Ok(outcome) if outcome.divergence.is_divergent() => Error::StaleGraph {
-                asked,
-                divergence: divergence_cause(&outcome.divergence),
-            },
-            Ok(_) => Error::MissingNode {
-                asked,
-                corpus: self.graph.corpus(),
-            },
-            Err(cause) => cause,
-        }
-    }
-}
-
-/// The divergence as a cause phrase, naming every divergent dimension and
-/// nothing else. Two callers state a remedy around it — the read-path
-/// advisory and [`Error::StaleGraph`] — and a remedy baked in here would be
-/// stated twice by whichever caller adds its own.
-fn divergence_cause(divergence: &SnapshotDivergence) -> String {
-    let mut causes = Vec::new();
-    if divergence.config_changed {
-        causes.push("config changed".to_string());
-    }
-    if !divergence.added_paths.is_empty() {
-        causes.push(format!("{} file(s) added", divergence.added_paths.len()));
-    }
-    if !divergence.removed_paths.is_empty() {
-        causes.push(format!(
-            "{} file(s) removed",
-            divergence.removed_paths.len()
-        ));
-    }
-    if let Some(changed) = &divergence.changed_paths
-        && !changed.is_empty()
-    {
-        causes.push(format!("{} file(s) changed", changed.len()));
-    }
-    format!(
-        "graph.json is outdated ({} since the last build)",
-        causes.join("; ")
-    )
-}
-
-/// The read-path advisory: the cause, plus what it means for the answer the
-/// caller is about to receive and how to clear it.
-fn divergence_advisory(divergence: &SnapshotDivergence) -> String {
-    format!(
-        "{} — results may not reflect the working tree; run `nodex build`",
-        divergence_cause(divergence)
-    )
 }
 
 #[cfg(test)]
@@ -725,46 +342,6 @@ mod tests {
     }
 
     const DOC_A: (&str, &str) = ("docs/a.md", "---\nid: doc-a\ntitle: A\n---\n# A\n");
-
-    #[test]
-    fn current_reads_require_configuration_membership_and_exact_bytes() {
-        let (dir, config) = project_with(&[DOC_A]);
-        build_and_snapshot(dir.path(), &config);
-        assert!(load_current_graph(dir.path(), &config).is_ok());
-        let mut changed_config = config.clone();
-        changed_config.parser.wikilink_enabled = true;
-        assert!(matches!(
-            load_current_graph(dir.path(), &changed_config),
-            Err(Error::StaleGraph { .. })
-        ));
-        let extra = dir.path().join("docs/b.md");
-        std::fs::write(&extra, "# Added").unwrap();
-        assert!(matches!(
-            load_current_graph(dir.path(), &config),
-            Err(Error::StaleGraph { .. })
-        ));
-        std::fs::remove_file(extra).unwrap();
-        std::fs::write(dir.path().join(DOC_A.0), DOC_A.1.replace('\n', "\r\n")).unwrap();
-        assert!(matches!(
-            load_current_graph(dir.path(), &config),
-            Err(Error::StaleGraph { .. })
-        ));
-        std::fs::write(dir.path().join(DOC_A.0), DOC_A.1).unwrap();
-        assert!(load_current_graph(dir.path(), &config).is_ok());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn current_reads_preserve_permission_errors() {
-        use std::os::unix::fs::PermissionsExt;
-        let (dir, config) = project_with(&[DOC_A]);
-        build_and_snapshot(dir.path(), &config);
-        let path = dir.path().join(DOC_A.0);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let answer = load_current_graph(dir.path(), &config);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(matches!(answer, Err(Error::Io { .. })));
-    }
 
     #[test]
     fn compute_status_reports_absent_without_snapshot() {
@@ -841,9 +418,7 @@ mod tests {
 
     /// A snapshot of nothing matches a working tree of nothing exactly, so
     /// fidelity is the only thing the probe can report and emptiness the only
-    /// thing it cannot. Both snapshot-plane seams say it, because every answer
-    /// read from such a snapshot is empty for a reason no answer states — and
-    /// `state: "current"` is what a gate reads.
+    /// thing it cannot — and `state: "current"` is what a gate reads.
     #[test]
     fn a_snapshot_that_matches_an_empty_working_tree_says_it_read_nothing() {
         let (dir, mut config) = project_with(&[DOC_A]);
@@ -857,53 +432,6 @@ mod tests {
                 .iter()
                 .any(|w| w.code == crate::WarningCode::ScopeCoverage),
             "a `current` over an unread corpus must say so: {warnings:?}"
-        );
-
-        let snapshot = load_graph(dir.path(), &config).unwrap();
-        assert!(
-            snapshot
-                .warnings()
-                .iter()
-                .any(|w| w.code == crate::WarningCode::ScopeCoverage),
-            "every query reading this snapshot must say so too: {:?}",
-            snapshot.warnings()
-        );
-    }
-
-    /// A snapshot that still holds records answers from them whatever the scan
-    /// now finds, so "nothing to query" beside three returned nodes is a false
-    /// clause. What that state is, the divergence already says.
-    #[test]
-    fn a_snapshot_that_still_holds_records_is_not_reported_as_nothing_to_query() {
-        let (dir, config) = project_with(&[DOC_A]);
-        build_and_snapshot(dir.path(), &config);
-        std::fs::remove_file(dir.path().join("docs/a.md")).unwrap();
-
-        let snapshot = load_graph(dir.path(), &config).unwrap();
-        assert_eq!(snapshot.graph().node_count(), 1);
-        let codes: Vec<_> = snapshot.warnings().iter().map(|w| w.code).collect();
-        assert!(
-            codes.contains(&crate::WarningCode::SnapshotDivergence),
-            "the removal is what this state is: {:?}",
-            snapshot.warnings()
-        );
-        assert!(
-            !codes.contains(&crate::WarningCode::ScopeCoverage),
-            "an answer is still there to give: {:?}",
-            snapshot.warnings()
-        );
-
-        // The probe a gate reads holds the same guard, and holds it in its own
-        // code — asserted here because a suite that only exercises one of two
-        // identical seams reports the other's removal as green.
-        let (report, warnings) = compute_status(dir.path(), &config).unwrap();
-        assert_eq!(report.state, GraphState::Outdated);
-        assert!(
-            !warnings
-                .iter()
-                .any(|w| w.code == crate::WarningCode::ScopeCoverage),
-            "`status` names three removed paths; it cannot also say there is nothing to report \
-             on: {warnings:?}"
         );
     }
 
@@ -919,21 +447,12 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), dir.path().join("docs/vault")).unwrap();
         build_and_snapshot(dir.path(), &config);
 
-        let snapshot = load_graph(dir.path(), &config).unwrap();
-        assert!(
-            snapshot
-                .warnings()
-                .iter()
-                .any(|w| w.message.contains("were not descended")),
-            "a query answers over a bounded corpus without saying so: {:?}",
-            snapshot.warnings()
-        );
         let (_, warnings) = compute_status(dir.path(), &config).unwrap();
         assert!(
             warnings
                 .iter()
                 .any(|w| w.message.contains("were not descended")),
-            "so does the probe a gate reads: {warnings:?}"
+            "{warnings:?}"
         );
     }
 
@@ -976,10 +495,7 @@ mod tests {
         let (report, _) = compute_status(dir.path(), &config).unwrap();
         assert_eq!(report.state, GraphState::Outdated);
         let divergence = report.divergence.expect("outdated carries the delta");
-        assert_eq!(
-            divergence.changed_paths,
-            Some(vec!["docs/a.md".to_string()])
-        );
+        assert_eq!(divergence.changed_paths, vec!["docs/a.md".to_string()]);
         assert!(divergence.added_paths.is_empty());
         assert!(!divergence.config_changed);
     }
@@ -999,44 +515,19 @@ mod tests {
     }
 
     #[test]
-    fn membership_probe_never_measures_content() {
-        // The cheap probe reads no document content: an edited file is
-        // invisible to it (`changed_paths: None` — unmeasured, never
-        // claimed fresh), while membership stays exact.
-        let (dir, config) = project_with(&[DOC_A]);
-        let graph = build_and_snapshot(dir.path(), &config);
-        std::fs::write(
-            dir.path().join("docs/a.md"),
-            "---\nid: doc-a\n---\nedited\n",
-        )
-        .unwrap();
-        let divergence =
-            compute_divergence(&graph, &config, dir.path(), DivergenceProbe::Membership).unwrap();
-        assert_eq!(divergence.divergence.changed_paths, None);
-        assert!(!divergence.divergence.is_divergent());
-    }
-
-    #[test]
     fn divergence_reports_added_and_removed_paths_exactly() {
         let (dir, config) = project_with(&[DOC_A]);
         let graph = build_and_snapshot(dir.path(), &config);
         std::fs::write(dir.path().join("docs/new.md"), "# New\n").unwrap();
         std::fs::remove_file(dir.path().join("docs/a.md")).unwrap();
-        let divergence =
-            compute_divergence(&graph, &config, dir.path(), DivergenceProbe::Membership).unwrap();
-        assert_eq!(
-            divergence.divergence.added_paths,
-            vec!["docs/new.md".to_string()]
-        );
-        assert_eq!(
-            divergence.divergence.removed_paths,
-            vec!["docs/a.md".to_string()]
-        );
-        assert!(divergence.divergence.is_divergent());
+        let (divergence, _) = diverge(&graph, &config, dir.path()).unwrap();
+        assert_eq!(divergence.added_paths, vec!["docs/new.md".to_string()]);
+        assert_eq!(divergence.removed_paths, vec!["docs/a.md".to_string()]);
+        assert!(divergence.is_divergent());
     }
 
     #[test]
-    fn byte_level_rewrite_counts_as_changed_under_the_content_probe() {
+    fn byte_level_rewrite_counts_as_changed() {
         // The probe hashes raw bytes — the same digest the build
         // records — so a covered file rewritten with bytes that are not
         // even valid UTF-8 still compares against its recorded hash and
@@ -1044,12 +535,8 @@ mod tests {
         let (dir, config) = project_with(&[DOC_A]);
         let graph = build_and_snapshot(dir.path(), &config);
         std::fs::write(dir.path().join("docs/a.md"), [0xFF, 0xFE, 0x01]).unwrap();
-        let divergence =
-            compute_divergence(&graph, &config, dir.path(), DivergenceProbe::Content).unwrap();
-        assert_eq!(
-            divergence.divergence.changed_paths,
-            Some(vec!["docs/a.md".to_string()])
-        );
+        let (divergence, _) = diverge(&graph, &config, dir.path()).unwrap();
+        assert_eq!(divergence.changed_paths, vec!["docs/a.md".to_string()]);
     }
 
     #[test]
@@ -1076,7 +563,7 @@ mod tests {
         assert_eq!(report.state, GraphState::Outdated);
         assert_eq!(
             report.divergence.unwrap().changed_paths,
-            Some(vec!["docs/raw.md".to_string()])
+            vec!["docs/raw.md".to_string()]
         );
     }
 
@@ -1095,12 +582,6 @@ mod tests {
         let (report, _) = compute_status(dir.path(), &config).unwrap();
         assert_eq!(report.state, GraphState::Current);
         assert_eq!(report.unbuildable_paths, vec!["docs/bad.md".to_string()]);
-
-        let warnings = load_graph(dir.path(), &config).unwrap().warnings();
-        assert!(
-            warnings.is_empty(),
-            "a recorded failure must not ride a staleness warning: {warnings:?}"
-        );
     }
 
     #[test]
@@ -1121,24 +602,12 @@ mod tests {
         assert_eq!(report.state, GraphState::Outdated);
         assert_eq!(
             report.divergence.unwrap().changed_paths,
-            Some(vec!["docs/bad.md".to_string()])
+            vec!["docs/bad.md".to_string()]
         );
     }
 
     #[test]
-    fn load_graph_missing_snapshot_is_typed() {
-        let (dir, config) = project_with(&[DOC_A]);
-        let err = load_graph(dir.path(), &config).unwrap_err();
-        assert!(matches!(err, Error::MissingGraph { .. }));
-        assert_eq!(err.code(), "GRAPH_MISSING");
-        assert!(
-            err.to_string().contains("nodex build"),
-            "the remedy rides the message: {err}"
-        );
-    }
-
-    #[test]
-    fn snapshot_readers_check_schema_before_decoding_foreign_payloads() {
+    fn the_schema_is_checked_before_a_foreign_payload_is_decoded() {
         let (dir, config) = project_with(&[DOC_A]);
         let graph_path = dir.path().join(&config.output.dir).join("graph.json");
         std::fs::create_dir_all(graph_path.parent().unwrap()).unwrap();
@@ -1156,32 +625,13 @@ mod tests {
                     let (report, _) = compute_status(dir.path(), &config).unwrap();
                     assert_eq!(report.state, GraphState::SchemaMismatch);
                     assert_eq!(report.snapshot_schema_version, Some(version));
-
-                    for reader in [load_graph, load_current_graph] {
-                        let error = reader(dir.path(), &config).unwrap_err();
-                        assert!(matches!(
-                            &error,
-                            Error::GraphSchemaMismatch {
-                                path,
-                                snapshot_version,
-                                supported_version,
-                            } if path == &graph_path
-                                && *snapshot_version == version
-                                && *supported_version == SCHEMA_VERSION
-                        ));
-                        assert_eq!(error.code(), "GRAPH_OUTDATED", "{content}: {error}");
-                        assert!(error.to_string().contains("nodex build --full"));
-                        assert!(error.to_string().contains(&version.to_string()));
-                        assert!(error.to_string().contains(&SCHEMA_VERSION.to_string()));
-                    }
-                    assert_eq!(std::fs::read_to_string(&graph_path).unwrap(), content);
                 }
             }
         }
     }
 
     #[test]
-    fn snapshot_readers_do_not_treat_corruption_as_schema_mismatch() {
+    fn corruption_is_not_a_schema_mismatch() {
         let (dir, config) = project_with(&[DOC_A]);
         let graph_path = dir.path().join(&config.output.dir).join("graph.json");
         std::fs::create_dir_all(graph_path.parent().unwrap()).unwrap();
@@ -1205,64 +655,6 @@ mod tests {
             std::fs::write(&graph_path, &content).unwrap();
             let (report, _) = compute_status(dir.path(), &config).unwrap();
             assert_eq!(report.state, GraphState::Unreadable, "{content}");
-            for reader in [load_graph, load_current_graph] {
-                let error = reader(dir.path(), &config).unwrap_err();
-                assert_eq!(error.code(), "PARSE_ERROR", "{content}: {error}");
-            }
         }
-    }
-
-    #[test]
-    fn load_graph_attaches_one_divergence_warning() {
-        let (dir, config) = project_with(&[DOC_A]);
-        build_and_snapshot(dir.path(), &config);
-
-        let fresh = load_graph(dir.path(), &config).unwrap();
-        assert!(
-            fresh.warnings().is_empty(),
-            "fresh snapshot is warning-free"
-        );
-        assert!(
-            matches!(
-                fresh.require(
-                    dir.path(),
-                    &config,
-                    Err::<(), _>(Error::MissingNode {
-                        asked: crate::error::Lookup::Id("absent".into()),
-                        corpus: crate::error::Corpus::Documents,
-                    })
-                ),
-                Err(Error::MissingNode { .. })
-            ),
-            "a current snapshot answers absence as absence"
-        );
-
-        std::fs::write(dir.path().join("docs/new.md"), "# New\n").unwrap();
-        let snapshot = load_graph(dir.path(), &config).unwrap();
-        let (graph, warnings) = (snapshot.graph(), snapshot.warnings());
-        assert_eq!(graph.node_count(), 1, "the read itself still succeeds");
-        let attributed = snapshot
-            .require(
-                dir.path(),
-                &config,
-                Err::<(), _>(Error::MissingNode {
-                    asked: crate::error::Lookup::Id("docs-new".into()),
-                    corpus: crate::error::Corpus::Documents,
-                }),
-            )
-            .unwrap_err();
-        assert_eq!(
-            attributed.code(),
-            "GRAPH_OUTDATED",
-            "a miss against a snapshot known to disagree is not absence: {attributed}"
-        );
-        assert_eq!(warnings.len(), 1);
-        assert_eq!(warnings[0].code, crate::WarningCode::SnapshotDivergence);
-        assert!(
-            warnings[0].message.contains("outdated")
-                && warnings[0].message.contains("1 file(s) added")
-                && warnings[0].message.contains("nodex build"),
-            "warning names the divergence and the remedy: {warnings:?}"
-        );
     }
 }
