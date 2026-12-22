@@ -34,11 +34,6 @@ types = { priority = "integer" }      # string | integer | bool | date; project 
 wikilink_enabled = true
 extensions = [".md"]                  # leading dot
 
-[[annotations]]
-name = "decision"
-pattern = "\\[DECISION: (?P<decision>[^\\]]+)\\]"   # named capture == key; not [[...]], which wikilinks read
-key = "decision"
-
 [scaffold.paths]
 adr = "docs/adr/{stem}.md"
 generic = "docs/{stem}.md"

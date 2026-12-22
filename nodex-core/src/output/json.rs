@@ -32,14 +32,7 @@ mod tests {
     use indexmap::IndexMap;
 
     fn empty_graph() -> Graph {
-        Graph::new(
-            IndexMap::new(),
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            GraphMeta::default(),
-        )
+        Graph::new(IndexMap::new(), vec![], Vec::new(), GraphMeta::default())
     }
 
     #[test]

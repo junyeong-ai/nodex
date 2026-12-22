@@ -41,8 +41,7 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
   refusal go away and hide the change.
 - No lock refuses a deletion. Before one, run `nodex check --remove <path>` with a
   `--content` pair for each citation you repair.
-- No command leaves a terminal status, and setting one can drop neighbouring documents
-  from the graph (`document_evicted`). `lifecycle` has no `--dry-run`: preview the new
+- No command leaves a terminal status. `lifecycle` has no `--dry-run`: preview the new
   content with `check --content`, and undo by hand before committing.
 - `orphan` and `stale_review` are not reasons to archive, and `lifecycle review` records
   that someone read the document.

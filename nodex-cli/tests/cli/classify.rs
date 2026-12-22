@@ -1,5 +1,5 @@
 use super::support::*;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::fs;
 
 /// Each path is read from the configuration alone: the scope's verdict, and
@@ -63,43 +63,4 @@ fn classify_reads_each_path_from_the_configuration_without_a_graph() {
         })
     );
     assert!(!root.join("_index").exists(), "classify wrote output");
-}
-
-/// A `conditional_exclude` keeps out what a terminal parent governs, whether
-/// the child exists yet or not.
-#[test]
-fn classify_keeps_out_the_paths_a_terminal_parent_excludes() {
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [[scope.conditional_exclude]]\n\
-         parent_glob = \"docs/spec/index.md\"\n\
-         child_glob = \"docs/spec/notes/**/*.md\"\n\
-         [kinds]\nallowed = [\"generic\"]\n\
-         [statuses]\nallowed = [\"active\", \"done\"]\nterminal = [\"done\"]\n",
-    )
-    .unwrap();
-    write_doc(
-        root,
-        "docs/spec/index.md",
-        "---\nid: spec\nstatus: done\n---\n# Spec\n",
-    );
-    write_doc(root, "docs/spec/notes/old.md", "# Old\n");
-
-    let data = run_json(nodex(root).args([
-        "classify",
-        "docs/spec/index.md",
-        "docs/spec/notes/old.md",
-        "docs/spec/notes/new.md",
-    ]));
-    let in_scope: Vec<_> = data["items"]
-        .as_array()
-        .expect("items")
-        .iter()
-        .map(|entry| entry["in_scope"].as_bool())
-        .collect();
-    assert_eq!(in_scope, [Some(true), Some(false), Some(false)], "{data}");
-    assert_eq!(data["items"][1].get("inferred"), None::<&Value>);
 }

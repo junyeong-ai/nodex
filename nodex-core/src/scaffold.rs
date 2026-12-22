@@ -226,14 +226,11 @@ pub fn scaffold(
     let content = render_document(&id, &spec, &rel_path, config, today);
 
     // 5.5 Refuse a target the scan would never admit — outside
-    // scope.include, inside scope.exclude, or dropped by a
-    // conditional_exclude: the file would be written and then silently
+    // scope.include, or inside scope.exclude: the file would be written and then silently
     // ignored by every subsequent build, a document the graph can never
     // see. The probe overlays the exact bytes the write would produce
     // through the same scope authority the build uses, so the verdict
-    // here and the post-write scan's cannot disagree — even for a
-    // target that is itself a conditional-exclude parent whose own
-    // status participates in the evaluation.
+    // here and the post-write scan's cannot disagree.
     let scan = crate::builder::scanner::scan_scope_with_overlay(
         root,
         config,
@@ -266,16 +263,10 @@ pub fn scaffold(
                     )
                 })
         });
-        let cause = if let Some(cause) = undescended.as_deref() {
-            cause
-        } else if scan.conditionally_excluded.contains(&rel_path) {
-            "a [[scope.conditional_exclude]] rule drops the child_glob matches in a terminal \
-             parent's directory subtree — this file's own parent need not be the terminal one — \
-             so give the records their own directories, or change the rule"
-        } else {
+        let cause = undescended.as_deref().unwrap_or(
             "it is outside scope.include / inside scope.exclude; adjust the path or the scope \
-             config in nodex.toml"
-        };
+             config in nodex.toml",
+        );
         return Err(Error::InvalidArgument(format!(
             "scaffold target {:?} would never be graphed — {cause}",
             crate::path_guard::forward_string(&rel_path)
@@ -1170,7 +1161,6 @@ mod tests {
             cause: crate::model::UnresolvedCause::Missing,
             relations: Vec::new(),
             glob: None,
-            source_protection: None,
             source_kinds: Vec::new(),
             source_statuses: Vec::new(),
             history: Some(crate::model::TargetHistory::Recorded),

@@ -45,7 +45,6 @@ exit: 0
       "baseline_inert",
       "binary_compat",
       "cache",
-      "document_evicted",
       "file_skipped",
       "gate_suppression",
       "history_rebound",

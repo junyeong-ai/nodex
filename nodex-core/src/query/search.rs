@@ -146,7 +146,6 @@ mod tests {
             body_hash: String::new(),
             content_hash: String::new(),
             body_lines_hash: vec![],
-            body_structure: Default::default(),
             body_start_line: 1,
         }
     }
@@ -156,7 +155,7 @@ mod tests {
         for n in nodes {
             map.insert(n.id.clone(), n);
         }
-        Graph::new(map, vec![], vec![], vec![], vec![], GraphMeta::default())
+        Graph::new(map, vec![], Vec::new(), GraphMeta::default())
     }
 
     #[test]

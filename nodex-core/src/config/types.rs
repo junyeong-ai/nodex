@@ -67,13 +67,6 @@ pub struct Config {
     pub similarity: SimilarityConfig,
     #[serde(default)]
     pub search: SearchConfig,
-    /// Body-text markers extracted at parse time and surfaced by
-    /// `nodex query annotations`. Each block declares a regex with a
-    /// named-capture grouping key; matches outside code blocks are
-    /// recorded against the source node and made queryable by the
-    /// capture's value. See [`AnnotationConfig`] for field meaning.
-    #[serde(default, rename = "annotations")]
-    pub annotations: Vec<AnnotationConfig>,
 }
 
 /// Project-level metadata. Today the only entry is the binary-version
@@ -105,8 +98,7 @@ pub struct ScaffoldConfig {
 #[serde(deny_unknown_fields)]
 pub struct ScopeConfig {
     // Field-level default, NOT a bare `#[serde(default)]`: a present
-    // `[scope]` table that sets only `exclude` / `conditional_exclude`
-    // must still scan markdown. A bare default resolves an absent
+    // `[scope]` table that sets only `exclude` must still scan markdown. A bare default resolves an absent
     // `include` to `Vec::default()` (`[]`, matching nothing) — the
     // container `Default` only fires when the whole `[scope]` table is
     // absent — which silently empties the graph and lets `check` pass on
@@ -115,8 +107,6 @@ pub struct ScopeConfig {
     pub include: Vec<ScopePattern>,
     #[serde(default)]
     pub exclude: Vec<ScopePattern>,
-    #[serde(default)]
-    pub conditional_exclude: Vec<ConditionalExclude>,
     /// Directory basenames pruned during the walk at any depth, before
     /// include matching — dependency / build / VCS trees that descending
     /// only costs traversal time. Project-varying (a Go repo has no
@@ -134,8 +124,8 @@ pub struct ScopeConfig {
     /// Off by default, as it is for `git`, `ripgrep`, `fd` and `find`. A
     /// followed directory link makes the project's path space a graph rather
     /// than a tree: one document becomes reachable under several names, and
-    /// every rule that keys on a path — `include`, `exclude`, a
-    /// `conditional_exclude` `parent_glob`, an `identity.kind_rules` glob — has
+    /// every rule that keys on a path — `include`, `exclude`, an
+    /// `identity.kind_rules` glob — has
     /// to be read against a name chosen from among them. Traversal cost stops
     /// being bounded by the tree, too: nested links multiply the paths that
     /// reach one directory, so a link DAG costs a factor per level rather than
@@ -317,61 +307,11 @@ impl Default for ScopeConfig {
         Self {
             include: default_scope_include(),
             exclude: vec![],
-            conditional_exclude: vec![],
             prune_dirs: default_prune_dirs(),
             follow_symlinks: false,
         }
     }
 }
-
-/// When a file matching `parent_glob` satisfies `condition` (today the
-/// only supported condition is `status_terminal`), the sub-artifacts it
-/// governs — files in the parent's directory subtree that match
-/// `child_glob` — are dropped from scan scope. The parent itself always
-/// stays in scope so it still parses into the graph.
-///
-/// `child_glob` is what makes the exclusion precise: only the paths the
-/// project declares as derivative are dropped, so an independently-owned
-/// document that merely happens to share the directory (a live decision
-/// log beside a superseded spec) is never silently erased. To drop the
-/// whole directory the project writes `child_glob = "**/*"` and owns
-/// that choice explicitly. Every conditionally-excluded path is reported
-/// on the build result, so the exclusion is auditable rather than silent.
-///
-/// The directory is the unit, not the individual record: one terminal
-/// parent drops every `child_glob` match in its subtree, including the
-/// sub-artifacts of parents beside it that are still live. Nothing pairs a
-/// child with one parent — a name-based pairing would be a convention the
-/// code invented rather than one the project declared, and the two would
-/// disagree the first time a project spelled its artifacts differently. A
-/// project that needs per-record eviction gives each record its own
-/// directory, where the subtree *is* the record and the rule is exact. A
-/// flat directory of records is the shape to look at twice: there,
-/// superseding one record evicts the whole directory's sub-artifacts.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ConditionalExclude {
-    pub parent_glob: String,
-    pub child_glob: String,
-    #[serde(default = "default_condition")]
-    pub condition: String,
-    /// Says selecting nothing is a state this project expects, and is read by
-    /// the coverage disclosure alone — a rule declared for records an area
-    /// does not hold yet is idle on purpose, and one whose globs are a typo
-    /// is idle by mistake, and only the project can tell them apart. The scan
-    /// never sees it: `ScopeMembership` names it to leave it out.
-    #[serde(default)]
-    pub may_be_empty: bool,
-}
-
-/// Closed set of `condition` values honoured by
-/// `builder::scanner::apply_conditional_excludes`. Single source of
-/// truth: `Config::validate` rejects unknown values, and the scanner
-/// only branches on members of this set. Adding a new condition
-/// requires extending this constant **and** the matching arm in the
-/// scanner — keeping load-time validation in lockstep with runtime
-/// behaviour (no silent runtime skips).
-pub const CONDITIONAL_EXCLUDE_CONDITIONS: &[&str] = &["status_terminal"];
 
 /// Closed set of placeholder names `identity.id_rules[].template`
 /// understands. Single source of truth: `Config::validate` rejects
@@ -421,10 +361,6 @@ pub(crate) fn scan_template_placeholders(template: &str) -> Vec<String> {
 pub(crate) fn scan_template_malformed_braces(template: &str) -> bool {
     let stripped = id_template_placeholder_re().replace_all(template, "");
     stripped.contains('{') || stripped.contains('}')
-}
-
-fn default_condition() -> String {
-    "status_terminal".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -729,13 +665,6 @@ pub struct RulesConfig {
     /// [`crate::rules::body_immutable::BodyImmutableRule`].
     #[serde(default)]
     pub body_immutable: Vec<BodyImmutableRuleConfig>,
-    /// Per-line body-text conformance rules. Each block declares a
-    /// regex with named captures; for every match outside a code
-    /// block, each capture listed in `enums` must contain a value
-    /// from its declared allowed set. Drives
-    /// [`crate::rules::body_line::BodyLineRule`].
-    #[serde(default)]
-    pub body_line: Vec<BodyLineRuleConfig>,
     /// Rules the project runs as programs of its own, one block each.
     /// Drives [`crate::rules::external::ExternalRule`].
     #[serde(default)]
@@ -779,7 +708,6 @@ impl Default for RulesConfig {
             naming: Vec::new(),
             frontmatter_immutable: Vec::new(),
             body_immutable: Vec::new(),
-            body_line: Vec::new(),
             external: Vec::new(),
             immutable_baseline: None,
             immutable_baseline_named_by: BaselineNamedBy::default(),
@@ -887,16 +815,6 @@ pub struct BodyImmutableRuleConfig {
     /// entry must be in `statuses.allowed`.
     #[serde(default)]
     pub statuses: Vec<String>,
-    /// Confines `append_only` growth to one section, named by the markdown
-    /// heading that opens it (`"## Corrections"`). Every non-blank appended
-    /// line must fall inside that section, nothing may follow it at its
-    /// heading level or above, and no appended line may change how a
-    /// committed line reads, so a record takes corrections while everything
-    /// committed above them stays as it was. Headings match by level and
-    /// text as the markdown parser reads them. Only valid with
-    /// `mode = "append_only"`; `Config::load` enforces.
-    #[serde(default)]
-    pub append_section: Option<String>,
 }
 
 /// When an immutability lock engages for a document. Read by both lock
@@ -924,8 +842,8 @@ pub struct BodyImmutableRuleConfig {
 #[serde(rename_all = "snake_case")]
 pub enum ImmutableTrigger {
     /// The lock engages once the document's *before-snapshot* status is
-    /// terminal — `statuses.terminal`, the same word `conditional_exclude`,
-    /// the lifecycle seam read.
+    /// terminal — `statuses.terminal`, the same word the
+    /// lifecycle seam reads.
     #[default]
     Terminal,
     /// The lock engages as soon as a prior committed snapshot exists,
@@ -942,8 +860,7 @@ pub enum ImmutableTrigger {
     /// Distinct from [`Self::Terminal`] in where the set comes from, which
     /// is what makes it worth spelling separately: `terminal` names a
     /// symbol that moves with the project's taxonomy, in step with
-    /// `conditional_exclude`, the lifecycle seam, while
-    /// this set is the block's own and moves only when the block does. A
+    /// the lifecycle seam, while this set is the block's own and moves only when the block does. A
     /// block arming at `active` cannot say so as `terminal` without
     /// declaring `active` terminal to all of them.
     Status,
@@ -1036,32 +953,6 @@ pub enum BodyImmutableMode {
     /// log-shaped documents (changelogs, post-mortems, decision
     /// journals) where new entries land at the bottom.
     AppendOnly,
-}
-
-/// One body-line conformance rule. Use to enforce a structured
-/// vocabulary on lines that match a known pattern — ADR status
-/// lines, decision-log entries, conventional-commit body lines —
-/// without coding the vocabulary into the rule itself.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BodyLineRuleConfig {
-    /// Stable identifier used in the violation `rule_id`
-    /// (`body_line/<name>`) and in the rule manifest.
-    pub name: String,
-    /// Regex with at least one named capture. Lines outside code
-    /// blocks are scanned; non-matching lines are ignored — this is
-    /// a *conformance* rule, not a *presence* rule.
-    pub pattern: String,
-    /// Which kinds this rule scans. Empty = every kind. Every entry
-    /// must be in `kinds.allowed`; `Config::load` enforces.
-    #[serde(default)]
-    pub kinds: Vec<String>,
-    /// `capture_name -> allowed values`. Every key must be a named
-    /// capture in `pattern`; every captured value must appear in
-    /// the corresponding list or a violation fires. At least one
-    /// entry is required — a body_line rule with no enum check has
-    /// no semantic.
-    pub enums: BTreeMap<String, Vec<String>>,
 }
 
 /// One rule the project judges with a program of its own: nodex hands the
@@ -1212,36 +1103,6 @@ pub struct LinkPattern {
     pub code_spans: bool,
 }
 
-/// One body-annotation pattern. Lines outside code blocks are matched
-/// against `pattern`; for every match, the named capture identified by
-/// `key` becomes the grouping value, and the match is recorded against
-/// the source node.
-///
-/// Decoupled from `[parser.link_patterns]` on purpose: link patterns
-/// produce graph edges (their target resolves to another node or fails
-/// loudly as `unresolved`); annotation keys are pre-graph identifiers
-/// that may never become nodes (promotion candidates, open research
-/// questions, TODO topics). Mixing the two would either produce
-/// permanently-unresolved edges or silently swallow real broken links.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AnnotationConfig {
-    /// Stable identifier used in JSON output and as the CLI filter
-    /// argument. Must be unique across all `[[annotations]]` blocks.
-    pub name: String,
-    /// Regex with at least one named capture group; one of those
-    /// captures (named below in `key`) holds the grouping value.
-    pub pattern: String,
-    /// The named capture inside `pattern` whose matched text becomes
-    /// the marker's grouping key.
-    pub key: String,
-    /// Which kinds this annotation is extracted from. Empty = every
-    /// kind. Every entry must be in `kinds.allowed`; `Config::load`
-    /// enforces.
-    #[serde(default)]
-    pub kinds: Vec<String>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DetectionConfig {
@@ -1295,15 +1156,6 @@ pub struct DetectionConfig {
     /// Relations that intentionally refer to superseded records.
     #[serde(default)]
     pub superseded_reference_ok_relations: Vec<String>,
-    /// The `[[annotations]]` block whose markers declare, one document at a
-    /// time, a target its body cites as history: a marker keyed by the target's
-    /// id takes the marking document's body citations of that target out of
-    /// [`crate::rules::superseded_reference`]'s question, and leaves its
-    /// frontmatter relations to it asked. Keyed by target rather than by line,
-    /// because a document's citations of one target through one relation are
-    /// one edge wherever they sit.
-    #[serde(default)]
-    pub superseded_reference_ok_annotation: Option<String>,
     /// `Some(n)` where n > 0 enables [`crate::rules::git_drift::GitDriftRule`]: a
     /// document is flagged when the targets it points at over
     /// [`Self::git_drift_relations`] — other documents, and the code paths
@@ -1348,7 +1200,6 @@ impl Default for DetectionConfig {
             orphan_ok_kinds: Vec::new(),
             superseded_reference_ok_kinds: Vec::new(),
             superseded_reference_ok_relations: Vec::new(),
-            superseded_reference_ok_annotation: None,
             git_drift_threshold: None,
             git_drift_relations: default_git_drift_relations(),
             unresolved_policy: default_unresolved_policy(),
@@ -1396,10 +1247,6 @@ pub struct UnresolvedPolicyRuleConfig {
     /// `Config::validate` rejects it elsewhere.
     #[serde(default)]
     pub glob: Option<String>,
-    /// Protection required of the reference's authored sources. Omitted matches
-    /// every state; protected requires every source to be protected.
-    #[serde(default)]
-    pub source_protection: Option<crate::model::ReferenceProtection>,
     /// Kinds of the document the reference is authored in; empty matches
     /// every kind. Tells a record citing what stood on its day from a living
     /// document citing what no longer stands.
@@ -1407,7 +1254,7 @@ pub struct UnresolvedPolicyRuleConfig {
     pub source_kinds: Vec<String>,
     /// Statuses of the document the reference is authored in; empty matches
     /// every status. Tells a record that has settled from a document still
-    /// being written, whether or not a lock holds it.
+    /// being written.
     #[serde(default)]
     pub source_statuses: Vec<String>,
     /// What the project's history holds of the target; omitted matches
@@ -1426,13 +1273,6 @@ impl UnresolvedPolicyRuleConfig {
     /// filter takes.
     pub(crate) fn matches_relation(&self, relation: &str) -> bool {
         self.relations.is_empty() || self.relations.iter().any(|r| r == relation)
-    }
-
-    /// Whether this row's protection filter admits a reference whose authored
-    /// sources hold as `state`.
-    pub(crate) fn admits_protection(&self, state: crate::model::ReferenceProtection) -> bool {
-        self.source_protection
-            .is_none_or(|selected| selected == state)
     }
 
     /// Whether this row's source-kind filter admits a reference authored in
@@ -1484,7 +1324,6 @@ pub(crate) fn default_unresolved_policy() -> Vec<UnresolvedPolicyRuleConfig> {
         cause: crate::model::UnresolvedCause::ExcludedFromScope,
         relations: Vec::new(),
         glob: None,
-        source_protection: None,
         source_kinds: Vec::new(),
         source_statuses: Vec::new(),
         history: None,

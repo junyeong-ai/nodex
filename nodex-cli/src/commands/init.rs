@@ -28,8 +28,8 @@ exclude = []
 # the declaration and the report goes quiet for that one only:
 # include = ["docs/**/*.md", { glob = "specs/**/*.md", may_be_empty = true }]
 # The same field is accepted on exclude entries — an exclude that keeps
-# nothing out is reported too — and on [[identity.kind_rules]],
-# [[identity.id_rules]] and [[scope.conditional_exclude]] entries.
+# nothing out is reported too — and on [[identity.kind_rules]] and
+# [[identity.id_rules]] entries.
 # Directory basenames pruned from the walk at any depth (default shown).
 # Tune for your stack; an empty list prunes nothing.
 # prune_dirs = ["node_modules", "__pycache__", "target", ".git", ".venv"]
@@ -40,16 +40,6 @@ exclude = []
 # — every extra name a document is then reachable under is reported in
 # `aliased_paths` beside the one in use.
 # follow_symlinks = false
-# Drop the sub-artifacts a terminal parent governs: `parent_glob`
-# selects the parent, `child_glob` which paths beside it are
-# derivative. The unit is the parent's directory subtree, so give each
-# record its own directory when you need per-record eviction. Dropped
-# paths are reported on the build result, and the write that makes the
-# parent terminal names them as `document_evicted`.
-# [[scope.conditional_exclude]]
-# parent_glob = "specs/**/SPEC.md"
-# child_glob = "specs/**/tasks/**"
-# condition = "status_terminal"
 
 # Carries every kind the commented examples below illustrate with — the
 # `adr` a project locks and gives a lifecycle, the `runbook` whose history
@@ -201,11 +191,7 @@ immutable_baseline = "HEAD"
 # on others. Enforced against `immutable_baseline` by default (or an
 # explicit `--since`). `mode = "frozen"` rejects any body edit;
 # `mode = "append_only"` requires the locked body to remain a prefix
-# of the new body (suits log-shaped documents); `append_section`, a
-# heading such as `## Corrections`, confines that growth to the section
-# the heading opens, which must end the body, and refuses an appended
-# line that changes how a committed line reads — a record takes
-# corrections while what is committed above them stays as it was.
+# of the new body (suits log-shaped documents).
 # `trigger` and `statuses` read as they do above: "creation" here is
 # the immutable-from-day-one contract for ADR-style records, where
 # frontmatter (including `status`) stays editable for supersession.
@@ -223,21 +209,6 @@ immutable_baseline = "HEAD"
 # mode = "append_only"
 # kinds = ["runbook"]
 
-# Per-line body-text vocabulary conformance — one block per pattern.
-# Captures named in `enums` must hold a value from the declared
-# allowed set; non-matching lines are silently ignored (this is a
-# *conformance* rule, not a *presence* rule). Violations carry
-# `rule_id = "body_line/<name>"`. Names must be unique; `Config::load`
-# rejects duplicates so violation ids stay distinguishable.
-#
-# [[rules.body_line]]
-# name = "decision-log"
-# pattern = '''^- \*\*(?P<gate>[a-z-]+)\*\*'''
-# enums.gate = ["scope", "design", "rollout", "ship"]
-# # `kinds` narrows which docs the rule scans. Empty = every kind;
-# # every listed kind must be in `kinds.allowed`.
-# # kinds = ["guide"]
-
 # A rule the project judges with a program of its own, one block per
 # program. `check`, `query issues` and, at error severity, every write
 # hand it the documents of `kinds` as JSON on stdin and read its findings
@@ -251,39 +222,10 @@ immutable_baseline = "HEAD"
 # kinds = ["adr"]
 # # severity = "warning"   # default "error"
 
-# Body-text marker extraction — surfaced by `nodex query annotations`.
-# Pre-graph identifiers (TODO topics, promotion candidates, open
-# research questions) that intentionally do not resolve to a node —
-# use `[[parser.link_patterns]]` for markers that *should* resolve to
-# graph edges. A block can also carry ids a rule compares without
-# resolving them, as `superseded-ok` below does. `Config::load` requires
-# `key` to be one of the pattern's named captures and `kinds` entries to
-# be in `kinds.allowed`.
-#
-# [[annotations]]
-# name = "promotes"
-# pattern = '''\[PROMOTES:\s*(?P<id>[\w-]+)\]'''
-# key = "id"
-# # kinds = ["guide"]
-#
-# The marker `detection.superseded_reference_ok_annotation` reads: its key is
-# a target's id and a reason must follow it. Annotations read inline code, so
-# the pattern takes a marker only from a line that starts with `<!--`, the
-# way a comment the rendered page hides is written; the syntax shown as a
-# code span or as escaped text declares nothing:
-# <!-- superseded-ok: adr-0001 the figures are its own -->
-# [[annotations]]
-# name = "superseded-ok"
-# pattern = '''^\s*<!--\s*superseded-ok:\s*(?P<target>[\w-]+)\s+\w'''
-# key = "target"
-
 # [parser]
 # # Which link targets count as documents. Entries carry the leading dot.
 # extensions = [".md"]
-# # `[[wikilink]]` body syntax, off by default. With it on, a
-# # `[[...]]`-shaped annotation marker is parsed as a wikilink too and
-# # surfaces as an unresolved edge — use a non-bracket marker syntax if
-# # you want annotations only.
+# # `[[wikilink]]` body syntax, off by default.
 # wikilink_enabled = false
 #
 # # Extraction for a corpus that cites in its own syntax. Exactly one
@@ -312,10 +254,6 @@ orphan_grace_days = 14
 # index, a decision log. `superseded_reference` does not ask them to
 # repoint those citations. Every entry must also appear in `kinds.allowed`.
 # superseded_reference_ok_kinds = ["readme"]
-# One document can say the same of what its body cites of one target: a
-# marker of the named annotations block, keyed by the target's id, takes those
-# citations out of the question. The block must be declared.
-# superseded_reference_ok_annotation = "superseded-ok"
 
 # Git-aware drift signal (opt-in). When set, `check` and `query issues`
 # look at how many commits touched a node's referenced files since its
@@ -346,14 +284,11 @@ orphan_grace_days = 14
 # normalized root-relative candidates for a document reference, so
 # `../docs/x.md` written from `designs/a.md` matches `docs/**`. It is
 # refused at load on `escapes_source` / `absolute`, which are refused
-# before anything is looked up. `source_protection` selects protected,
-# unprotected or unknown sources; omitted matches every state. Protection
-# follows the evaluated locks and does not establish historical validity.
-# `source_kinds` and `source_statuses` select the kind and status of the
-# document holding the reference, so a settled record can keep a citation
-# a living document may not. `history` (on `missing` / `id_not_found`)
-# tells a removed document from a name no document carried, and needs the
-# whole git history.
+# before anything is looked up. `source_kinds` and `source_statuses` select
+# the kind and status of the document holding the reference, so a settled
+# record can keep a citation a living document may not. `history` (on
+# `missing` / `id_not_found`) tells a removed document from a name no
+# document carried, and needs the whole git history.
 #
 # A row the earlier rows already claim is refused at load — first match
 # wins, so it could never fire, and an error row that never fires

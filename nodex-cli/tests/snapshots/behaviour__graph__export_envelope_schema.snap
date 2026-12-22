@@ -99,7 +99,6 @@ exit: 0
                       "baseline_inert",
                       "binary_compat",
                       "cache",
-                      "document_evicted",
                       "file_skipped",
                       "gate_suppression",
                       "history_rebound",
@@ -250,38 +249,14 @@ exit: 0
             },
             "type": "array"
           },
-          "annotations": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "body_line_matches": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          },
           "cached": {
             "description": "Number of files served from the per-content-hash cache\ninstead of re-parsed. `cached + parsed == nodes` for any\nin-scope file set with no read errors.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
           },
-          "conditionally_excluded": {
-            "description": "Project-root-relative paths a `conditional_exclude` rule dropped\nfrom scope. Empty (and omitted from JSON) when no rule fired, so\nthe exclusion is auditable rather than a silent disappearance.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "conditionally_kept": {
-            "description": "Project-root-relative paths a `conditional_exclude` rule matched as a\nderivative and spared, because the same rule also read them as one of\nits terminal parents. `conditionally_excluded` says what a rule\nremoved; without this nothing says what it kept back, and the kept one\nis the surprising half — a directory where one record's sub-artifact\nstays while its live neighbours' leave is a `parent_glob` that reaches\nthe derivatives. Empty (and omitted) when no rule spared anything.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "dangling_paths": {
-            "description": "Paths the walk reached and could not read as a file or descend as a\ndirectory — a symlink whose target is absent, or a socket / FIFO /\ndevice node. What such an entry would have held is unknowable, so this\nis every one the walk did not keep away from rather than only those\nmatching the document globs. The build yielded nothing there, so no\nrule judged anything; reported for the same reason\n`conditionally_excluded` is, and empty (omitted) when every entry the\nwalk reached could be read or descended.",
+            "description": "Paths the walk reached and could not read as a file or descend as a\ndirectory — a symlink whose target is absent, or a socket / FIFO /\ndevice node. What such an entry would have held is unknowable, so this\nis every one the walk did not keep away from rather than only those\nmatching the document globs. The build yielded nothing there, so no\nrule judged anything. Empty (omitted) when every entry the walk reached\ncould be read or descended.",
             "items": {
               "type": "string"
             },
@@ -322,7 +297,7 @@ exit: 0
             "type": "integer"
           },
           "unfollowed_paths": {
-            "description": "Directory symlinks the walk did not descend, because\n`scope.follow_symlinks` is off. Nothing below them is graphed, so the\nboundary is stated instead of left to be discovered — reported for the\nsame reason `conditionally_excluded` is. Like `dangling_paths`, this is\nevery link the walk reached. Subtrees unreachable by include prefixes\nor wholly excluded by a `/**` rule are not visited, just as pruned and\nhidden directories are not visited. File-only exclusions do not stop\ndescent and do not suppress this accounting.",
+            "description": "Directory symlinks the walk did not descend, because\n`scope.follow_symlinks` is off. Nothing below them is graphed, so the\nboundary is stated instead of left to be discovered. Like\n`dangling_paths`, this is every link the walk reached. Subtrees unreachable by include prefixes\nor wholly excluded by a `/**` rule are not visited, just as pruned and\nhidden directories are not visited. File-only exclusions do not stop\ndescent and do not suppress this accounting.",
             "items": {
               "type": "string"
             },
@@ -332,8 +307,6 @@ exit: 0
         "required": [
           "nodes",
           "edges",
-          "annotations",
-          "body_line_matches",
           "cached",
           "parsed",
           "duration_ms"
@@ -343,26 +316,6 @@ exit: 0
       },
       "check": {
         "$defs": {
-          "AppendRefusal": {
-            "description": "Why an `append_only` body lock refused an edit — each names a different\nthing to undo.",
-            "oneOf": [
-              {
-                "const": "rewritten",
-                "description": "A committed line changed or went missing: the previous body is no\nlonger a prefix of the new one.",
-                "type": "string"
-              },
-              {
-                "const": "outside_section",
-                "description": "A non-blank appended line falls outside the `append_section` that\nends the body.",
-                "type": "string"
-              },
-              {
-                "const": "redefines_reference",
-                "description": "An appended line belongs to a link reference definition that a\nreference on a committed line resolves to, so the committed line\nreads differently.",
-                "type": "string"
-              }
-            ]
-          },
           "BodyImmutableMode": {
             "description": "How a terminal document's body is locked.",
             "oneOf": [
@@ -413,7 +366,7 @@ exit: 0
             "oneOf": [
               {
                 "const": "terminal",
-                "description": "The lock engages once the document's *before-snapshot* status is\nterminal — `statuses.terminal`, the same word `conditional_exclude`,\nthe lifecycle seam read.",
+                "description": "The lock engages once the document's *before-snapshot* status is\nterminal — `statuses.terminal`, the same word the\nlifecycle seam reads.",
                 "type": "string"
               },
               {
@@ -423,7 +376,7 @@ exit: 0
               },
               {
                 "const": "status",
-                "description": "The lock engages once the before-snapshot status is one the block\nnames in its own `statuses` — the acceptance boundary, for a record\nthat is editable while it is a draft and fixed once the project has\nadopted it.\n\nDistinct from [`Self::Terminal`] in where the set comes from, which\nis what makes it worth spelling separately: `terminal` names a\nsymbol that moves with the project's taxonomy, in step with\n`conditional_exclude`, the lifecycle seam, while\nthis set is the block's own and moves only when the block does. A\nblock arming at `active` cannot say so as `terminal` without\ndeclaring `active` terminal to all of them.",
+                "description": "The lock engages once the before-snapshot status is one the block\nnames in its own `statuses` — the acceptance boundary, for a record\nthat is editable while it is a draft and fixed once the project has\nadopted it.\n\nDistinct from [`Self::Terminal`] in where the set comes from, which\nis what makes it worth spelling separately: `terminal` names a\nsymbol that moves with the project's taxonomy, in step with\nthe lifecycle seam, while this set is the block's own and moves only when the block does. A\nblock arming at `active` cannot say so as `terminal` without\ndeclaring `active` terminal to all of them.",
                 "type": "string"
               }
             ]
@@ -699,7 +652,7 @@ exit: 0
               },
               {
                 "const": "excluded_from_scope",
-                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope — most commonly removed by\n`[[scope.conditional_exclude]]` on a terminal-status parent.",
+                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
                 "type": "string"
               },
               {
@@ -1190,42 +1143,6 @@ exit: 0
                 "type": "object"
               },
               {
-                "description": "A captured body-line token is outside its declared enum.",
-                "properties": {
-                  "allowed": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "capture": {
-                    "type": "string"
-                  },
-                  "line": {
-                    "description": "Evidence: inserting a paragraph above shifts it while the line\nthat carries the offending token is untouched.",
-                    "format": "uint",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "type": {
-                    "const": "body_line",
-                    "type": "string"
-                  },
-                  "value": {
-                    "description": "Evidence, like every other offending value: the capture is the\nsubject, and a line's token is what it currently says.",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "type",
-                  "line",
-                  "capture",
-                  "value",
-                  "allowed"
-                ],
-                "type": "object"
-              },
-              {
                 "description": "A finding an external rule's program reported. `data` is what the\nprogram says the finding is, the whole of its identity beside the\nrule and the document; `message` and `line` only describe it, so a\nfinding whose wording or position moved is the same finding.",
                 "properties": {
                   "data": {
@@ -1409,13 +1326,6 @@ exit: 0
                       "null"
                     ]
                   },
-                  "append_section": {
-                    "description": "The heading of the section `append_only` growth is confined to,\nas configured.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
                   "before_lines": {
                     "description": "Evidence: how much of the locked body moved, where the finding\nis that it moved at all.",
                     "format": "uint",
@@ -1447,17 +1357,6 @@ exit: 0
                   },
                   "mode": {
                     "$ref": "#/$defs/BodyImmutableMode"
-                  },
-                  "refusal": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/AppendRefusal"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "Why `append_only` refused the edit; absent under `frozen`."
                   },
                   "trigger": {
                     "$ref": "#/$defs/ImmutableTrigger"
@@ -1750,33 +1649,6 @@ exit: 0
       },
       "diff": {
         "$defs": {
-          "Annotation": {
-            "description": "One annotation resolved against the project graph. The grouping\nkey, plus the source node id and the matched body location.",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "line": {
-                "description": "1-based file line.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "name": {
-                "type": "string"
-              },
-              "source": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "source",
-              "name",
-              "key",
-              "line"
-            ],
-            "type": "object"
-          },
           "EdgeRef": {
             "description": "A flat view of an [`Edge`] suitable for diff output. We re-emit the\ntarget shape verbatim so downstream readers see exactly the same\n`{ type, id }` / `{ type, raw, cause }` shape as in `graph.json`.",
             "properties": {
@@ -1948,7 +1820,7 @@ exit: 0
               },
               {
                 "const": "excluded_from_scope",
-                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope — most commonly removed by\n`[[scope.conditional_exclude]]` on a terminal-status parent.",
+                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
                 "type": "string"
               },
               {
@@ -1967,13 +1839,6 @@ exit: 0
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "A structural delta between graph A (the \"before\" snapshot) and\ngraph B (the \"after\" snapshot).",
         "properties": {
-          "added_annotations": {
-            "description": "Body-text annotations that appear in `after` but not `before`.\nIdentity = `(name, key, source)` and the marker's line within the\nbody — a marker moved inside the body (same pattern + key,\ndifferent line) shows as removed from the old line and added on\nthe new one, which is the honest delta for reviewers, while a\nfrontmatter edit above the body moves none.",
-            "items": {
-              "$ref": "#/$defs/Annotation"
-            },
-            "type": "array"
-          },
           "added_edges": {
             "items": {
               "$ref": "#/$defs/EdgeRef"
@@ -1996,12 +1861,6 @@ exit: 0
             "description": "Documents present in both snapshots under a different path — a\nmove that kept the record's id. Nothing authored changed, and\nevery path-keyed reading of the document did: which rules'\nglobs select it, what its filename must match, how a relative\nreference from it resolves.",
             "items": {
               "$ref": "#/$defs/PathChange"
-            },
-            "type": "array"
-          },
-          "removed_annotations": {
-            "items": {
-              "$ref": "#/$defs/Annotation"
             },
             "type": "array"
           },
@@ -2031,9 +1890,7 @@ exit: 0
           "removed_edges",
           "status_transitions",
           "field_changes",
-          "path_changes",
-          "added_annotations",
-          "removed_annotations"
+          "path_changes"
         ],
         "title": "GraphDiff",
         "type": "object"
@@ -2162,32 +2019,6 @@ exit: 0
       },
       "export.config": {
         "$defs": {
-          "ConditionalExclude": {
-            "additionalProperties": false,
-            "description": "When a file matching `parent_glob` satisfies `condition` (today the\nonly supported condition is `status_terminal`), the sub-artifacts it\ngoverns — files in the parent's directory subtree that match\n`child_glob` — are dropped from scan scope. The parent itself always\nstays in scope so it still parses into the graph.\n\n`child_glob` is what makes the exclusion precise: only the paths the\nproject declares as derivative are dropped, so an independently-owned\ndocument that merely happens to share the directory (a live decision\nlog beside a superseded spec) is never silently erased. To drop the\nwhole directory the project writes `child_glob = \"**/*\"` and owns\nthat choice explicitly. Every conditionally-excluded path is reported\non the build result, so the exclusion is auditable rather than silent.\n\nThe directory is the unit, not the individual record: one terminal\nparent drops every `child_glob` match in its subtree, including the\nsub-artifacts of parents beside it that are still live. Nothing pairs a\nchild with one parent — a name-based pairing would be a convention the\ncode invented rather than one the project declared, and the two would\ndisagree the first time a project spelled its artifacts differently. A\nproject that needs per-record eviction gives each record its own\ndirectory, where the subtree *is* the record and the rule is exact. A\nflat directory of records is the shape to look at twice: there,\nsuperseding one record evicts the whole directory's sub-artifacts.",
-            "properties": {
-              "child_glob": {
-                "type": "string"
-              },
-              "condition": {
-                "default": "status_terminal",
-                "type": "string"
-              },
-              "may_be_empty": {
-                "default": false,
-                "description": "Says selecting nothing is a state this project expects, and is read by\nthe coverage disclosure alone — a rule declared for records an area\ndoes not hold yet is idle on purpose, and one whose globs are a typo\nis idle by mistake, and only the project can tell them apart. The scan\nnever sees it: `ScopeMembership` names it to leave it out.",
-                "type": "boolean"
-              },
-              "parent_glob": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "parent_glob",
-              "child_glob"
-            ],
-            "type": "object"
-          },
           "FrontmatterRelation": {
             "additionalProperties": false,
             "description": "An ID-valued frontmatter field and the directed relation it authors.",
@@ -2391,13 +2222,6 @@ exit: 0
           "ScopeConfig": {
             "additionalProperties": false,
             "properties": {
-              "conditional_exclude": {
-                "default": [],
-                "items": {
-                  "$ref": "#/$defs/ConditionalExclude"
-                },
-                "type": "array"
-              },
               "exclude": {
                 "default": [],
                 "items": {
@@ -2407,7 +2231,7 @@ exit: 0
               },
               "follow_symlinks": {
                 "default": false,
-                "description": "Whether the walk descends a directory reached through a symlink.\n\nOff by default, as it is for `git`, `ripgrep`, `fd` and `find`. A\nfollowed directory link makes the project's path space a graph rather\nthan a tree: one document becomes reachable under several names, and\nevery rule that keys on a path — `include`, `exclude`, a\n`conditional_exclude` `parent_glob`, an `identity.kind_rules` glob — has\nto be read against a name chosen from among them. Traversal cost stops\nbeing bounded by the tree, too: nested links multiply the paths that\nreach one directory, so a link DAG costs a factor per level rather than\nper link — two links per level measure 0.05s at six levels and 1.4s at\ntwelve, for one document. That is the price of naming every path, and\n`find -L` pays it the same way.\n\nTurn it on for a project whose documents genuinely live behind a link —\na vendored tree linked into `docs/`, say. The scan then admits every\nname a document is reachable under, keeps one document per directory\nentry, and reports it under the smallest admitted name.\n\nA symlink to a *file* is unaffected: those are read wherever they point,\nwhich is the reader-follows half of the write discipline.",
+                "description": "Whether the walk descends a directory reached through a symlink.\n\nOff by default, as it is for `git`, `ripgrep`, `fd` and `find`. A\nfollowed directory link makes the project's path space a graph rather\nthan a tree: one document becomes reachable under several names, and\nevery rule that keys on a path — `include`, `exclude`, an\n`identity.kind_rules` glob — has\nto be read against a name chosen from among them. Traversal cost stops\nbeing bounded by the tree, too: nested links multiply the paths that\nreach one directory, so a link DAG costs a factor per level rather than\nper link — two links per level measure 0.05s at six levels and 1.4s at\ntwelve, for one document. That is the price of naming every path, and\n`find -L` pays it the same way.\n\nTurn it on for a project whose documents genuinely live behind a link —\na vendored tree linked into `docs/`, say. The scan then admits every\nname a document is reachable under, keeps one document per directory\nentry, and reports it under the smallest admitted name.\n\nA symlink to a *file* is unaffected: those are read wherever they point,\nwhich is the reader-follows half of the write discipline.",
                 "type": "boolean"
               },
               "include": {
@@ -2631,14 +2455,14 @@ exit: 0
       },
       "export.envelope-schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "JSON-Schema (draft 2020-12) manifest of every CLI response shape.\n\nExternal consumers (TypeScript lints, IDE plugins, Python hooks)\ncodegen their own types from this manifest instead of hand-mirroring\nthe wire contract — the same one-way-dependency story as\n`export_schema` / `export_enums` / `export_rules`, generalised to\nthe JSON envelope itself.\n\n`envelope` is the generic `{ ok, data, warnings?, error? }` shape\nindependent of any specific command (with `data` as the open\n`Schema` placeholder). `per_command` keys each canonical command\nidentifier (dotted form, e.g. `query.annotations`) to the schema of\nits `data` payload. Multiple commands sharing one shape (e.g. every\n`lifecycle.*` action returning `LifecycleResult`) map to the same\nschema value — the canonical-name map carries the surface mapping\nwithout re-emitting identical schemas.",
+        "description": "JSON-Schema (draft 2020-12) manifest of every CLI response shape.\n\nExternal consumers (TypeScript lints, IDE plugins, Python hooks)\ncodegen their own types from this manifest instead of hand-mirroring\nthe wire contract — the same one-way-dependency story as\n`export_schema` / `export_enums` / `export_rules`, generalised to\nthe JSON envelope itself.\n\n`envelope` is the generic `{ ok, data, warnings?, error? }` shape\nindependent of any specific command (with `data` as the open\n`Schema` placeholder). `per_command` keys each canonical command\nidentifier (dotted form, e.g. `query.nodes`) to the schema of\nits `data` payload. Multiple commands sharing one shape (e.g. every\n`lifecycle.*` action returning `LifecycleResult`) map to the same\nschema value — the canonical-name map carries the surface mapping\nwithout re-emitting identical schemas.",
         "properties": {
           "envelope": {
             "description": "JSON Schema of the generic envelope wrapping every command's\nresponse. `data` is left open (`{}`) — the per-command schemas\nbelow specify the concrete shape."
           },
           "per_command": {
             "additionalProperties": true,
-            "description": "`canonical_command_name -> JSON Schema of the `data` payload`.\nCanonical names use dot-separated form\n(`query.annotations`, `lifecycle.supersede`, `export.rules`, …).",
+            "description": "`canonical_command_name -> JSON Schema of the `data` payload`.\nCanonical names use dot-separated form\n(`query.nodes`, `lifecycle.supersede`, `export.rules`, …).",
             "type": "object"
           },
           "version": {
@@ -2697,7 +2521,7 @@ exit: 0
             "type": "object"
           },
           "RuleSource": {
-            "description": "Provenance of a [`Rule`] — distinguishes nodex-shipped built-ins\nfrom rules instantiated per `[[rules.body_line]]` (or future\nper-block) config block. Consumers of `nodex export rules` use\nthis to render UIs that say \"this rule disappears if the config\nblock is removed\".",
+            "description": "Provenance of a [`Rule`] — distinguishes nodex-shipped built-ins\nfrom rules a config block declares. Consumers of `nodex export rules` use\nthis to render UIs that say \"this rule disappears if the config\nblock is removed\".",
             "oneOf": [
               {
                 "const": "builtin",
@@ -2706,7 +2530,7 @@ exit: 0
               },
               {
                 "const": "config",
-                "description": "One rule per config block (`body_line/<name>`). Removing the\nblock removes the rule from the registry.",
+                "description": "One rule per config block (`external/<name>`). Removing the\nblock removes the rule from the registry.",
                 "type": "string"
               }
             ]
@@ -2921,33 +2745,6 @@ exit: 0
       },
       "impact": {
         "$defs": {
-          "Annotation": {
-            "description": "One annotation resolved against the project graph. The grouping\nkey, plus the source node id and the matched body location.",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "line": {
-                "description": "1-based file line.",
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "name": {
-                "type": "string"
-              },
-              "source": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "source",
-              "name",
-              "key",
-              "line"
-            ],
-            "type": "object"
-          },
           "ChangeKind": {
             "description": "How a node changed between the two snapshots, as far as impact goes.",
             "oneOf": [
@@ -3055,13 +2852,6 @@ exit: 0
           "GraphDiff": {
             "description": "A structural delta between graph A (the \"before\" snapshot) and\ngraph B (the \"after\" snapshot).",
             "properties": {
-              "added_annotations": {
-                "description": "Body-text annotations that appear in `after` but not `before`.\nIdentity = `(name, key, source)` and the marker's line within the\nbody — a marker moved inside the body (same pattern + key,\ndifferent line) shows as removed from the old line and added on\nthe new one, which is the honest delta for reviewers, while a\nfrontmatter edit above the body moves none.",
-                "items": {
-                  "$ref": "#/$defs/Annotation"
-                },
-                "type": "array"
-              },
               "added_edges": {
                 "items": {
                   "$ref": "#/$defs/EdgeRef"
@@ -3084,12 +2874,6 @@ exit: 0
                 "description": "Documents present in both snapshots under a different path — a\nmove that kept the record's id. Nothing authored changed, and\nevery path-keyed reading of the document did: which rules'\nglobs select it, what its filename must match, how a relative\nreference from it resolves.",
                 "items": {
                   "$ref": "#/$defs/PathChange"
-                },
-                "type": "array"
-              },
-              "removed_annotations": {
-                "items": {
-                  "$ref": "#/$defs/Annotation"
                 },
                 "type": "array"
               },
@@ -3119,9 +2903,7 @@ exit: 0
               "removed_edges",
               "status_transitions",
               "field_changes",
-              "path_changes",
-              "added_annotations",
-              "removed_annotations"
+              "path_changes"
             ],
             "type": "object"
           },
@@ -3278,7 +3060,7 @@ exit: 0
               },
               {
                 "const": "excluded_from_scope",
-                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope — most commonly removed by\n`[[scope.conditional_exclude]]` on a terminal-status parent.",
+                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
                 "type": "string"
               },
               {
@@ -3487,108 +3269,6 @@ exit: 0
           "applied"
         ],
         "title": "MigrateResult",
-        "type": "object"
-      },
-      "query.annotations": {
-        "$defs": {
-          "AnnotationEntry": {
-            "description": "One grouping key inside a pattern: how many times it was captured,\nand where each occurrence lives.",
-            "properties": {
-              "count": {
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "key": {
-                "type": "string"
-              },
-              "sources": {
-                "items": {
-                  "$ref": "#/$defs/AnnotationSourceRef"
-                },
-                "type": "array"
-              }
-            },
-            "required": [
-              "key",
-              "count",
-              "sources"
-            ],
-            "type": "object"
-          },
-          "AnnotationGroup": {
-            "description": "Every marker for one `[[annotations]]` pattern, grouped by the\ncaptured key. Patterns whose extraction yielded no entries are\nomitted from the result entirely.",
-            "properties": {
-              "entries": {
-                "items": {
-                  "$ref": "#/$defs/AnnotationEntry"
-                },
-                "type": "array"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "name",
-              "entries"
-            ],
-            "type": "object"
-          },
-          "AnnotationSourceRef": {
-            "description": "One occurrence of a marker. `path` is the forward-slashed source\npath so callers can render it without re-derivation; `frontmatter`\ncarries the source node's frontmatter fields the caller asked for\n(only populated when `find_annotations` is called with a non-empty\nfield list). Omitted from JSON when no field was requested.",
-            "properties": {
-              "frontmatter": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "line": {
-                "format": "uint",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "path": {
-                "type": "string"
-              },
-              "source": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "source",
-              "path",
-              "line"
-            ],
-            "type": "object"
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/AnnotationGroup"
-            },
-            "type": "array"
-          },
-          "returned": {
-            "format": "uint",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "total": {
-            "format": "uint",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total"
-        ],
-        "title": "ItemsEnvelopeShape",
         "type": "object"
       },
       "query.backlinks": {
@@ -4006,7 +3686,7 @@ exit: 0
               },
               {
                 "const": "excluded_from_scope",
-                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope — most commonly removed by\n`[[scope.conditional_exclude]]` on a terminal-status parent.",
+                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
                 "type": "string"
               },
               {
@@ -4060,26 +3740,6 @@ exit: 0
       },
       "query.issues": {
         "$defs": {
-          "AppendRefusal": {
-            "description": "Why an `append_only` body lock refused an edit — each names a different\nthing to undo.",
-            "oneOf": [
-              {
-                "const": "rewritten",
-                "description": "A committed line changed or went missing: the previous body is no\nlonger a prefix of the new one.",
-                "type": "string"
-              },
-              {
-                "const": "outside_section",
-                "description": "A non-blank appended line falls outside the `append_section` that\nends the body.",
-                "type": "string"
-              },
-              {
-                "const": "redefines_reference",
-                "description": "An appended line belongs to a link reference definition that a\nreference on a committed line resolves to, so the committed line\nreads differently.",
-                "type": "string"
-              }
-            ]
-          },
           "BodyImmutableMode": {
             "description": "How a terminal document's body is locked.",
             "oneOf": [
@@ -4130,7 +3790,7 @@ exit: 0
             "oneOf": [
               {
                 "const": "terminal",
-                "description": "The lock engages once the document's *before-snapshot* status is\nterminal — `statuses.terminal`, the same word `conditional_exclude`,\nthe lifecycle seam read.",
+                "description": "The lock engages once the document's *before-snapshot* status is\nterminal — `statuses.terminal`, the same word the\nlifecycle seam reads.",
                 "type": "string"
               },
               {
@@ -4140,7 +3800,7 @@ exit: 0
               },
               {
                 "const": "status",
-                "description": "The lock engages once the before-snapshot status is one the block\nnames in its own `statuses` — the acceptance boundary, for a record\nthat is editable while it is a draft and fixed once the project has\nadopted it.\n\nDistinct from [`Self::Terminal`] in where the set comes from, which\nis what makes it worth spelling separately: `terminal` names a\nsymbol that moves with the project's taxonomy, in step with\n`conditional_exclude`, the lifecycle seam, while\nthis set is the block's own and moves only when the block does. A\nblock arming at `active` cannot say so as `terminal` without\ndeclaring `active` terminal to all of them.",
+                "description": "The lock engages once the before-snapshot status is one the block\nnames in its own `statuses` — the acceptance boundary, for a record\nthat is editable while it is a draft and fixed once the project has\nadopted it.\n\nDistinct from [`Self::Terminal`] in where the set comes from, which\nis what makes it worth spelling separately: `terminal` names a\nsymbol that moves with the project's taxonomy, in step with\nthe lifecycle seam, while this set is the block's own and moves only when the block does. A\nblock arming at `active` cannot say so as `terminal` without\ndeclaring `active` terminal to all of them.",
                 "type": "string"
               }
             ]
@@ -4471,7 +4131,7 @@ exit: 0
               },
               {
                 "const": "excluded_from_scope",
-                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope — most commonly removed by\n`[[scope.conditional_exclude]]` on a terminal-status parent.",
+                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
                 "type": "string"
               },
               {
@@ -5065,42 +4725,6 @@ exit: 0
                 "type": "object"
               },
               {
-                "description": "A captured body-line token is outside its declared enum.",
-                "properties": {
-                  "allowed": {
-                    "items": {
-                      "type": "string"
-                    },
-                    "type": "array"
-                  },
-                  "capture": {
-                    "type": "string"
-                  },
-                  "line": {
-                    "description": "Evidence: inserting a paragraph above shifts it while the line\nthat carries the offending token is untouched.",
-                    "format": "uint",
-                    "minimum": 0,
-                    "type": "integer"
-                  },
-                  "type": {
-                    "const": "body_line",
-                    "type": "string"
-                  },
-                  "value": {
-                    "description": "Evidence, like every other offending value: the capture is the\nsubject, and a line's token is what it currently says.",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "type",
-                  "line",
-                  "capture",
-                  "value",
-                  "allowed"
-                ],
-                "type": "object"
-              },
-              {
                 "description": "A finding an external rule's program reported. `data` is what the\nprogram says the finding is, the whole of its identity beside the\nrule and the document; `message` and `line` only describe it, so a\nfinding whose wording or position moved is the same finding.",
                 "properties": {
                   "data": {
@@ -5284,13 +4908,6 @@ exit: 0
                       "null"
                     ]
                   },
-                  "append_section": {
-                    "description": "The heading of the section `append_only` growth is confined to,\nas configured.",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
                   "before_lines": {
                     "description": "Evidence: how much of the locked body moved, where the finding\nis that it moved at all.",
                     "format": "uint",
@@ -5322,17 +4939,6 @@ exit: 0
                   },
                   "mode": {
                     "$ref": "#/$defs/BodyImmutableMode"
-                  },
-                  "refusal": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/$defs/AppendRefusal"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "description": "Why `append_only` refused the edit; absent under `frozen`."
                   },
                   "trigger": {
                     "$ref": "#/$defs/ImmutableTrigger"

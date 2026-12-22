@@ -296,7 +296,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -309,14 +308,7 @@ mod tests {
         for n in nodes {
             map.insert(n.id.clone(), n);
         }
-        Graph::new(
-            map,
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        )
+        Graph::new(map, vec![], vec![], crate::model::GraphMeta::default())
     }
 
     fn block(name: &str, fields: Vec<&str>) -> FrontmatterImmutableRuleConfig {
@@ -345,8 +337,6 @@ mod tests {
             removed_edges: vec![],
             status_transitions: vec![],
             path_changes: vec![],
-            added_annotations: vec![],
-            removed_annotations: vec![],
             field_changes: changes,
             body_changes: vec![],
         }
@@ -501,8 +491,6 @@ mod tests {
             added_edges: vec![],
             removed_edges: vec![],
             status_transitions,
-            added_annotations: vec![],
-            removed_annotations: vec![],
             field_changes,
             path_changes: vec![],
             body_changes: vec![],

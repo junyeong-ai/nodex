@@ -66,14 +66,14 @@ name comes from `--class-name`, because listing schemas share a generic
 
 ```bash
 nodex export envelope-schema > _generated/nodex_envelope_schema.json
-jq '.data.per_command["query.annotations"]' \
+jq '.data.per_command["query.nodes"]' \
     _generated/nodex_envelope_schema.json \
-    > _generated/query_annotations.schema.json
+    > _generated/query_nodes.schema.json
 uv run datamodel-codegen \
-    --input _generated/query_annotations.schema.json \
+    --input _generated/query_nodes.schema.json \
     --input-file-type jsonschema \
-    --class-name QueryAnnotationsData \
-    --output _generated/query_annotations.py \
+    --class-name QueryNodesData \
+    --output _generated/query_nodes.py \
     --output-model-type pydantic_v2.BaseModel
 ```
 
@@ -84,41 +84,39 @@ payload with the generated model:
 
 ```python
 import json, subprocess
-from _generated.query_annotations import QueryAnnotationsData
+from _generated.query_nodes import QueryNodesData
 
 proc = subprocess.run(
-    ["nodex", "query", "annotations", "--with-frontmatter", "created,tags"],
+    ["nodex", "query", "nodes", "--fields", "id,path,created,priority"],
     capture_output=True, text=True,
 )
 envelope = json.loads(proc.stdout)
 if not envelope["ok"]:
     raise RuntimeError(envelope["error"]["code"])
-data = QueryAnnotationsData.model_validate(envelope["data"])
-for group in data.items:
-    for entry in group.entries:
-        for source in entry.sources:
-            # Built-in fields are typed.
-            print(source.source, source.line)
-            # Project-declared frontmatter stays a dict — the schema
-            # cannot know per-project keys (e.g. `priority`, `owner`).
-            created = source.frontmatter.get("created")
+data = QueryNodesData.model_validate(envelope["data"])
+for node in data.items:
+    # Built-in fields are typed.
+    print(node.id, node.path)
+    # Every other field stays a dict: the schema cannot know per-project
+    # keys such as `priority`.
+    priority = (node.attrs or {}).get("priority")
 ```
 
 ### Drift gate (CI step)
 
 ```bash
 nodex export envelope-schema > _generated/nodex_envelope_schema.json.new
-jq '.data.per_command["query.annotations"]' \
+jq '.data.per_command["query.nodes"]' \
     _generated/nodex_envelope_schema.json.new \
-    > _generated/query_annotations.schema.json.new
+    > _generated/query_nodes.schema.json.new
 uv run datamodel-codegen \
-    --input _generated/query_annotations.schema.json.new \
+    --input _generated/query_nodes.schema.json.new \
     --input-file-type jsonschema \
-    --class-name QueryAnnotationsData \
-    --output _generated/query_annotations.py.new \
+    --class-name QueryNodesData \
+    --output _generated/query_nodes.py.new \
     --output-model-type pydantic_v2.BaseModel
 diff -q _generated/nodex_envelope_schema.json{,.new} \
-    && diff -q _generated/query_annotations.py{,.new}
+    && diff -q _generated/query_nodes.py{,.new}
 ```
 
 Failure = the installed nodex is not the one the committed files were
@@ -278,5 +276,5 @@ before any envelope hits the consumer, so the codegen-generated
 client never sees output it wasn't generated for.
 
 ```bash
-nodex --check-version ">=0.69, <0.70" query annotations ...
+nodex --check-version ">=0.69, <0.70" query nodes ...
 ```

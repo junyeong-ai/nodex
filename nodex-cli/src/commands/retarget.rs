@@ -322,7 +322,6 @@ pub fn run(
     // The graph the rewrite was planned against carries what the walk could
     // not read: a reference behind a boundary is one this run did not repoint.
     warnings.extend(outcome.warnings.iter().cloned());
-    warnings.extend(introduced.advisories());
     warnings.extend(
         skipped
             .into_iter()

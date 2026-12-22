@@ -560,39 +560,6 @@ exit: 0
       {
         "flags": [
           {
-            "long": "name",
-            "repeatable": false,
-            "required": false,
-            "takes_value": true
-          },
-          {
-            "long": "with-frontmatter",
-            "repeatable": true,
-            "required": false,
-            "takes_value": true
-          },
-          {
-            "long": "min-count",
-            "repeatable": false,
-            "required": false,
-            "takes_value": true
-          },
-          {
-            "long": "allow-stale",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
-          }
-        ],
-        "path": [
-          "query",
-          "annotations"
-        ],
-        "schema": "query.annotations"
-      },
-      {
-        "flags": [
-          {
             "long": "depth",
             "repeatable": false,
             "required": false,

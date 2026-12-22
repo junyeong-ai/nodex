@@ -15,10 +15,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::model::{
-    Annotation, BodyLineMatch, Graph, GraphMeta, Node, ParseFailure, RawAnnotation,
-    RawBodyLineMatch, RawEdge,
-};
+use crate::model::{Graph, GraphMeta, Node, ParseFailure, RawEdge};
 use crate::parser::{self, ParsedDocument};
 use crate::warning::{Warning, WarningCode};
 use scanner::Proposed;
@@ -48,16 +45,6 @@ pub struct BuildOutcome {
     pub graph: Graph,
     pub stats: BuildStats,
     pub warnings: Vec<Warning>,
-    /// Project-root-relative paths a `conditional_exclude` rule dropped
-    /// from scope, so the exclusion is reported rather than silent.
-    pub conditionally_excluded: Vec<String>,
-    /// Project-root-relative paths a `conditional_exclude` rule spared because
-    /// the same rule read them as one of its terminal parents. The half
-    /// `conditionally_excluded` cannot carry: a directory where one record's
-    /// sub-artifact stays while its live neighbours' leave is the shape a
-    /// `parent_glob` reaching the derivatives produces, and what stayed is the
-    /// surprising half. Reported for the same reason the drops are.
-    pub conditionally_kept: Vec<String>,
     /// Project-root-relative paths the walk reached and could not read as a
     /// file or descend as a directory — a symlink with no target, or a socket
     /// / FIFO / device node. Whether such an entry would have been a document
@@ -163,22 +150,10 @@ pub struct AliasedPath {
     pub named: String,
 }
 
-/// One cache hit, materialised into the per-doc tuple the build loop
-/// passes around. Named so the type appears in error messages and
-/// keeps clippy happy without a leading positional `Vec<(...)>` blob.
-type CachedEntry = (
-    Node,
-    Vec<RawEdge>,
-    Vec<RawAnnotation>,
-    Vec<RawBodyLineMatch>,
-);
-
 #[derive(Debug, Clone, serde::Serialize, JsonSchema)]
 pub struct BuildStats {
     pub nodes: usize,
     pub edges: usize,
-    pub annotations: usize,
-    pub body_line_matches: usize,
     pub cached: usize,
     pub parsed: usize,
 }
@@ -265,12 +240,9 @@ pub fn build_of_ref(
 
 /// Hash of the graph-shaping config surface, recorded as
 /// [`GraphMeta::config_hash`] on every built snapshot: SHA-256 over the
-/// binary version, the two compiler-enforced projections that determine
+/// binary version and the two compiler-enforced projections that determine
 /// graph content — [`parser::ParseConfig`] (parse surface) and
-/// [`scanner::ScanConfig`] (membership surface) — and the `kinds` filters
-/// applied where annotations and body-line matches are materialised. A filter
-/// applied there is added here by hand: left out, a snapshot built under the
-/// old one reads as current. Config that only
+/// [`scanner::ScanConfig`] (membership surface). Config that only
 /// steers validation or query ranking never perturbs it, so retuning
 /// `similarity` / `detection` / `schema` can never flag a
 /// snapshot stale. The version salt mirrors the cache policy: a binary
@@ -281,24 +253,11 @@ pub fn graph_config_hash(config: &Config) -> String {
         nodex: &'static str,
         parse: parser::ParseConfig<'a>,
         scan: scanner::ScanConfig<'a>,
-        annotation_kinds: Vec<(&'a str, &'a [String])>,
-        body_line_kinds: Vec<(&'a str, &'a [String])>,
     }
     let canonical = serde_json::to_string(&Keyed {
         nodex: env!("CARGO_PKG_VERSION"),
         parse: parser::ParseConfig::new(config),
         scan: scanner::ScanConfig::new(config),
-        annotation_kinds: config
-            .annotations
-            .iter()
-            .map(|a| (a.name.as_str(), a.kinds.as_slice()))
-            .collect(),
-        body_line_kinds: config
-            .rules
-            .body_line
-            .iter()
-            .map(|b| (b.name.as_str(), b.kinds.as_slice()))
-            .collect(),
     })
     .expect("config projections are serialisable");
     crate::hash::sha256_hex(&canonical)
@@ -354,18 +313,16 @@ fn build_inner(
 
     // 1. Scan scope. The scan is the single scope authority: overlay
     // paths participate exactly as if their proposed bytes were on
-    // disk (membership, conditional excludes), so an overlay graph and
+    // disk, so an overlay graph and
     // the real post-write build can never disagree about scope.
     let scan = match mode {
         BuildMode::Ref { checkout, .. } => scanner::scan_ref(root, checkout, config)?,
         _ => scanner::scan_scope_with_overlay(root, config, overlay)?,
     };
     let empty_scan = scanner::coverage_warning(&scan, "graph");
-    let selected: Vec<PathBuf> = scan.selected().map(Path::to_path_buf).collect();
+    let selected = scan.paths.clone();
     let scanner::ScopeScan {
         paths,
-        conditionally_excluded,
-        conditionally_kept,
         dangling,
         unfollowed,
         unfollowed_in_scope,
@@ -385,7 +342,7 @@ fn build_inner(
     // The cache key is derived from the parse-affecting config surface
     // (`ParseConfig`) plus the binary version — see `ParseConfig::cache_key`.
     // Whitespace/comment edits never perturb it; semantic changes
-    // (id_rules reordering, a new annotation pattern) always do.
+    // (id_rules reordering, a new link pattern) always do.
     let cache_path = root.join(&config.output.dir).join("cache.json");
     let mut parse_config = parser::ParseConfig::new(config);
     let config_hash = parse_config.cache_key();
@@ -528,8 +485,6 @@ fn build_inner(
             &contents,
             &parse_failures,
             &selected,
-            &conditionally_excluded,
-            &conditionally_kept,
             &dangling,
             &escaping,
             &unfollowed,
@@ -555,17 +510,12 @@ fn build_inner(
     let mut parsed_count = 0usize;
 
     // Separate into cached hits and cache misses
-    let mut cached_results: Vec<CachedEntry> = Vec::new();
+    let mut cached_results: Vec<(Node, Vec<RawEdge>)> = Vec::new();
     let mut to_parse: Vec<(std::path::PathBuf, String)> = Vec::new();
 
     for (rel_path, content, digest) in &file_contents {
         if let Some(entry) = cache.get_by_hash(rel_path, digest) {
-            cached_results.push((
-                entry.node.clone(),
-                entry.raw_edges.clone(),
-                entry.raw_annotations.clone(),
-                entry.raw_body_line_matches.clone(),
-            ));
+            cached_results.push((entry.node.clone(), entry.raw_edges.clone()));
             cached_count += 1;
         } else {
             to_parse.push((rel_path.clone(), content.clone()));
@@ -588,15 +538,11 @@ fn build_inner(
 
     let mut all_nodes: Vec<(String, Node)> = Vec::new();
     let mut all_raw_edges: Vec<(String, std::path::PathBuf, Vec<RawEdge>)> = Vec::new();
-    let mut all_raw_annotations: Vec<(String, PathBuf, Vec<RawAnnotation>)> = Vec::new();
-    let mut all_raw_body_line_matches: Vec<(String, PathBuf, Vec<RawBodyLineMatch>)> = Vec::new();
 
     // Collect cached results
-    for (node, raw_edges, raw_annotations, raw_body_line_matches) in cached_results {
+    for (node, raw_edges) in cached_results {
         let id = node.id.clone();
         let path = node.path.clone();
-        all_raw_annotations.push((id.clone(), path.clone(), raw_annotations));
-        all_raw_body_line_matches.push((id.clone(), path.clone(), raw_body_line_matches));
         all_raw_edges.push((id.clone(), path, raw_edges));
         all_nodes.push((id, node));
     }
@@ -616,22 +562,9 @@ fn build_inner(
         match result {
             Ok(doc) => {
                 parsed_count += 1;
-                cache.insert(
-                    rel_path,
-                    &content,
-                    doc.node.clone(),
-                    &doc.raw_edges,
-                    &doc.raw_annotations,
-                    &doc.raw_body_line_matches,
-                );
+                cache.insert(rel_path, &content, doc.node.clone(), &doc.raw_edges);
                 let id = doc.node.id.clone();
                 let path = doc.node.path.clone();
-                all_raw_annotations.push((id.clone(), path.clone(), doc.raw_annotations));
-                all_raw_body_line_matches.push((
-                    id.clone(),
-                    path.clone(),
-                    doc.raw_body_line_matches,
-                ));
                 all_raw_edges.push((id.clone(), path, doc.raw_edges));
                 all_nodes.push((id, doc.node));
             }
@@ -729,8 +662,6 @@ fn build_inner(
             .partition(|(id, node)| leaves(id, &node.path));
         all_nodes = kept;
         all_raw_edges.retain(|(id, path, _)| !leaves(id, path));
-        all_raw_annotations.retain(|(id, path, _)| !leaves(id, path));
-        all_raw_body_line_matches.retain(|(id, path, _)| !leaves(id, path));
         claimed_paths = ungraphed
             .iter()
             .filter(|(id, _)| graphed.get(id.as_str()).is_some_and(Option::is_some))
@@ -798,30 +729,6 @@ fn build_inner(
         node_map.insert(id, node);
     }
 
-    // 10a. Materialise annotations: drop raw matches whose source kind
-    // is not in the pattern's `kinds` filter, then sort by
-    // (name, key, source, line) for deterministic output.
-    // The kind filter is applied here, after the node map settles,
-    // because `kinds` is a view filter, not a parse input: it is
-    // deliberately absent from `ParseConfig`, keeping the parser a pure
-    // function of (body, pattern list) and matching the body_immutable /
-    // frontmatter_immutable rules that also delegate to
-    // `Node::matches_kinds`. (Any kind change busts the cache — per-entry
-    // `content_hash` or wholesale `config_hash` — so there is no
-    // stale-kind-from-cache case to defend.)
-    // The path each raw match came from has done its work: step 5 kept only
-    // the graphed claimant's, so the source id now names one document.
-    fn by_source<T>(raw: Vec<(String, PathBuf, Vec<T>)>) -> Vec<(String, Vec<T>)> {
-        raw.into_iter().map(|(id, _, raws)| (id, raws)).collect()
-    }
-    let annotations = materialise_annotations(&node_map, &by_source(all_raw_annotations), config);
-
-    // 10b. Materialise body-line matches: same shape as annotations.
-    // Per-block `kinds` is honoured here; enum validation is
-    // a check-time concern owned by `BodyLineRule`.
-    let body_line_matches =
-        materialise_body_line_matches(&node_map, &by_source(all_raw_body_line_matches), config);
-
     // 11. Clean cache and save. `retain_paths` keeps only this pass's
     // successfully parsed files; a failed doc's entry is dropped and
     // the doc fully re-parses once fixed — the cache never vouches for
@@ -872,8 +779,6 @@ fn build_inner(
     let stats = BuildStats {
         nodes: node_map.len(),
         edges: edges.len(),
-        annotations: annotations.len(),
-        body_line_matches: body_line_matches.len(),
         cached: cached_count,
         parsed: parsed_count,
     };
@@ -882,8 +787,6 @@ fn build_inner(
         graph: Graph::new(
             node_map,
             edges,
-            annotations,
-            body_line_matches,
             parse_failures,
             GraphMeta {
                 nodex_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -892,14 +795,6 @@ fn build_inner(
         ),
         stats,
         warnings,
-        conditionally_excluded: conditionally_excluded
-            .iter()
-            .map(|p| crate::path_guard::forward_string(p))
-            .collect(),
-        conditionally_kept: conditionally_kept
-            .iter()
-            .map(|p| crate::path_guard::forward_string(p))
-            .collect(),
         dangling_paths: dangling
             .iter()
             .map(|p| crate::path_guard::forward_string(p))
@@ -934,14 +829,9 @@ fn build_inner(
 /// always typos or stale config (e.g. an include that points at a
 /// renamed directory, leaving a whole kind silently absent). Emitted as
 /// non-fatal warnings so the operator sees the dead declaration without
-/// the build failing. `scope.include`, `kind_rules` and `conditional_exclude`
-/// globs are asked of every file the scope `selected`
-/// ([`scanner::ScopeScan::selected`]): one whose files a `conditional_exclude`
-/// dropped selected them, and their parent's status, not the declaration, is
-/// what keeps them out of the graph. `id_rules` are asked of the graph's nodes
-/// instead: an id rule is keyed on a kind, and a dropped file has no kind until
-/// it is read, so an id rule whose every document a terminal parent dropped is
-/// reported as applying to no node.
+/// the build failing. `scope.include` and `kind_rules` globs
+/// are asked of every file the scope `selected`; `id_rules`, which are keyed on
+/// a kind, of the graph's nodes.
 fn scope_coverage_warnings(
     config: &Config,
     selected: &[PathBuf],
@@ -1041,33 +931,6 @@ fn scope_coverage_warnings(
         }
     }
 
-    // A rule whose globs select nothing drops nothing, and a project cannot
-    // tell that from a rule that is working: what a `conditional_exclude`
-    // does is remove documents, so doing nothing looks exactly like a project
-    // whose parents are all live. Both globs are reported, because either one
-    // empty makes the rule inert — a `parent_glob` naming no record has no
-    // status to read, and a `child_glob` naming no path has nothing to drop.
-    // This is where a gitignore-shaped `!docs/**/*.notes.md` lands: globset
-    // reads the `!` as a literal, so it compiles, selects nothing, and would
-    // otherwise sit in the config looking like a rule.
-    for rule in &config.scope.conditional_exclude {
-        if rule.may_be_empty {
-            continue;
-        }
-        for (field, glob) in [
-            ("parent_glob", &rule.parent_glob),
-            ("child_glob", &rule.child_glob),
-        ] {
-            let m = matcher(glob);
-            if !rels.iter().any(|r| m.is_match(r)) {
-                out.push(format!(
-                    "scope.conditional_exclude {field} {glob:?} matched no files, so the rule \
-                     drops nothing"
-                ));
-            }
-        }
-    }
-
     // An absent glob is the rule saying "any path of this kind", which is what
     // a reader needs; `{:?}` on the `Option` would hand them this crate's own
     // `Some(..)` instead.
@@ -1126,112 +989,6 @@ fn scope_coverage_warnings(
         }
     }
 
-    out
-}
-
-/// Apply per-pattern scope (kind / status / tag) filtering and
-/// produce the canonical sorted [`Annotation`] list that lands in
-/// the graph.
-fn materialise_annotations(
-    node_map: &IndexMap<String, Node>,
-    raw_by_source: &[(String, Vec<RawAnnotation>)],
-    config: &Config,
-) -> Vec<Annotation> {
-    if raw_by_source.iter().all(|(_, v)| v.is_empty()) {
-        return Vec::new();
-    }
-    // Pattern → kinds filter, built once so the per-marker check
-    // is a hash lookup instead of a re-scan of `config.annotations`.
-    let kinds_by_name: BTreeMap<&str, &[String]> = config
-        .annotations
-        .iter()
-        .map(|p| (p.name.as_str(), p.kinds.as_slice()))
-        .collect();
-
-    let mut out: Vec<Annotation> = Vec::new();
-    for (source, raws) in raw_by_source {
-        let Some(node) = node_map.get(source) else {
-            continue;
-        };
-        for raw in raws {
-            // A raw match whose pattern name is no longer in config
-            // (operator removed the block but cache still has the
-            // entries) is dropped — the canonical answer comes from
-            // config + current bodies.
-            let Some(kinds) = kinds_by_name.get(raw.name.as_str()) else {
-                continue;
-            };
-            if !node.matches_kinds(kinds) {
-                continue;
-            }
-            out.push(Annotation {
-                source: source.clone(),
-                name: raw.name.clone(),
-                key: raw.key.clone(),
-                line: raw.line,
-            });
-        }
-    }
-    out.sort_by(|a, b| {
-        a.name
-            .cmp(&b.name)
-            .then_with(|| a.key.cmp(&b.key))
-            .then_with(|| a.source.cmp(&b.source))
-            .then_with(|| a.line.cmp(&b.line))
-    });
-    out
-}
-
-/// Apply per-block `kinds` filtering and produce the canonical sorted
-/// [`BodyLineMatch`] list that lands in the graph. Symmetric with
-/// [`materialise_annotations`]: the per-block `kinds` filter is a view
-/// applied here, not a parse input (the parser stays a pure function of
-/// body + pattern list); a stale block name from a removed
-/// `[[rules.body_line]]` block is dropped here.
-fn materialise_body_line_matches(
-    node_map: &IndexMap<String, Node>,
-    raw_by_source: &[(String, Vec<RawBodyLineMatch>)],
-    config: &Config,
-) -> Vec<BodyLineMatch> {
-    if raw_by_source.iter().all(|(_, v)| v.is_empty()) {
-        return Vec::new();
-    }
-    let kinds_by_name: BTreeMap<&str, &[String]> = config
-        .rules
-        .body_line
-        .iter()
-        .map(|b| (b.name.as_str(), b.kinds.as_slice()))
-        .collect();
-
-    let mut out: Vec<BodyLineMatch> = Vec::new();
-    for (source, raws) in raw_by_source {
-        let Some(node) = node_map.get(source) else {
-            continue;
-        };
-        for raw in raws {
-            let Some(kinds) = kinds_by_name.get(raw.name.as_str()) else {
-                // The `[[rules.body_line]]` block whose pattern produced
-                // this match no longer exists in config — drop. Same
-                // failure mode `materialise_annotations` defends against.
-                continue;
-            };
-            if !node.matches_kinds(kinds) {
-                continue;
-            }
-            out.push(BodyLineMatch {
-                source: source.clone(),
-                name: raw.name.clone(),
-                line: raw.line,
-                captures: raw.captures.clone(),
-            });
-        }
-    }
-    out.sort_by(|a, b| {
-        a.name
-            .cmp(&b.name)
-            .then_with(|| a.source.cmp(&b.source))
-            .then_with(|| a.line.cmp(&b.line))
-    });
     out
 }
 
@@ -1319,12 +1076,19 @@ fn dedupe_edges(edges: &mut Vec<crate::model::Edge>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{
-        AnnotationConfig, BodyLineRuleConfig, IdRule, KindRule, KindsConfig, ScopePattern,
-    };
+    use crate::config::{IdRule, KindRule, KindsConfig, ScopePattern};
     use crate::model::{Kind, Node, Status};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+
+    fn config_with(kinds: Vec<&str>) -> Config {
+        Config {
+            kinds: KindsConfig {
+                allowed: kinds.into_iter().map(String::from).collect(),
+            },
+            ..Config::default()
+        }
+    }
 
     #[test]
     #[cfg(unix)]
@@ -1335,7 +1099,6 @@ mod tests {
             std::fs::create_dir(root.join("real")).unwrap();
             std::os::unix::fs::symlink("real", root.join("docs")).unwrap();
             std::fs::write(root.join("real/a.md"), "---\nid: a\nstatus: active\n---\n").unwrap();
-            std::fs::write(root.join("real/plan.md"), "---\nid: plan\n---\n").unwrap();
             let mut config = Config::default();
             config.scope.follow_symlinks = true;
             if exclude_real {
@@ -1343,12 +1106,6 @@ mod tests {
             } else {
                 config.scope.include = vec!["docs/**/*.md".into()];
             }
-            config.scope.conditional_exclude = vec![crate::config::ConditionalExclude {
-                parent_glob: "docs/a.md".into(),
-                child_glob: "docs/plan.md".into(),
-                condition: "status_terminal".into(),
-                may_be_empty: false,
-            }];
             let content = "---\nid: a\nstatus: archived\n---\n";
             let overlay = vec![(
                 PathBuf::from("real/a.md"),
@@ -1360,11 +1117,6 @@ mod tests {
             assert_eq!(
                 proposed.graph.node("a").unwrap().status.as_str(),
                 "archived"
-            );
-            assert!(proposed.graph.node("plan").is_none());
-            assert_eq!(
-                proposed.conditionally_excluded,
-                written.conditionally_excluded
             );
             assert_eq!(
                 serde_json::to_value(proposed.graph.nodes()).unwrap(),
@@ -1380,7 +1132,6 @@ mod tests {
             std::fs::remove_file(root.join("real/a.md")).unwrap();
             let written = build(root, &config, true).unwrap();
             assert!(removed.graph.node("a").is_none());
-            assert!(removed.graph.node("plan").is_some());
             assert_eq!(
                 serde_json::to_value(removed.graph.nodes()).unwrap(),
                 serde_json::to_value(written.graph.nodes()).unwrap()
@@ -1627,7 +1378,7 @@ mod tests {
 
     #[test]
     fn a_prior_read_states_its_reach_and_leaves_the_configs_fit_to_the_judged_build() {
-        let mut config = config_with(vec![], vec!["generic", "spec"]);
+        let mut config = config_with(vec!["generic", "spec"]);
         config.scope.include = vec![ScopePattern {
             glob: "docs/**/*.md".into(),
             may_be_empty: false,
@@ -1754,7 +1505,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_reuse_separates_patterns_materialisation_and_validation() {
+    fn a_parse_is_reused_until_a_pattern_it_read_changes() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::create_dir(root.join("docs")).unwrap();
@@ -1768,49 +1519,24 @@ mod tests {
             glob: "docs/**/*.md".into(),
             may_be_empty: false,
         }];
-        config.rules.body_line = vec![BodyLineRuleConfig {
-            name: "decision".into(),
-            pattern: r"Decision: (?P<value>\w+)".into(),
-            kinds: vec![],
-            enums: BTreeMap::from([("value".into(), vec!["approved".into()])]),
+        config.parser.link_patterns = vec![crate::config::LinkPattern {
+            pattern: r"Decision: (\w+)".into(),
+            relation: "references".into(),
+            code_spans: false,
         }];
         let mut session = BuildSession::default();
-        let initial = session
-            .build_of_ref(root, root, &config, RefRead::Project)
-            .unwrap();
-        assert_eq!(initial.stats.body_line_matches, 1);
-        let initial_parse = parser::ParseConfig::new(&config).cache_key();
-        let initial_graph = graph_config_hash(&config);
-        config.rules.body_line[0]
-            .enums
-            .get_mut("value")
-            .unwrap()
-            .push("deferred".into());
-        assert_eq!(parser::ParseConfig::new(&config).cache_key(), initial_parse);
-        assert_eq!(graph_config_hash(&config), initial_graph);
-        config.rules.body_line[0].kinds = vec!["spec".into()];
-        assert_eq!(parser::ParseConfig::new(&config).cache_key(), initial_parse);
-        assert_ne!(graph_config_hash(&config), initial_graph);
-        let filtered = session
-            .build_of_ref(root, root, &config, RefRead::Project)
-            .unwrap();
-        assert_eq!(
-            (
-                filtered.stats.cached,
-                filtered.stats.parsed,
-                filtered.stats.body_line_matches
-            ),
-            (1, 0, 0)
-        );
-        config.rules.body_line[0].pattern = r"Other: (?P<value>\w+)".into();
-        assert_eq!(
+        let mut parsed = |config: &Config| {
             session
-                .build_of_ref(root, root, &config, RefRead::Project)
+                .build_of_ref(root, root, config, RefRead::Project)
                 .unwrap()
                 .stats
-                .parsed,
-            1
-        );
+                .parsed
+        };
+        assert_eq!(parsed(&config), 1);
+        config.schema.required = vec!["created".into()];
+        assert_eq!(parsed(&config), 0);
+        config.parser.link_patterns[0].pattern = r"Other: (\w+)".into();
+        assert_eq!(parsed(&config), 1);
     }
 
     fn node(id: &str, kind: &str) -> Node {
@@ -1835,7 +1561,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -1942,20 +1667,6 @@ mod tests {
             template: "spec-{stem}".into(),
             may_be_empty: false,
         }];
-        config.scope.conditional_exclude = vec![
-            crate::config::ConditionalExclude {
-                parent_glob: "absent/*.md".into(),
-                child_glob: "absent/*.notes.md".into(),
-                condition: "status_terminal".into(),
-                may_be_empty: false,
-            },
-            crate::config::ConditionalExclude {
-                parent_glob: "idle/*.md".into(),
-                child_glob: "idle/*.notes.md".into(),
-                condition: "status_terminal".into(),
-                may_be_empty: true,
-            },
-        ];
 
         let paths = vec![PathBuf::from("docs/a.md")];
         let nodes = build_map(vec![node("a", "generic")]);
@@ -1964,12 +1675,6 @@ mod tests {
             messages,
             vec![
                 "identity.kind_rules glob \"nowhere/**/*.md\" (kind \"spec\") matched no files"
-                    .to_string(),
-                "scope.conditional_exclude parent_glob \"absent/*.md\" matched no files, so the \
-                 rule drops nothing"
-                    .to_string(),
-                "scope.conditional_exclude child_glob \"absent/*.notes.md\" matched no files, so \
-                 the rule drops nothing"
                     .to_string(),
                 "identity.id_rules[0] (kind \"spec\", glob \"elsewhere/**/*.md\") applied to no \
                  node"
@@ -2001,31 +1706,7 @@ mod tests {
             template: "spec-{stem}".into(),
             may_be_empty: false,
         }];
-        // Declared up front rather than pushed by a case: adding the *first*
-        // `conditional_exclude` also turns `terminal` and `completion`
-        // from `None` to `Some`, so a case that pushed one would move the
-        // hash for a neighbour's reason and never exercise the field it
-        // names.
-        base.scope.conditional_exclude = vec![crate::config::ConditionalExclude {
-            parent_glob: "docs/*.md".into(),
-            child_glob: "docs/*.notes.md".into(),
-            condition: "status_terminal".into(),
-            may_be_empty: false,
-        }];
         base.statuses.allowed = vec!["active".into(), "archived".into()];
-        base.statuses.terminal = vec!["archived".into()];
-        base.annotations = vec![crate::config::AnnotationConfig {
-            name: "todo".into(),
-            pattern: r"\[TODO: (?P<task>[^\]]+)\]".into(),
-            key: "task".into(),
-            kinds: vec![],
-        }];
-        base.rules.body_line = vec![crate::config::BodyLineRuleConfig {
-            name: "gate".into(),
-            pattern: r"^- (?P<gate>[a-z]+)".into(),
-            kinds: vec![],
-            enums: [("gate".to_string(), vec!["ship".to_string()])].into(),
-        }];
         let hash = graph_config_hash(&base);
 
         for (what, mutate) in [
@@ -2041,10 +1722,6 @@ mod tests {
             (
                 "an id rule's may_be_empty",
                 Box::new(|c: &mut Config| c.identity.id_rules[0].may_be_empty = true),
-            ),
-            (
-                "a conditional_exclude rule's may_be_empty",
-                Box::new(|c: &mut Config| c.scope.conditional_exclude[0].may_be_empty = true),
             ),
         ] {
             let mut config = base.clone();
@@ -2075,42 +1752,12 @@ mod tests {
                 Box::new(|c: &mut Config| c.scope.follow_symlinks = true),
             ),
             (
-                "a conditional exclude's parent glob",
-                Box::new(|c: &mut Config| {
-                    c.scope.conditional_exclude[0].parent_glob = "docs/*/SPEC.md".into()
-                }),
-            ),
-            (
-                "a conditional exclude's child glob",
-                Box::new(|c: &mut Config| {
-                    c.scope.conditional_exclude[0].child_glob = "docs/*.log.md".into()
-                }),
-            ),
-            (
-                "the terminal vocabulary a conditional exclude consults",
-                Box::new(|c: &mut Config| c.statuses.terminal.push("active".into())),
-            ),
-            // Hashed twice, by both projections, so this pins that a build
-            // reads it and not which projection carries it: dropping
-            // `ScanConfig`'s copy leaves the verdict right, because
-            // `ParseConfig` resolves the same value. The scan's copy earns
-            // its place at runtime, where the `conditional_exclude` probe
-            // asks it what status a bare document has.
-            (
                 "the initial status a build resolves through",
                 Box::new(|c: &mut Config| c.statuses.initial = Some("archived".into())),
             ),
             (
                 "the output directory",
                 Box::new(|c: &mut Config| c.output.dir = "_other".into()),
-            ),
-            (
-                "the kinds an annotation is materialised for",
-                Box::new(|c: &mut Config| c.annotations[0].kinds = vec!["spec".into()]),
-            ),
-            (
-                "the kinds a body-line match is materialised for",
-                Box::new(|c: &mut Config| c.rules.body_line[0].kinds = vec!["spec".into()]),
             ),
             (
                 "a kind rule's glob",
@@ -2149,24 +1796,6 @@ mod tests {
             m.insert(n.id.clone(), n);
         }
         m
-    }
-
-    fn config_with(annotations: Vec<AnnotationConfig>, kinds: Vec<&str>) -> Config {
-        Config {
-            kinds: KindsConfig {
-                allowed: kinds.into_iter().map(String::from).collect(),
-            },
-            annotations,
-            ..Config::default()
-        }
-    }
-
-    fn raw(pattern: &str, key: &str, line: usize) -> RawAnnotation {
-        RawAnnotation {
-            name: pattern.into(),
-            key: key.into(),
-            line,
-        }
     }
 
     fn kind_rule(glob: &str, kind: &str) -> crate::config::KindRule {
@@ -2209,7 +1838,7 @@ mod tests {
     fn fallback_kind_warns_only_on_slip_through_when_rules_declared() {
         // A classification scheme exists (`specs/**` → spec), but a
         // generic node sits outside it → observable gap.
-        let mut config = config_with(vec![], vec!["generic", "spec"]);
+        let mut config = config_with(vec!["generic", "spec"]);
         config.identity.kind_rules = vec![kind_rule("specs/**", "spec")];
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
@@ -2226,7 +1855,7 @@ mod tests {
     fn fallback_kind_silent_when_no_rules_declared() {
         // No kind_rules → classification opted out; generic-everywhere is
         // intentional, so no gap to report.
-        let config = config_with(vec![], vec!["generic"]);
+        let config = config_with(vec!["generic"]);
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
         let warnings = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
@@ -2240,7 +1869,7 @@ mod tests {
     fn fallback_kind_silent_when_rule_covers_it() {
         // A generic node whose path is explicitly mapped to generic by a
         // rule is intentional — no warning.
-        let mut config = config_with(vec![], vec!["generic"]);
+        let mut config = config_with(vec!["generic"]);
         config.identity.kind_rules = vec![kind_rule("**/*.md", "generic")];
         let nodes = build_map(vec![node("loose", "generic")]);
         let paths = vec![PathBuf::from("loose.md")];
@@ -2259,7 +1888,7 @@ mod tests {
     /// each of them would repeat it.
     #[test]
     fn empty_scan_warns_once_so_a_mis_scoped_project_is_not_a_silent_false_pass() {
-        let config = config_with(vec![], vec!["generic"]);
+        let config = config_with(vec!["generic"]);
         let nodes = build_map(vec![]);
         assert!(scope_coverage_warnings(&config, &[], &Default::default(), &nodes).is_empty());
 
@@ -2271,308 +1900,6 @@ mod tests {
             "got {}",
             warning.message
         );
-        let evicted = scanner::ScopeScan {
-            conditionally_excluded: vec![PathBuf::from("docs/a.notes.md")],
-            ..Default::default()
-        };
-        assert!(
-            scanner::coverage_warning(&evicted, "graph").is_none(),
-            "a scan whose one file a conditional_exclude dropped read that file"
-        );
-    }
-
-    #[test]
-    fn materialise_empty_input_returns_empty() {
-        let nodes = build_map(vec![]);
-        let cfg = Config::default();
-        assert!(materialise_annotations(&nodes, &[], &cfg).is_empty());
-    }
-
-    #[test]
-    fn materialise_passes_when_no_kind_filter() {
-        let nodes = build_map(vec![node("doc-a", "generic")]);
-        let cfg = config_with(
-            vec![AnnotationConfig {
-                name: "promotes".into(),
-                pattern: r"(?P<id>\w+)".into(),
-                key: "id".into(),
-
-                kinds: vec![],
-            }],
-            vec!["generic"],
-        );
-        let raws = vec![("doc-a".into(), vec![raw("promotes", "spec-x", 5)])];
-        let out = materialise_annotations(&nodes, &raws, &cfg);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].source, "doc-a");
-        assert_eq!(out[0].key, "spec-x");
-    }
-
-    #[test]
-    fn materialise_filters_by_kind_when_filter_set() {
-        // Pattern restricted to "learning" — a "generic" doc's match
-        // must be dropped. This is the load-bearing self-consistency
-        // check: without it, every kind would surface in `query
-        // annotations` and the per-pattern semantic would mean nothing.
-        let nodes = build_map(vec![node("a", "generic"), node("b", "learning")]);
-        let cfg = config_with(
-            vec![AnnotationConfig {
-                name: "promotes".into(),
-                pattern: r"(?P<id>\w+)".into(),
-                key: "id".into(),
-                kinds: vec!["learning".into()],
-            }],
-            vec!["generic", "learning"],
-        );
-        let raws = vec![
-            ("a".into(), vec![raw("promotes", "spec-x", 1)]),
-            ("b".into(), vec![raw("promotes", "spec-y", 2)]),
-        ];
-        let out = materialise_annotations(&nodes, &raws, &cfg);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].source, "b");
-    }
-
-    #[test]
-    fn materialise_drops_raw_with_pattern_no_longer_in_config() {
-        // The cache may still hold a raw match for a `[[annotations]]`
-        // block the operator removed from `nodex.toml`. The canonical
-        // answer comes from `config + current bodies` — the stale raw
-        // must be silently dropped, not surfaced.
-        let nodes = build_map(vec![node("a", "generic")]);
-        let cfg = config_with(vec![], vec!["generic"]);
-        let raws = vec![("a".into(), vec![raw("removed-pattern", "x", 1)])];
-        let out = materialise_annotations(&nodes, &raws, &cfg);
-        assert!(out.is_empty());
-    }
-
-    #[test]
-    fn materialise_drops_raw_for_missing_source_node() {
-        // A raw entry whose source id never made it into the node map
-        // (parse failure, scope exclusion) must not produce a dangling
-        // annotation. Defensive guard against partial-state inputs.
-        let nodes = build_map(vec![]);
-        let cfg = config_with(
-            vec![AnnotationConfig {
-                name: "promotes".into(),
-                pattern: r"(?P<id>\w+)".into(),
-                key: "id".into(),
-
-                kinds: vec![],
-            }],
-            vec!["generic"],
-        );
-        let raws = vec![("ghost".into(), vec![raw("promotes", "x", 1)])];
-        assert!(materialise_annotations(&nodes, &raws, &cfg).is_empty());
-    }
-
-    // ─── materialise_body_line_matches ─────────────────────────────────
-
-    fn raw_match(rule: &str, line: usize, captures: &[(&str, &str)]) -> RawBodyLineMatch {
-        RawBodyLineMatch {
-            name: rule.into(),
-            line,
-            captures: captures
-                .iter()
-                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-                .collect(),
-        }
-    }
-
-    fn body_line_config(blocks: Vec<BodyLineRuleConfig>) -> Config {
-        Config {
-            kinds: KindsConfig {
-                allowed: vec!["spec".into(), "generic".into(), "learning".into()],
-            },
-            rules: crate::config::RulesConfig {
-                body_line: blocks,
-                ..Default::default()
-            },
-            ..Config::default()
-        }
-    }
-
-    fn block_for(name: &str, kinds: Vec<String>) -> BodyLineRuleConfig {
-        let mut enums = BTreeMap::new();
-        enums.insert("k".into(), vec!["v".into()]);
-        BodyLineRuleConfig {
-            name: name.into(),
-            pattern: r"(?P<k>\w+)".into(),
-            kinds,
-            enums,
-        }
-    }
-
-    #[test]
-    fn materialise_body_line_empty_input_returns_empty() {
-        let nodes = build_map(vec![]);
-        let cfg = body_line_config(vec![block_for("r", vec![])]);
-        assert!(materialise_body_line_matches(&nodes, &[], &cfg).is_empty());
-    }
-
-    #[test]
-    fn materialise_body_line_filters_by_kind() {
-        // Block restricted to "spec" — a "generic" doc's match must
-        // be dropped. Parallel guarantee to materialise_annotations.
-        let nodes = build_map(vec![node("a", "generic"), node("b", "spec")]);
-        let cfg = body_line_config(vec![block_for("r", vec!["spec".into()])]);
-        let raws = vec![
-            ("a".into(), vec![raw_match("r", 1, &[("k", "v")])]),
-            ("b".into(), vec![raw_match("r", 2, &[("k", "v")])]),
-        ];
-        let out = materialise_body_line_matches(&nodes, &raws, &cfg);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].source, "b");
-    }
-
-    #[test]
-    fn materialise_body_line_drops_stale_rule() {
-        // A cached raw match for a `[[rules.body_line]]` block the
-        // operator removed from `nodex.toml` must not surface — the
-        // canonical answer comes from config + current bodies.
-        let nodes = build_map(vec![node("a", "generic")]);
-        let cfg = body_line_config(vec![]); // no blocks configured
-        let raws = vec![("a".into(), vec![raw_match("removed", 1, &[("k", "v")])])];
-        assert!(materialise_body_line_matches(&nodes, &raws, &cfg).is_empty());
-    }
-
-    #[test]
-    fn materialise_body_line_drops_match_for_missing_source() {
-        let nodes = build_map(vec![]);
-        let cfg = body_line_config(vec![block_for("r", vec![])]);
-        let raws = vec![("ghost".into(), vec![raw_match("r", 1, &[("k", "v")])])];
-        assert!(materialise_body_line_matches(&nodes, &raws, &cfg).is_empty());
-    }
-
-    #[test]
-    fn materialise_body_line_output_sorted_by_rule_source_line() {
-        let nodes = build_map(vec![node("a", "generic"), node("b", "generic")]);
-        let cfg = body_line_config(vec![block_for("alpha", vec![]), block_for("beta", vec![])]);
-        let raws = vec![
-            (
-                "b".into(),
-                vec![
-                    raw_match("beta", 1, &[("k", "v")]),
-                    raw_match("alpha", 5, &[("k", "v")]),
-                ],
-            ),
-            (
-                "a".into(),
-                vec![
-                    raw_match("alpha", 9, &[("k", "v")]),
-                    raw_match("alpha", 2, &[("k", "v")]),
-                ],
-            ),
-        ];
-        let out = materialise_body_line_matches(&nodes, &raws, &cfg);
-        let sig: Vec<(&str, &str, usize)> = out
-            .iter()
-            .map(|m| (m.name.as_str(), m.source.as_str(), m.line))
-            .collect();
-        assert_eq!(
-            sig,
-            vec![
-                ("alpha", "a", 2),
-                ("alpha", "a", 9),
-                ("alpha", "b", 5),
-                ("beta", "b", 1),
-            ]
-        );
-    }
-
-    #[test]
-    fn materialise_output_sorted_by_pattern_key_source_line() {
-        let nodes = build_map(vec![node("a", "generic"), node("b", "generic")]);
-        let cfg = config_with(
-            vec![
-                AnnotationConfig {
-                    name: "research".into(),
-                    pattern: r"(?P<t>\w+)".into(),
-                    key: "t".into(),
-
-                    kinds: vec![],
-                },
-                AnnotationConfig {
-                    name: "promotes".into(),
-                    pattern: r"(?P<id>\w+)".into(),
-                    key: "id".into(),
-
-                    kinds: vec![],
-                },
-            ],
-            vec!["generic"],
-        );
-        let raws = vec![
-            (
-                "b".into(),
-                vec![raw("promotes", "k", 9), raw("research", "z", 1)],
-            ),
-            (
-                "a".into(),
-                vec![raw("promotes", "k", 5), raw("promotes", "j", 1)],
-            ),
-        ];
-        let out = materialise_annotations(&nodes, &raws, &cfg);
-        // Expected order: promotes/j(a,1), promotes/k(a,5), promotes/k(b,9), research/z(b,1).
-        let signature: Vec<(&str, &str, &str, usize)> = out
-            .iter()
-            .map(|a| (a.name.as_str(), a.key.as_str(), a.source.as_str(), a.line))
-            .collect();
-        assert_eq!(
-            signature,
-            vec![
-                ("promotes", "j", "a", 1),
-                ("promotes", "k", "a", 5),
-                ("promotes", "k", "b", 9),
-                ("research", "z", "b", 1),
-            ]
-        );
-    }
-
-    /// A declaration whose files a terminal parent's `conditional_exclude`
-    /// dropped selected them: an include, a kind rule and a child glob that
-    /// name only those files are working, not dead config.
-    #[test]
-    fn a_declaration_whose_files_a_terminal_parent_drops_selected_them() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let one = dir.path().join("specs/one");
-        std::fs::create_dir_all(one.join("tasks")).unwrap();
-        std::fs::write(
-            one.join("SPEC.md"),
-            "---\nid: one\ntitle: One\nstatus: archived\n---\n# One\n",
-        )
-        .unwrap();
-        std::fs::write(
-            one.join("tasks/t1.md"),
-            "---\nid: t1\ntitle: T1\n---\n# T1\n",
-        )
-        .unwrap();
-
-        let mut config = Config::default();
-        config.kinds.allowed = vec!["generic".into(), "spec".into(), "task".into()];
-        config.statuses.allowed = vec!["active".into(), "archived".into()];
-        config.statuses.terminal = vec!["archived".into()];
-        config.scope.include = vec!["specs/*/SPEC.md".into(), "specs/*/tasks/*.md".into()];
-        config.identity.kind_rules = vec![
-            kind_rule("specs/*/SPEC.md", "spec"),
-            kind_rule("specs/*/tasks/*.md", "task"),
-        ];
-        config.scope.conditional_exclude = vec![crate::config::ConditionalExclude {
-            parent_glob: "specs/*/SPEC.md".into(),
-            child_glob: "specs/*/tasks/*.md".into(),
-            condition: "status_terminal".into(),
-            may_be_empty: false,
-        }];
-
-        let outcome = build(dir.path(), &config, true).unwrap();
-        assert_eq!(outcome.conditionally_excluded, ["specs/one/tasks/t1.md"]);
-        let coverage: Vec<&str> = outcome
-            .warnings
-            .iter()
-            .filter(|w| w.code == WarningCode::ScopeCoverage)
-            .map(|w| w.message.as_str())
-            .collect();
-        assert!(coverage.is_empty(), "{coverage:?}");
     }
 
     #[test]
@@ -2836,8 +2163,7 @@ mod tests {
         // Check-only tuning (similarity / detection / schema) never perturbs
         // the hash — a snapshot must not read stale for config the
         // graph's content never consumed. Membership surface (scope)
-        // always does. `statuses.terminal` participates only when a
-        // conditional_exclude rule exists to consult it.
+        // always does.
         let baseline = Config::default();
         let mut tuned = Config::default();
         tuned.search.weights.title_exact = 0.9;
@@ -2854,25 +2180,7 @@ mod tests {
         assert_eq!(
             graph_config_hash(&baseline),
             graph_config_hash(&terminal_only),
-            "terminal retuning is invisible without a conditional_exclude"
-        );
-
-        let with_rule = |terminal: Vec<String>| {
-            let mut c = Config::default();
-            c.statuses.allowed = vec!["active".into(), "archived".into()];
-            c.statuses.terminal = terminal;
-            c.scope.conditional_exclude = vec![crate::config::ConditionalExclude {
-                parent_glob: "specs/*/spec.md".into(),
-                child_glob: "specs/**/tasks/**".into(),
-                condition: "status_terminal".into(),
-                may_be_empty: false,
-            }];
-            c
-        };
-        assert_ne!(
-            graph_config_hash(&with_rule(vec![])),
-            graph_config_hash(&with_rule(vec!["archived".into()])),
-            "with a conditional_exclude, the consulted terminal set is hashed"
+            "no build reads the terminal vocabulary"
         );
     }
 
@@ -2936,40 +2244,6 @@ mod tests {
         let hash2 = crate::parser::ParseConfig::new(&config2).cache_key();
 
         assert_eq!(hash1, hash2, "identical semantics must have same hash");
-    }
-
-    #[test]
-    fn config_hash_changes_when_annotations_reordered() {
-        let mut config1 = Config::default();
-        let mut config2 = Config::default();
-
-        config1.annotations = vec![
-            crate::config::AnnotationConfig {
-                name: "todo".into(),
-                pattern: "TODO:(.*)".into(),
-                key: "message".into(),
-                kinds: vec![],
-            },
-            crate::config::AnnotationConfig {
-                name: "fixme".into(),
-                pattern: "FIXME:(.*)".into(),
-                key: "message".into(),
-                kinds: vec![],
-            },
-        ];
-
-        config2.annotations = vec![
-            config1.annotations[1].clone(),
-            config1.annotations[0].clone(),
-        ];
-
-        let hash1 = crate::parser::ParseConfig::new(&config1).cache_key();
-        let hash2 = crate::parser::ParseConfig::new(&config2).cache_key();
-
-        assert_ne!(
-            hash1, hash2,
-            "annotation reordering must change hash (order is critical for materialisation)"
-        );
     }
 
     #[test]

@@ -25,10 +25,6 @@ kind = "runbook"
 required = ["created"]
 cross_field = [{ when = "status=superseded", require = "superseded_by" }]
 
-[[annotations]]
-name = "promotes"
-pattern = '''\[PROMOTES:\s*(?P<id>[\w-]+)\]'''
-key = "id"
 
 [rules]
 immutable_baseline = ""

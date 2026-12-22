@@ -4,8 +4,6 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use super::annotation::Annotation;
-use super::body_line_match::BodyLineMatch;
 use super::edge::Edge;
 use super::node::Node;
 
@@ -46,39 +44,28 @@ pub struct GraphMeta {
 pub struct Graph {
     nodes: IndexMap<String, Node>,
     edges: Vec<Edge>,
-    annotations: Vec<Annotation>,
-    body_line_matches: Vec<BodyLineMatch>,
     parse_failures: Vec<ParseFailure>,
     meta: GraphMeta,
     incoming: BTreeMap<String, Vec<usize>>,
     outgoing: BTreeMap<String, Vec<usize>>,
-    body_line_matches_by_rule: BTreeMap<String, Vec<usize>>,
 }
 
 impl Graph {
-    /// Construct from canonical parts. Adjacency indices over edges and
-    /// the per-rule body-line index are derived in one pass — callers
-    /// never thread them in.
+    /// Construct from canonical parts, deriving the adjacency indices.
     pub fn new(
         nodes: IndexMap<String, Node>,
         edges: Vec<Edge>,
-        annotations: Vec<Annotation>,
-        body_line_matches: Vec<BodyLineMatch>,
         parse_failures: Vec<ParseFailure>,
         meta: GraphMeta,
     ) -> Self {
         let (incoming, outgoing) = build_edge_indices(&edges);
-        let body_line_matches_by_rule = build_body_line_indices(&body_line_matches);
         Self {
             nodes,
             edges,
-            annotations,
-            body_line_matches,
             parse_failures,
             meta,
             incoming,
             outgoing,
-            body_line_matches_by_rule,
         }
     }
 
@@ -201,12 +188,6 @@ impl Graph {
             .collect()
     }
 
-    /// Every annotation extracted at build time. Sorted by
-    /// `(name, key, source, line)` for deterministic output.
-    pub fn annotations(&self) -> &[Annotation] {
-        &self.annotations
-    }
-
     /// In-scope documents that failed to parse and have no node.
     /// Sorted by path for deterministic output. Consumed by the
     /// node-less `parse_failure` check rule and surfaced structurally
@@ -218,20 +199,6 @@ impl Graph {
     /// Build provenance recorded with the snapshot.
     pub fn meta(&self) -> &GraphMeta {
         &self.meta
-    }
-
-    /// Body-line matches against a specific `[[rules.body_line]]`
-    /// block. Consumed by [`crate::rules::body_line::BodyLineRule`] so
-    /// each per-block instance reads only its own match set.
-    pub fn body_line_matches_for_rule(&self, name: &str) -> Vec<&BodyLineMatch> {
-        self.body_line_matches_by_rule
-            .get(name)
-            .map(|idxs| {
-                idxs.iter()
-                    .filter_map(|&i| self.body_line_matches.get(i))
-                    .collect()
-            })
-            .unwrap_or_default()
     }
 
     pub fn node_count(&self) -> usize {
@@ -259,32 +226,21 @@ fn build_edge_indices(
     (incoming, outgoing)
 }
 
-fn build_body_line_indices(matches: &[BodyLineMatch]) -> BTreeMap<String, Vec<usize>> {
-    let mut by_rule: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (idx, m) in matches.iter().enumerate() {
-        by_rule.entry(m.name.clone()).or_default().push(idx);
-    }
-    by_rule
-}
-
 /// Serialised schema revision. Every breaking change to the on-disk
 /// shape of `graph.json` bumps this; readers refuse any file whose
 /// recorded version does not equal `SCHEMA_VERSION`, with
 /// `nodex build --full` as the escape hatch.
-pub const SCHEMA_VERSION: u32 = 17;
+pub const SCHEMA_VERSION: u32 = 18;
 
-/// Serialise meta + nodes + edges + annotations + body-line matches +
-/// parse failures with a schema-version envelope. Indices are derived
+/// Serialise meta + nodes + edges + parse failures with a schema-version envelope. Indices are derived
 /// state and intentionally omitted.
 impl Serialize for Graph {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut s = serializer.serialize_struct("Graph", 7)?;
+        let mut s = serializer.serialize_struct("Graph", 5)?;
         s.serialize_field("schema_version", &SCHEMA_VERSION)?;
         s.serialize_field("meta", &self.meta)?;
         s.serialize_field("nodes", &self.nodes)?;
         s.serialize_field("edges", &self.edges)?;
-        s.serialize_field("annotations", &self.annotations)?;
-        s.serialize_field("body_line_matches", &self.body_line_matches)?;
         s.serialize_field("parse_failures", &self.parse_failures)?;
         s.end()
     }
@@ -299,10 +255,6 @@ impl<'de> Deserialize<'de> for Graph {
             meta: GraphMeta,
             nodes: IndexMap<String, Node>,
             edges: Vec<Edge>,
-            #[serde(default)]
-            annotations: Vec<Annotation>,
-            #[serde(default)]
-            body_line_matches: Vec<BodyLineMatch>,
             #[serde(default)]
             parse_failures: Vec<ParseFailure>,
         }
@@ -331,8 +283,6 @@ impl<'de> Deserialize<'de> for Graph {
         Ok(Graph::new(
             raw.nodes,
             raw.edges,
-            raw.annotations,
-            raw.body_line_matches,
             raw.parse_failures,
             raw.meta,
         ))
@@ -344,8 +294,6 @@ impl std::fmt::Debug for Graph {
         f.debug_struct("Graph")
             .field("nodes", &self.nodes.len())
             .field("edges", &self.edges.len())
-            .field("annotations", &self.annotations.len())
-            .field("body_line_matches", &self.body_line_matches.len())
             .field("parse_failures", &self.parse_failures.len())
             .finish()
     }
@@ -396,8 +344,6 @@ mod tests {
         // so snapshot consumers read exactly what the build recorded.
         let graph = Graph::new(
             IndexMap::new(),
-            vec![],
-            vec![],
             vec![],
             vec![ParseFailure {
                 path: "docs/bad.md".into(),

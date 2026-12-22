@@ -50,9 +50,7 @@ pub struct ClassifyOutcome {
 ///
 /// Each path is normalized as every write surface normalizes it, so the answer
 /// is about the document a write there would create. A path the tree does not
-/// hold is judged as a document declaring nothing: a `conditional_exclude`
-/// keeps it out by its parent's status alone, since whether it is a terminal
-/// parent itself is a question of content, which `check --content` judges.
+/// hold is judged as a document declaring nothing.
 pub fn classify(
     root: &Path,
     config: &Config,

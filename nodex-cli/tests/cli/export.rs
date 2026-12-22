@@ -73,14 +73,12 @@ fn export_schema_constrains_require_explicit_fields_non_empty() {
 }
 
 #[test]
-fn export_rules_emits_active_only_manifest_with_version_and_body_line_entries() {
+fn export_rules_emits_active_only_manifest_with_version_and_config_entries() {
     let tmp = scratch();
     init_project(tmp.path());
     let path = tmp.path().join("nodex.toml");
     let mut content = fs::read_to_string(&path).expect("nodex.toml");
-    content.push_str(
-        "\n[[rules.body_line]]\nname = \"decision-log\"\npattern = '^- \\*\\*(?P<gate>[a-z-]+)\\*\\*'\nenums.gate = [\"scope\", \"design\"]\n",
-    );
+    content.push_str("\n[[rules.external]]\nname = \"outline\"\ncommand = [\"outline\"]\n");
     fs::write(&path, content).expect("nodex.toml writable");
 
     let data = run_json(nodex(tmp.path()).args(["export", "rules"]));
@@ -94,7 +92,7 @@ fn export_rules_emits_active_only_manifest_with_version_and_body_line_entries() 
     assert!(ids.contains(&"required_field"));
     assert!(ids.contains(&"stale_review"));
     assert!(
-        ids.contains(&"body_line/decision-log"),
+        ids.contains(&"external/outline"),
         "config block must surface in manifest: {ids:?}"
     );
     assert!(
@@ -157,7 +155,7 @@ fn export_envelope_schema_runs_without_project_and_lists_per_command_entries() {
     // Spot-check a handful of canonical entries — exhaustive coverage
     // lives in the core unit-test that validates each schema against
     // draft 2020-12.
-    for key in ["query.issues", "query.annotations", "check", "build"] {
+    for key in ["query.issues", "check", "build"] {
         assert!(
             per_command.contains_key(key),
             "per_command missing {key}: keys = {:?}",

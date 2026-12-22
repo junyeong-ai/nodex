@@ -402,7 +402,6 @@ pub fn run(
         if let Some(refusal) = introduced.refusal("migrate --apply") {
             return Err(refusal.into());
         }
-        warnings.extend(introduced.advisories());
     }
     let mut failures = Vec::new();
     for plan in &narrowing.writable {

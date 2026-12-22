@@ -70,23 +70,6 @@ impl ValueKind {
     }
 }
 
-/// Why an `append_only` body lock refused an edit — each names a different
-/// thing to undo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum AppendRefusal {
-    /// A committed line changed or went missing: the previous body is no
-    /// longer a prefix of the new one.
-    Rewritten,
-    /// A non-blank appended line falls outside the `append_section` that
-    /// ends the body.
-    OutsideSection,
-    /// An appended line belongs to a link reference definition that a
-    /// reference on a committed line resolves to, so the committed line
-    /// reads differently.
-    RedefinesReference,
-}
-
 /// A payload that says where a finding is, or how it reads — never which
 /// finding it is.
 ///
@@ -356,17 +339,6 @@ pub enum ViolationDetails {
         /// identity: a member that moved is the same member.
         paths: Evidence<Vec<String>>,
     },
-    /// A captured body-line token is outside its declared enum.
-    BodyLine {
-        /// Evidence: inserting a paragraph above shifts it while the line
-        /// that carries the offending token is untouched.
-        line: Evidence<usize>,
-        capture: String,
-        /// Evidence, like every other offending value: the capture is the
-        /// subject, and a line's token is what it currently says.
-        value: Evidence<String>,
-        allowed: Vec<String>,
-    },
     /// A finding an external rule's program reported. `data` is what the
     /// program says the finding is, the whole of its identity beside the
     /// rule and the document; `message` and `line` only describe it, so a
@@ -449,13 +421,6 @@ pub enum ViolationDetails {
         before_lines: Option<Evidence<usize>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         after_lines: Option<Evidence<usize>>,
-        /// The heading of the section `append_only` growth is confined to,
-        /// as configured.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        append_section: Option<String>,
-        /// Why `append_only` refused the edit; absent under `frozen`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        refusal: Option<AppendRefusal>,
     },
     /// One document caught in a region of a declared-acyclic relation whose
     /// documents all reach each other. `member` is what the finding is
@@ -563,7 +528,6 @@ impl ViolationDetails {
             | Self::FilenamePattern { .. }
             | Self::SequentialNumbering { .. }
             | Self::UniqueNumbering { .. }
-            | Self::BodyLine { .. }
             | Self::External { .. }
             | Self::StatusTransition { .. }
             | Self::StatusEntry { .. }
@@ -606,7 +570,6 @@ impl ViolationDetails {
             | Self::FilenamePattern { .. }
             | Self::SequentialNumbering { .. }
             | Self::UniqueNumbering { .. }
-            | Self::BodyLine { .. }
             | Self::External { .. }
             | Self::Cycle { .. }
             | Self::UnresolvedReference { .. }
@@ -641,7 +604,6 @@ impl ViolationDetails {
             | Self::FilenamePattern { .. }
             | Self::SequentialNumbering { .. }
             | Self::UniqueNumbering { .. }
-            | Self::BodyLine { .. }
             | Self::External { .. }
             | Self::Cycle { .. }
             | Self::UnresolvedReference { .. }
@@ -753,15 +715,6 @@ impl ViolationDetails {
             Self::UniqueNumbering { number, paths, .. } => {
                 format!("duplicate number {number} in files: {}", paths.join(", "))
             }
-            Self::BodyLine {
-                line,
-                capture,
-                value,
-                allowed,
-            } => format!(
-                "line {line}: capture {capture:?} value {value:?} is not in declared enum \
-                 {allowed:?}"
-            ),
             Self::External { message, line, .. } => match line.0 {
                 Some(line) => format!("line {line}: {message}"),
                 None => message.0.clone(),
@@ -886,8 +839,6 @@ impl ViolationDetails {
                 current_status,
                 before_lines,
                 after_lines,
-                append_section,
-                refusal,
                 commit,
             } => {
                 let locked_because = match trigger {
@@ -913,23 +864,9 @@ impl ViolationDetails {
                         format!("{locked_because}; mode=frozen forbids any body edit")
                     }
                     BodyImmutableMode::AppendOnly => {
-                        let section = append_section.as_deref().unwrap_or_default();
-                        let requirement = match refusal {
-                            None | Some(AppendRefusal::Rewritten) => {
-                                "the previous body to remain a prefix of the new body".to_string()
-                            }
-                            Some(AppendRefusal::OutsideSection) => format!(
-                                "every non-blank appended line to fall inside the {section:?} \
-                                 section that ends the body"
-                            ),
-                            Some(AppendRefusal::RedefinesReference) => format!(
-                                "appended lines, confined to {section:?}, to leave every earlier \
-                                 reference resolving as it did, and one belongs to a link \
-                                 reference definition an earlier line resolves to"
-                            ),
-                        };
                         format!(
-                            "{locked_because}; mode=append_only requires {requirement} \
+                            "{locked_because}; mode=append_only requires the previous \
+                             body to remain a prefix of the new body \
                              (before={} lines, after={} lines)",
                             before_lines.as_deref().copied().unwrap_or_default(),
                             after_lines.as_deref().copied().unwrap_or_default()
@@ -1108,12 +1045,6 @@ mod tests {
                 members: vec!["adr-4".to_string(), "adr-4b".to_string()],
                 paths: Evidence(vec!["docs/4.md".to_string(), "docs/4b.md".to_string()]),
             },
-            ViolationDetails::BodyLine {
-                line: Evidence(12),
-                capture: "verb".to_string(),
-                value: Evidence("frobnicate".to_string()),
-                allowed: vec!["add".to_string()],
-            },
             ViolationDetails::External {
                 message: Evidence("no Decision section".to_string()),
                 line: Evidence(Some(12)),
@@ -1152,8 +1083,6 @@ mod tests {
                 current_status: Some(Evidence("archived".to_string())),
                 before_lines: Some(Evidence(10)),
                 after_lines: Some(Evidence(4)),
-                append_section: Some("## Corrections".to_string()),
-                refusal: Some(AppendRefusal::RedefinesReference),
             },
             ViolationDetails::Cycle {
                 relation: "implements".to_string(),

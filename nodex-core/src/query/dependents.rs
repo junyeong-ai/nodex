@@ -125,10 +125,7 @@ pub fn find_dependents(
         .iter()
         // Drop the root (it isn't a dependent of itself) and any
         // visited string that turned out not to be a graph node —
-        // the build pipeline guarantees every `Edge.source` resolves,
-        // but the rule is defensive against any future partial-state
-        // input, matching the discipline `BodyLineRule` uses on
-        // `body_line_matches_for_rule`.
+        // the build guarantees every `Edge.source` resolves.
         .filter(|n| *n != id)
         .filter_map(|node| {
             let resolved = graph.node(node)?;
@@ -195,7 +192,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -218,14 +214,7 @@ mod tests {
         for id in ids {
             map.insert((*id).to_string(), n(id));
         }
-        Graph::new(
-            map,
-            edges,
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        )
+        Graph::new(map, edges, vec![], crate::model::GraphMeta::default())
     }
 
     #[test]

@@ -567,47 +567,6 @@ fn check_content_validates_new_in_scope_file() {
 }
 
 #[test]
-fn check_content_treats_conditionally_excluded_child_as_out_of_scope() {
-    // A proposed sub-artifact under a terminal parent that a
-    // `conditional_exclude` rule drops must be vacuously clean — the
-    // real build would never graph it, so the overlay must not either
-    // (the probe runs the same `apply_conditional_excludes` the scan
-    // does). The proposed content is deliberately invalid: if the
-    // overlay wrongly graphed it, `field_enum` would fire.
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"specs/**/*.md\"]\n\
-         [statuses]\nallowed = [\"active\", \"superseded\", \"archived\", \"deprecated\", \"abandoned\"]\n\
-         terminal = [\"superseded\", \"archived\", \"deprecated\", \"abandoned\"]\n\
-         [[scope.conditional_exclude]]\nparent_glob = \"specs/*/spec.md\"\n\
-         child_glob = \"specs/**/tasks/**\"\ncondition = \"status_terminal\"\n\
-         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
-    )
-    .unwrap();
-    write_doc(
-        root,
-        "specs/auth/spec.md",
-        "---\nid: generic-spec\ntitle: Spec\nkind: generic\nstatus: archived\n---\n# Spec\n",
-    );
-    nodex(root).arg("build").assert().success();
-
-    let data = run_json(
-        nodex(root)
-            .args(["check", "--content", "specs/auth/tasks/t1.md=-"])
-            .write_stdin(
-                "---\nid: generic-t1\ntitle: T1\nkind: generic\nstatus: rogue\n---\n# T1\n",
-            ),
-    );
-    assert_eq!(
-        data.pointer("/total").and_then(Value::as_u64),
-        Some(0),
-        "a conditionally-excluded proposed child must be vacuously clean: {data}"
-    );
-}
-
-#[test]
 fn check_content_normalizes_dot_prefixed_path() {
     // `./docs/d.md` and `docs/d.md` name the same document; the lexical
     // normalization makes the proposed path compare equal to the

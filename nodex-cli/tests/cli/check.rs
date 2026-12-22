@@ -190,8 +190,7 @@ fn check_severity_narrows_the_report_and_never_the_verdict() {
 fn query_issues_distinguishes_excluded_target_from_missing_one() {
     // Two body links from doc-a:
     //   - to docs/missing.md (truly absent on disk) → kind == Missing
-    //   - to specs/x/sub.md, which exists but is dropped from scope
-    //     by conditional_exclude because specs/x/spec.md is terminal
+    //   - to specs/sub.md, which exists outside scope.include
     //     → kind == ExcludedFromScope
     //
     // Without the typed `kind` field a consumer would have to either
@@ -204,11 +203,7 @@ fn query_issues_distinguishes_excluded_target_from_missing_one() {
         tmp.path().join("nodex.toml"),
         r#"
 [scope]
-include = ["docs/**/*.md", "specs/**/*.md"]
-[[scope.conditional_exclude]]
-parent_glob = "specs/*/spec.md"
-child_glob = "**/*"
-condition = "status_terminal"
+include = ["docs/**/*.md"]
 [detection]
 orphan_ok_kinds = ["generic"]
 "#,
@@ -217,16 +212,11 @@ orphan_ok_kinds = ["generic"]
     write_doc(
         tmp.path(),
         "docs/a.md",
-        "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n\nSee [gone](missing.md) and [excluded](../specs/x/sub.md).\n",
+        "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n\nSee [gone](missing.md) and [excluded](../specs/sub.md).\n",
     );
     write_doc(
         tmp.path(),
-        "specs/x/spec.md",
-        "---\nid: spec-x\ntitle: Spec X\nkind: generic\nstatus: archived\n---\n# Spec\n",
-    );
-    write_doc(
-        tmp.path(),
-        "specs/x/sub.md",
+        "specs/sub.md",
         "---\nid: spec-x-sub\ntitle: Sub\nkind: generic\nstatus: active\n---\n# Sub\n",
     );
     nodex(tmp.path()).arg("build").assert().success();
@@ -253,7 +243,7 @@ orphan_ok_kinds = ["generic"]
          got {by_target:?}"
     );
     assert_eq!(
-        by_target.get("../specs/x/sub.md").copied(),
+        by_target.get("../specs/sub.md").copied(),
         Some(("excluded_from_scope", "info", Some("excluded_target"))),
         "on-disk-but-excluded target must be `excluded_from_scope`, classified info by the \
          default excluded_target policy row; got {by_target:?}"
@@ -765,11 +755,11 @@ fn since_gate_survives_a_config_format_migration() {
     git(&["config", "commit.gpgsign", "false"]);
 
     // The base commit carries a config shape the current binary REJECTS
-    // (a conditional_exclude without the now-mandatory child_glob).
+    // (a table it does not know).
     fs::write(
         root.join("nodex.toml"),
         "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [[scope.conditional_exclude]]\nparent_glob = \"docs/specs/*/spec.md\"\n\
+         [retired]\nkey = true\n\
          [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
     )
     .unwrap();
@@ -785,8 +775,6 @@ fn since_gate_survives_a_config_format_migration() {
     fs::write(
         root.join("nodex.toml"),
         "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [[scope.conditional_exclude]]\nparent_glob = \"docs/specs/*/spec.md\"\n\
-         child_glob = \"docs/specs/*/*.md\"\n\
          [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
     )
     .unwrap();
@@ -1040,11 +1028,10 @@ fn introduced_reports_only_what_the_ref_did_not_carry() {
     );
 }
 
-/// The ref is judged in the frame the checked project is: against itself, so a
-/// citation its lock protected there reads as protected. A range that disarms
-/// the lock turns the standing warning into an error, and that error is new.
+/// A range that changes which policy row a standing reference falls under turns
+/// a warning into an error, and that error is new.
 #[test]
-fn introduced_reports_the_error_a_disarmed_lock_exposes() {
+fn introduced_reports_the_error_a_reopened_record_exposes() {
     let tmp = scratch();
     let root = tmp.path();
     let git = git_runner(root);
@@ -1057,13 +1044,10 @@ fn introduced_reports_the_error_a_disarmed_lock_exposes() {
          [kinds]\nallowed = [\"generic\", \"adr\"]\n\
          [statuses]\nallowed = [\"draft\", \"active\"]\nterminal = []\n\
          [detection]\norphan_ok_kinds = [\"adr\"]\n\
-         [[detection.unresolved_policy]]\nname = \"frozen\"\ncause = \"missing\"\n\
-         source_protection = \"protected\"\nseverity = \"warning\"\n\
+         [[detection.unresolved_policy]]\nname = \"settled\"\ncause = \"missing\"\n\
+         source_statuses = [\"active\"]\nseverity = \"warning\"\n\
          [[detection.unresolved_policy]]\nname = \"broken\"\ncause = \"missing\"\n\
-         severity = \"error\"\n\
-         [rules]\nimmutable_baseline = \"HEAD\"\n\
-         [[rules.body_immutable]]\nname = \"settled\"\nmode = \"frozen\"\n\
-         trigger = \"status\"\nstatuses = [\"active\"]\nkinds = [\"adr\"]\n",
+         severity = \"error\"\n",
     )
     .unwrap();
     let adr = |status: &str| {
@@ -1680,41 +1664,6 @@ acyclic_relations = ["implements"]
                 && v.get("node_id").is_some_and(Value::is_null)
         }),
         "check --since must keep the node-less cycle violation: {violations:?}"
-    );
-}
-
-#[test]
-fn check_fires_body_line_violation_with_qualified_rule_id() {
-    let tmp = scratch();
-    init_project(tmp.path());
-    let path = tmp.path().join("nodex.toml");
-    let mut content = fs::read_to_string(&path).expect("nodex.toml");
-    content.push_str(
-        "\n[[rules.body_line]]\nname = \"decision-log\"\npattern = '^- \\*\\*(?P<gate>[a-z-]+)\\*\\*'\nenums.gate = [\"scope\", \"design\", \"ship\"]\n",
-    );
-    fs::write(&path, content).expect("nodex.toml writable");
-
-    write_doc(
-        tmp.path(),
-        "docs/a.md",
-        "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\norphan_ok: true\n---\n\n- **scope**: ok\n- **bogus**: typo\n",
-    );
-    nodex(tmp.path()).arg("build").assert().success();
-
-    let output = nodex(tmp.path()).arg("check").output().expect("ran");
-    assert_eq!(output.status.code(), Some(1), "violations → exit 1");
-    let env: Value = serde_json::from_slice(&output.stdout).expect("JSON envelope");
-    let violations = env["data"]["violations"]
-        .as_array()
-        .expect("violations array");
-    assert_eq!(violations.len(), 1, "exactly one bogus capture value");
-    assert_eq!(violations[0]["rule_id"], "body_line/decision-log");
-    assert!(
-        violations[0]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("bogus"),
-        "violation must echo the offending value"
     );
 }
 

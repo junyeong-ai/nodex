@@ -630,7 +630,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -650,9 +649,7 @@ mod tests {
                 relation: "covers".to_string(),
                 location: "frontmatter:covers".to_string(),
             }],
-            vec![],
-            vec![],
-            vec![],
+            Vec::new(),
             GraphMeta::default(),
         );
 
@@ -735,7 +732,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -766,9 +762,7 @@ mod tests {
                     location: "frontmatter:covers".to_string(),
                 },
             ],
-            vec![],
-            vec![],
-            vec![],
+            Vec::new(),
             GraphMeta::default(),
         );
         let mut config = Config::default();
@@ -882,7 +876,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -899,9 +892,7 @@ mod tests {
                 relation: "covers".to_string(),
                 location: "frontmatter:covers".to_string(),
             }],
-            vec![],
-            vec![],
-            vec![],
+            Vec::new(),
             GraphMeta::default(),
         );
 
@@ -971,7 +962,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -1008,9 +998,7 @@ mod tests {
                     location: format!("frontmatter:{relation}"),
                 })
                 .collect(),
-            vec![],
-            vec![],
-            vec![],
+            Vec::new(),
             GraphMeta::default(),
         );
 

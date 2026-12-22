@@ -175,36 +175,19 @@ pub struct ReportResult {
 pub struct BuildResult {
     pub nodes: usize,
     pub edges: usize,
-    pub annotations: usize,
-    pub body_line_matches: usize,
     /// Number of files served from the per-content-hash cache
     /// instead of re-parsed. `cached + parsed == nodes` for any
     /// in-scope file set with no read errors.
     pub cached: usize,
     pub parsed: usize,
     pub duration_ms: u64,
-    /// Project-root-relative paths a `conditional_exclude` rule dropped
-    /// from scope. Empty (and omitted from JSON) when no rule fired, so
-    /// the exclusion is auditable rather than a silent disappearance.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conditionally_excluded: Vec<String>,
-    /// Project-root-relative paths a `conditional_exclude` rule matched as a
-    /// derivative and spared, because the same rule also read them as one of
-    /// its terminal parents. `conditionally_excluded` says what a rule
-    /// removed; without this nothing says what it kept back, and the kept one
-    /// is the surprising half — a directory where one record's sub-artifact
-    /// stays while its live neighbours' leave is a `parent_glob` that reaches
-    /// the derivatives. Empty (and omitted) when no rule spared anything.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conditionally_kept: Vec<String>,
     /// Paths the walk reached and could not read as a file or descend as a
     /// directory — a symlink whose target is absent, or a socket / FIFO /
     /// device node. What such an entry would have held is unknowable, so this
     /// is every one the walk did not keep away from rather than only those
     /// matching the document globs. The build yielded nothing there, so no
-    /// rule judged anything; reported for the same reason
-    /// `conditionally_excluded` is, and empty (omitted) when every entry the
-    /// walk reached could be read or descended.
+    /// rule judged anything. Empty (omitted) when every entry the walk reached
+    /// could be read or descended.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dangling_paths: Vec<String>,
     /// In-scope paths a ref build dropped because they resolve outside the
@@ -215,9 +198,8 @@ pub struct BuildResult {
     pub escaping_paths: Vec<String>,
     /// Directory symlinks the walk did not descend, because
     /// `scope.follow_symlinks` is off. Nothing below them is graphed, so the
-    /// boundary is stated instead of left to be discovered — reported for the
-    /// same reason `conditionally_excluded` is. Like `dangling_paths`, this is
-    /// every link the walk reached. Subtrees unreachable by include prefixes
+    /// boundary is stated instead of left to be discovered. Like
+    /// `dangling_paths`, this is every link the walk reached. Subtrees unreachable by include prefixes
     /// or wholly excluded by a `/**` rule are not visited, just as pruned and
     /// hidden directories are not visited. File-only exclusions do not stop
     /// descent and do not suppress this accounting.

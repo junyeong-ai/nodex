@@ -206,7 +206,7 @@ pub(crate) fn snapshot_lock_project(root: &std::path::Path, mode: &str) {
         "[scope]\ninclude = [\"docs/**/*.md\"]\n\
          [statuses]\nallowed = [\"open\", \"accepted\", \"superseded\"]\nterminal = [\"superseded\"]\n\
          [rules]\nimmutable_baseline = \"main\"\nimmutable_baseline_mode = {mode:?}\nimmutable_history = \"snapshot\"\n\
-         [[rules.body_immutable]]\nname = \"sealed\"\nmode = \"append_only\"\nappend_section = \"## Corrections\"\ntrigger = \"status\"\nstatuses = [\"accepted\", \"superseded\"]\n\
+         [[rules.body_immutable]]\nname = \"sealed\"\nmode = \"append_only\"\ntrigger = \"status\"\nstatuses = [\"accepted\", \"superseded\"]\n\
          [[rules.frontmatter_immutable]]\nname = \"sealed\"\nfields = [\"*\"]\nexcept = [\"status\", \"superseded_by\", \"covers\"]\ntrigger = \"status\"\nstatuses = [\"accepted\", \"superseded\"]\n"
     )).unwrap();
     fs::write(root.join(".gitignore"), "_index/\n").unwrap();

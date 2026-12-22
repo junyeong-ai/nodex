@@ -20,18 +20,6 @@ kinds = ["record"]
 mode = "frozen"
 "#;
 
-const POLICY: &str = r#"
-[[detection.unresolved_policy]]
-name = "protected"
-cause = "missing"
-source_protection = "protected"
-severity = "info"
-[[detection.unresolved_policy]]
-name = "missing"
-cause = "missing"
-severity = "error"
-"#;
-
 fn git(root: &Path, args: &[&str]) {
     let result = nodex_core::git::command(root)
         .unwrap()
@@ -65,7 +53,7 @@ fn commit(root: &Path) {
 
 fn project(config: &str, body: &str) -> TempDir {
     let dir = TempDir::new().unwrap();
-    write(dir.path(), "nodex.toml", &format!("{config}{POLICY}"));
+    write(dir.path(), "nodex.toml", config);
     write(dir.path(), ".gitignore", "_index/\n");
     write(dir.path(), "record.md", &record(body));
     git(dir.path(), &["init", "-q"]);
@@ -90,92 +78,33 @@ fn issues(root: &Path) -> Value {
     run(root, &["query", "issues"], None, 0)
 }
 
-#[test]
-fn protection_reports_constraints_without_claiming_historical_validity() {
-    let dir = project(CONFIG, "[deleted](gone.md)\n[typo](typo.md)\n");
-    let root = dir.path();
-    write(root, "gone.md", "---\nid: target\n---\nTarget\n");
-    commit(root);
-    std::fs::remove_file(root.join("gone.md")).unwrap();
-    commit(root);
-
-    let check = run(root, &["check"], None, 0);
-    assert!(check["violations"].as_array().unwrap().is_empty());
-    let report = issues(root);
-    assert_eq!(report["unresolved_edges"].as_array().unwrap().len(), 2);
-    for edge in report["unresolved_edges"].as_array().unwrap() {
-        assert_eq!(edge["cause"], "missing");
-        assert_eq!(edge["severity"], "info");
-        assert_eq!(edge["source_protection"], "protected");
-        assert_eq!(edge["sources"][0]["rules"][0], "body_immutable/record");
-    }
-    write(root, "nodex.toml", CONFIG);
-    let check = run(root, &["check"], None, 0);
-    assert_eq!(check["violations"].as_array().unwrap().len(), 2);
-    assert!(
-        check["violations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|v| v["severity"] == "warning")
-    );
+/// How the locks hold the citation of `target`, one entry per occurrence.
+fn protection(report: &Value, target: &str) -> Vec<String> {
+    report["unresolved_edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|edge| edge["raw_target"] == target)
+        .unwrap()["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|source| source["protection"].as_str().unwrap().to_string())
+        .collect()
 }
 
 #[test]
-fn informational_references_do_not_release_body_locks() {
-    let dir = project(CONFIG, "[missing](missing.md)\n");
-    write(dir.path(), "target.md", "---\nid: target\n---\nTarget\n");
-    let data = run(
-        dir.path(),
-        &["check", "--content", "record.md=-"],
-        Some(record("[fixed](target.md)\n")),
-        1,
-    );
-    assert!(
-        data["violations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v["rule_id"] == "body_immutable/record")
-    );
-}
-
-#[test]
-fn appended_occurrences_do_not_inherit_the_protection_of_duplicate_relations() {
+fn an_appended_occurrence_does_not_inherit_the_protection_of_a_committed_one() {
     let config = CONFIG.replace("frozen", "append_only");
     let dir = project(&config, "[original](same.md)\n[other](old.md)\n");
-    let root = dir.path();
-    let proposed =
-        record("[original](same.md)\n[other](old.md)\n\n[again](same.md)\n[new](new.md)\n");
-    let data = run(
-        root,
-        &["check", "--content", "record.md=-"],
-        Some(proposed.clone()),
-        1,
+    write(
+        dir.path(),
+        "record.md",
+        &record("[original](same.md)\n[other](old.md)\n\n[again](same.md)\n"),
     );
-    assert_eq!(data["violations"].as_array().unwrap().len(), 2);
-    write(root, "record.md", &proposed);
-    let report = issues(root);
-    let same = report["unresolved_edges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["raw_target"] == "same.md")
-        .unwrap();
-    assert_eq!(same["severity"], "error");
-    assert_eq!(same["source_protection"], "unprotected");
-    assert_eq!(same["sources"].as_array().unwrap().len(), 2);
-    assert_eq!(same["sources"][0]["protection"], "protected");
-    assert_eq!(same["sources"][1]["protection"], "unprotected");
-    let old = report["unresolved_edges"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["raw_target"] == "old.md")
-        .unwrap();
-    assert_eq!(old["severity"], "info");
-    let node = run(root, &["query", "node", "record"], None, 0);
-    assert_eq!(node["outgoing"].as_array().unwrap().len(), 3);
+    let report = issues(dir.path());
+    assert_eq!(protection(&report, "same.md"), ["protected", "unprotected"]);
+    assert_eq!(protection(&report, "old.md"), ["protected"]);
 }
 
 /// A citation is protected by its place in the committed body, so a field
@@ -216,7 +145,7 @@ fn a_committed_citation_stays_protected_below_a_grown_frontmatter() {
 }
 
 #[test]
-fn appended_markdown_dependencies_are_new_citations() {
+fn a_link_an_appended_line_completes_is_a_new_citation() {
     let config = CONFIG.replace("frozen", "append_only");
     for (before, after) in [
         ("[label][key]\n", "[label][key]\n\n[key]: missing.md\n"),
@@ -224,32 +153,11 @@ fn appended_markdown_dependencies_are_new_citations() {
     ] {
         let dir = project(&config, before);
         write(dir.path(), "record.md", &record(after));
-        let data = run(dir.path(), &["check"], None, 1);
-        let findings = data["violations"].as_array().unwrap();
-        assert_eq!(findings.len(), 1, "{data}");
-        assert_eq!(findings[0]["rule_id"], "unresolved_reference/missing");
-        assert_eq!(findings[0]["details"]["source_protection"], "unprotected");
+        assert_eq!(
+            protection(&issues(dir.path()), "missing.md"),
+            ["unprotected"]
+        );
     }
-}
-
-#[test]
-fn appended_code_span_delimiters_do_not_protect_new_pattern_citations() {
-    let config = format!(
-        r#"{}
-[[parser.link_patterns]]
-pattern = '(?m)^([a-z]+\.md)$'
-relation = "references"
-code_spans = true
-"#,
-        CONFIG.replace("frozen", "append_only")
-    );
-    let dir = project(&config, "`missing.md\n");
-    write(dir.path(), "record.md", &record("`missing.md\n`\n"));
-    let data = run(dir.path(), &["check"], None, 1);
-    assert_eq!(
-        data["violations"][0]["details"]["source_protection"],
-        "unprotected"
-    );
 }
 
 #[test]
@@ -278,96 +186,52 @@ fn appended_superseded_citations_are_checked_even_when_a_prior_citation_is_prote
 }
 
 #[test]
-fn missing_baselines_remain_unknown_and_first_activation_is_unprotected() {
-    let config = CONFIG.replace("immutable_baseline = \"HEAD\"", "");
-    let dir = project(&config, "[missing](missing.md)\n");
-    let data = run(dir.path(), &["check"], None, 1);
-    assert_eq!(
-        data["violations"][0]["details"]["source_protection"],
-        "unknown"
-    );
+fn a_missing_baseline_leaves_protection_unknown_and_a_lock_that_just_armed_protects_nothing() {
+    let unanchored = CONFIG.replace("immutable_baseline = \"HEAD\"", "");
+    let dir = project(&unanchored, "[missing](missing.md)\n");
+    assert_eq!(protection(&issues(dir.path()), "missing.md"), ["unknown"]);
 
-    let config = CONFIG.replace(
+    let on_status = CONFIG.replace(
         "trigger = \"creation\"",
         "trigger = \"status\"\nstatuses = [\"sealed\"]",
     );
-    let dir = project(&config, "[missing](missing.md)\n");
-    let proposed = record("[missing](different.md)\n").replace("status: draft", "status: sealed");
-    let data = run(
+    let dir = project(&on_status, "[missing](missing.md)\n");
+    write(
         dir.path(),
-        &["check", "--content", "record.md=-"],
-        Some(proposed),
-        1,
+        "record.md",
+        &record("[missing](missing.md)\n").replace("status: draft", "status: sealed"),
     );
-    assert_eq!(data["violations"].as_array().unwrap().len(), 1);
     assert_eq!(
-        data["violations"][0]["details"]["source_protection"],
-        "unprotected"
+        protection(&issues(dir.path()), "missing.md"),
+        ["unprotected"]
     );
 }
 
 #[test]
-fn commit_steps_protect_records_created_after_the_selected_baseline() {
-    let config = CONFIG.replace(
+fn a_step_protects_a_record_created_after_the_baseline_and_a_snapshot_does_not() {
+    let steps = CONFIG.replace(
         "immutable_baseline = \"HEAD\"",
         "immutable_baseline = \"anchor\"",
     );
     let dir = TempDir::new().unwrap();
     let root = dir.path();
     git(root, &["init", "-q"]);
-    write(root, "nodex.toml", &format!("{config}{POLICY}"));
+    write(root, "nodex.toml", &steps);
     write(root, ".gitignore", "_index/\n");
     write(root, "index.md", "Index\n");
     commit(root);
     git(root, &["tag", "anchor"]);
     write(root, "record.md", &record("[missing](missing.md)\n"));
     commit(root);
-    run(root, &["check"], None, 0);
-    let snapshot = config.replace("[rules]", "[rules]\nimmutable_history = \"snapshot\"");
-    write(root, "nodex.toml", &format!("{snapshot}{POLICY}"));
-    let data = run(root, &["check"], None, 1);
-    assert_eq!(
-        data["violations"][0]["details"]["source_protection"],
-        "unprotected"
-    );
+    assert_eq!(protection(&issues(root), "missing.md"), ["protected"]);
+
+    let snapshot = steps.replace("[rules]", "[rules]\nimmutable_history = \"snapshot\"");
+    write(root, "nodex.toml", &snapshot);
+    assert_eq!(protection(&issues(root), "missing.md"), ["unprotected"]);
 }
 
 #[test]
-fn staged_protection_reads_the_index_instead_of_unstaged_citations() {
-    let config = CONFIG.replace("frozen", "append_only");
-    let dir = project(&config, "[original](missing.md)\n");
-    write(
-        dir.path(),
-        "record.md",
-        &record("[original](missing.md)\n\n[new](new.md)\n"),
-    );
-    run(dir.path(), &["check", "--staged"], None, 0);
-    run(dir.path(), &["check"], None, 1);
-}
-
-#[test]
-fn renaming_a_target_uses_the_same_protection_policy_as_check() {
-    let dir = project(CONFIG, "[target](target.md)\n");
-    let root = dir.path();
-    write(root, "target.md", "---\nid: target\n---\nTarget\n");
-    commit(root);
-    run(root, &["rename", "target.md", "moved.md"], None, 0);
-    assert!(root.join("moved.md").exists());
-    assert_eq!(
-        std::fs::read_to_string(root.join("record.md")).unwrap(),
-        record("[target](target.md)\n")
-    );
-    run(root, &["check"], None, 0);
-    let report = issues(root);
-    assert_eq!(
-        report["unresolved_edges"][0]["source_protection"],
-        "protected"
-    );
-    assert_eq!(report["unresolved_edges"][0]["severity"], "info");
-}
-
-#[test]
-fn frontmatter_protection_follows_the_authored_field() {
+fn a_frontmatter_citation_is_protected_by_the_lock_on_its_own_field() {
     let config = format!(
         r#"{CONFIG}
 [[parser.frontmatter_relations]]
@@ -378,41 +242,16 @@ retarget = "keep"
 name = "sources"
 trigger = "creation"
 fields = ["sources"]
-[[detection.unresolved_policy]]
-name = "protected-id"
-cause = "id_not_found"
-source_protection = "protected"
-severity = "info"
-[[detection.unresolved_policy]]
-name = "id"
-cause = "id_not_found"
-severity = "error"
 "#
     );
-    let dir = project(&config, "[body](body.md)\n");
-    let text = record("[body](body.md)\n").replace(
+    let dir = project(&config, "Body\n");
+    let text = record("Body\n").replace(
         "status: draft",
         "status: draft\nsources: [missing-source]\nrelated: [missing-related]",
     );
     write(dir.path(), "record.md", &text);
     commit(dir.path());
     let report = issues(dir.path());
-    let edges = report["unresolved_edges"].as_array().unwrap();
-    let source = edges
-        .iter()
-        .find(|e| e["relation"] == "derived_from")
-        .unwrap();
-    assert_eq!(source["severity"], "info");
-    assert_eq!(
-        source["sources"][0]["reference"]["location"]["field"],
-        "sources"
-    );
-    assert_eq!(
-        source["sources"][0]["rules"][0],
-        "frontmatter_immutable/sources"
-    );
-    let related = edges.iter().find(|e| e["relation"] == "related").unwrap();
-    assert_eq!(related["severity"], "error");
-    assert_eq!(related["source_protection"], "unprotected");
-    run(dir.path(), &["check"], None, 1);
+    assert_eq!(protection(&report, "missing-source"), ["protected"]);
+    assert_eq!(protection(&report, "missing-related"), ["unprotected"]);
 }

@@ -136,8 +136,6 @@ mod tests {
                 indexmap::IndexMap::from([(node.id.clone(), node)]),
                 Vec::new(),
                 Vec::new(),
-                Vec::new(),
-                Vec::new(),
                 next.graph.meta().clone(),
             )
         };

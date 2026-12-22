@@ -368,8 +368,7 @@ fn every_command_real_output_conforms_to_its_per_command_schema() {
          [kinds]\nallowed = [\"generic\"]\n\
          [statuses]\nallowed = [\"draft\", \"active\", \"superseded\"]\n\
          terminal = [\"superseded\"]\ninitial = \"draft\"\n\
-         [detection]\nstale_days = 30\n\
-         [[annotations]]\nname = \"todo\"\npattern = '\\[\\[TODO: (?P<task>[^\\]]+)\\]\\]'\nkey = \"task\"\n",
+         [detection]\nstale_days = 30\n",
     )
     .unwrap();
     write_doc(
@@ -501,7 +500,6 @@ fn every_command_real_output_conforms_to_its_per_command_schema() {
         ("query.stale", vec!["query", "stale"]),
         ("query.components", vec!["query", "components"]),
         ("query.recent", vec!["query", "recent"]),
-        ("query.annotations", vec!["query", "annotations"]),
         ("query.issues", vec!["query", "issues"]),
         ("query.covered-by", vec!["query", "covered-by", "src/x.rs"]),
         (

@@ -550,13 +550,6 @@ fn validate_rejects_effectful_duplicates_in_remaining_lists() {
                  [[parser.link_patterns]]\npattern = \"@ref\\\\(([^)]+)\\\\)\"\nrelation = \"refs\"\n",
             "link_patterns",
         ),
-        (
-            // body_line enum value list → doubled allowed-set entry
-            "[scope]\ninclude = [\"**/*.md\"]\n\
-                 [[rules.body_line]]\nname = \"lvl\"\npattern = \"level: (?P<lvl>\\\\w+)\"\n\
-                 enums = { lvl = [\"info\", \"info\"] }\n",
-            "enums.lvl",
-        ),
     ] {
         let config: Config = toml::from_str(toml).expect("parses");
         let err = config.validate().expect_err("duplicate must be refused");
@@ -776,8 +769,7 @@ fn validate_rejects_an_empty_enum_value_list() {
     // An empty enum is unsatisfiable and breaks self-consistency:
     // scaffold would default the required field to `""` and the
     // tool's own check would then reject the document. Refused at
-    // load, in the global block and overrides, symmetric with the
-    // body_line empty-enums guard.
+    // load, in the global block and overrides.
     let mut config: Config = toml::from_str(
         "[scope]\ninclude = [\"**/*.md\"]\n\
              [schema]\nrequired = [\"sev\"]\nenums = { sev = [] }\n",
@@ -1324,23 +1316,13 @@ fn validate_accepts_implicit_initial_permitted_by_status_enum() {
 
 #[test]
 fn scope_include_defaults_through_a_partial_scope_table() {
-    // A present `[scope]` table that sets only `exclude` /
-    // `conditional_exclude` must still take the `**/*.md` include
+    // A present `[scope]` table that sets only `exclude` must
+    // still take the `**/*.md` include
     // default — the serde footgun is that a bare `#[serde(default)]`
     // resolves the absent field to `[]` (matching nothing).
-    for toml in [
-        "[scope]\nexclude = [\"zzz/**\"]\n",
-        "[scope]\nconditional_exclude = [{ parent_glob = \"a/**\", \
-             child_glob = \"**/*\", condition = \"status_terminal\" }]\n",
-    ] {
-        let config: Config = toml::from_str(toml).expect("parses");
-        assert_eq!(
-            config.scope.include_globs(),
-            vec!["**/*.md".to_string()],
-            "partial [scope] keeps the include default"
-        );
-        config.validate().expect("partial scope is valid");
-    }
+    let config: Config = toml::from_str("[scope]\nexclude = [\"zzz/**\"]\n").expect("parses");
+    assert_eq!(config.scope.include_globs(), ["**/*.md"]);
+    config.validate().expect("partial scope is valid");
 
     // An EXPLICIT empty include scans nothing — rejected, not silently
     // accepted into an empty graph.
@@ -2010,257 +1992,6 @@ fn parse_when_error_mentions_quoting_unsupported() {
     );
 }
 
-// ─── Annotations validation ────────────────────────────────────────
-
-fn annotations_config(blocks: Vec<AnnotationConfig>) -> Config {
-    Config {
-        annotations: blocks,
-        ..Config::default()
-    }
-}
-
-#[test]
-fn validate_accepts_well_formed_annotation_pattern() {
-    annotations_config(vec![AnnotationConfig {
-        name: "promotes".into(),
-        pattern: r"\[PROMOTES:\s*(?P<id>[\w-]+)\]".into(),
-        key: "id".into(),
-
-        kinds: vec![],
-    }])
-    .validate()
-    .unwrap();
-}
-
-#[test]
-fn validate_rejects_a_superseded_reference_marker_no_annotation_declares() {
-    // A marker block that does not exist would load clean and exempt nothing,
-    // while its author believes the citation declared.
-    let marking = |name: &str| Config {
-        detection: DetectionConfig {
-            superseded_reference_ok_annotation: Some(name.into()),
-            ..DetectionConfig::default()
-        },
-        ..annotations_config(vec![AnnotationConfig {
-            name: "history".into(),
-            pattern: r"history:\s*(?P<target>[\w-]+)".into(),
-            key: "target".into(),
-            kinds: vec![],
-        }])
-    };
-    marking("history")
-        .validate()
-        .expect("a declared block loads");
-    let err = marking("histroy").validate().unwrap_err().to_string();
-    assert!(
-        err.contains("superseded_reference_ok_annotation") && err.contains("\"histroy\""),
-        "{err}"
-    );
-}
-
-#[test]
-fn validate_rejects_duplicate_annotation_name() {
-    let err = annotations_config(vec![
-        AnnotationConfig {
-            name: "x".into(),
-            pattern: r"(?P<k>\w+)".into(),
-            key: "k".into(),
-
-            kinds: vec![],
-        },
-        AnnotationConfig {
-            name: "x".into(),
-            pattern: r"(?P<j>\w+)".into(),
-            key: "j".into(),
-
-            kinds: vec![],
-        },
-    ])
-    .validate()
-    .unwrap_err();
-    match err {
-        Error::Config(msg) => assert!(msg.contains("declared more than once"), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_rejects_annotation_pattern_invalid_regex() {
-    let err = annotations_config(vec![AnnotationConfig {
-        name: "broken".into(),
-        pattern: r"(unclosed".into(),
-        key: "k".into(),
-
-        kinds: vec![],
-    }])
-    .validate()
-    .unwrap_err();
-    match err {
-        Error::Config(msg) => assert!(msg.contains("is not a valid regex"), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_rejects_annotation_key_missing_from_pattern() {
-    let err = annotations_config(vec![AnnotationConfig {
-        name: "typo".into(),
-        pattern: r"(?P<id>\w+)".into(),
-        // `key` references a capture name that doesn't exist in the
-        // pattern — at runtime this would silently extract zero
-        // markers, the textbook "no silent runtime skip" violation.
-        key: "topic".into(),
-
-        kinds: vec![],
-    }])
-    .validate()
-    .unwrap_err();
-    match err {
-        Error::Config(msg) => {
-            assert!(msg.contains("not a named capture"), "{msg}");
-            assert!(msg.contains("declared captures"), "{msg}");
-        }
-        _ => panic!("expected Config error"),
-    }
-}
-
-// ─── body_line validation ──────────────────────────────────────────
-
-fn body_line_config(blocks: Vec<BodyLineRuleConfig>) -> Config {
-    Config {
-        rules: RulesConfig {
-            body_line: blocks,
-            ..Default::default()
-        },
-        ..Config::default()
-    }
-}
-
-fn well_formed_body_line() -> BodyLineRuleConfig {
-    let mut enums = BTreeMap::new();
-    enums.insert("gate".into(), vec!["scope".into(), "design".into()]);
-    BodyLineRuleConfig {
-        name: "spec-log".into(),
-        pattern: r"^- \*\*(?P<gate>[a-z-]+)\*\*".into(),
-        enums,
-
-        kinds: vec![],
-    }
-}
-
-#[test]
-fn validate_accepts_well_formed_body_line_block() {
-    body_line_config(vec![well_formed_body_line()])
-        .validate()
-        .unwrap();
-}
-
-#[test]
-fn validate_rejects_body_line_duplicate_name() {
-    let err = body_line_config(vec![well_formed_body_line(), well_formed_body_line()])
-        .validate()
-        .unwrap_err();
-    match err {
-        Error::Config(msg) => assert!(msg.contains("declared more than once"), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_rejects_body_line_empty_enums() {
-    let mut block = well_formed_body_line();
-    block.enums.clear();
-    let err = body_line_config(vec![block]).validate().unwrap_err();
-    match err {
-        Error::Config(msg) => assert!(msg.contains("must have at least one entry"), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_rejects_body_line_enum_capture_missing_from_pattern() {
-    let mut block = well_formed_body_line();
-    block.enums.clear();
-    // `decision` is not a named capture in the pattern.
-    block.enums.insert("decision".into(), vec!["accept".into()]);
-    let err = body_line_config(vec![block]).validate().unwrap_err();
-    match err {
-        Error::Config(msg) => assert!(msg.contains("is not a named capture"), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_rejects_body_line_empty_allowed_list() {
-    let mut block = well_formed_body_line();
-    block.enums.insert("gate".into(), vec![]);
-    let err = body_line_config(vec![block]).validate().unwrap_err();
-    match err {
-        Error::Config(msg) => assert!(msg.contains("is empty"), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_rejects_body_line_unknown_kind() {
-    let mut block = well_formed_body_line();
-    block.kinds = vec!["spec".into()];
-    // Default kinds.allowed has no "spec" — Config::default has only generic/guide/readme.
-    let err = body_line_config(vec![block]).validate().unwrap_err();
-    match err {
-        Error::Config(msg) => assert!(msg.contains("not in kinds.allowed"), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_accepts_body_line_kinds_in_allowed() {
-    // Positive complement of `validate_rejects_body_line_unknown_kind`:
-    // a block whose `kinds` list is fully covered by `kinds.allowed`
-    // must load cleanly. Without this, a regression that
-    // accidentally tightened the validator (e.g. requiring kinds
-    // be non-empty) could pass with only the negative test green.
-    let mut block = well_formed_body_line();
-    block.kinds = vec!["guide".into()]; // "guide" is in default kinds.allowed
-    body_line_config(vec![block])
-        .validate()
-        .expect("body_line block with kinds in allowed must load");
-}
-
-// ─── Annotations validation ────────────────────────────────────────
-
-#[test]
-fn validate_rejects_annotation_unknown_kind() {
-    let err = annotations_config(vec![AnnotationConfig {
-        name: "promotes".into(),
-        pattern: r"(?P<id>\w+)".into(),
-        key: "id".into(),
-        kinds: vec!["learnng".into()],
-    }])
-    .validate()
-    .unwrap_err();
-    match err {
-        Error::Config(msg) => assert!(msg.contains("not in kinds.allowed"), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_accepts_annotations_kinds_in_allowed() {
-    // Positive complement of `validate_rejects_annotation_unknown_kind`.
-    // `validate_accepts_well_formed_annotation_pattern` covers the
-    // `kinds: vec![]` (no restriction) shape; this one anchors the
-    // *populated* positive path.
-    annotations_config(vec![AnnotationConfig {
-        name: "promotes".into(),
-        pattern: r"(?P<id>[\w-]+)".into(),
-        key: "id".into(),
-        kinds: vec!["guide".into()],
-    }])
-    .validate()
-    .expect("annotation with kinds in allowed must load");
-}
-
 // ─── git_drift_relations validation ────────────────────────────────
 
 #[test]
@@ -2329,44 +2060,11 @@ fn policy_row_for(
         cause,
         relations: relations.iter().map(|r| (*r).to_string()).collect(),
         glob: glob.map(str::to_string),
-        source_protection: None,
         source_kinds: Vec::new(),
         source_statuses: Vec::new(),
         history: None,
         severity,
     }
-}
-
-#[test]
-fn unresolved_policy_shadowing_covers_each_protection_state_independently() {
-    use crate::model::{ReferenceProtection, UnresolvedCause};
-    let mut config = Config::default();
-    config.rules.body_immutable = vec![body_immutable_block("record")];
-    let mut protected = policy_row(
-        "protected",
-        UnresolvedCause::Missing,
-        None,
-        UnresolvedSeverity::Info,
-    );
-    protected.source_protection = Some(ReferenceProtection::Protected);
-    let all = policy_row(
-        "all",
-        UnresolvedCause::Missing,
-        None,
-        UnresolvedSeverity::Error,
-    );
-    config.detection.unresolved_policy = vec![protected.clone(), all.clone()];
-    config.validate().unwrap();
-
-    let mut unprotected = protected.clone();
-    unprotected.name = "unprotected".into();
-    unprotected.source_protection = Some(ReferenceProtection::Unprotected);
-    let mut unknown = protected.clone();
-    unknown.name = "unknown".into();
-    unknown.source_protection = Some(ReferenceProtection::Unknown);
-    config.detection.unresolved_policy = vec![protected, unprotected, unknown, all];
-    let error = config.validate().unwrap_err().to_string();
-    assert!(error.contains("can never fire"), "{error}");
 }
 
 /// A source filter narrows a row to the kinds or statuses it lists, so a
@@ -2486,37 +2184,6 @@ fn unresolved_policy_history_covers_each_answer_and_only_an_absent_target() {
     config.detection.unresolved_policy = vec![recorded];
     let error = config.validate().unwrap_err().to_string();
     assert!(error.contains("declares a history"), "{error}");
-}
-
-#[test]
-fn unresolved_protection_selectors_require_a_lock_on_a_selected_source() {
-    use crate::model::{ReferenceProtection, UnresolvedCause};
-    let mut config = Config::default();
-    let mut row = policy_row(
-        "protected",
-        UnresolvedCause::Missing,
-        None,
-        UnresolvedSeverity::Error,
-    );
-    row.source_protection = Some(ReferenceProtection::Protected);
-    config.detection.unresolved_policy = vec![row];
-    assert!(
-        config
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("requires a lock")
-    );
-    config.rules.body_immutable = vec![body_immutable_block("record")];
-    config.validate().unwrap();
-    config.detection.unresolved_policy[0].relations = vec!["covers".into()];
-    assert!(
-        config
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("requires a lock")
-    );
 }
 
 #[test]
@@ -3234,7 +2901,6 @@ fn default_acyclic_relations_is_implements_everywhere() {
     assert!(defaults.naming.is_empty());
     assert!(defaults.frontmatter_immutable.is_empty());
     assert!(defaults.body_immutable.is_empty());
-    assert!(defaults.body_line.is_empty());
     assert!(defaults.immutable_baseline.is_none());
 }
 
@@ -3384,7 +3050,6 @@ fn body_immutable_block(name: &str) -> crate::config::BodyImmutableRuleConfig {
         trigger: crate::config::ImmutableTrigger::Terminal,
         kinds: vec![],
         statuses: Vec::new(),
-        append_section: None,
     }
 }
 
@@ -3418,8 +3083,7 @@ fn validate_rejects_body_immutable_duplicate_name() {
 #[test]
 fn validate_rejects_body_immutable_unknown_kind() {
     // A typo in `kinds` would silently match zero
-    // documents forever. Same "no silent runtime skips"
-    // discipline body_line / annotations apply.
+    // documents forever.
     let mut c = Config::default();
     let mut block = body_immutable_block("policy");
     block.kinds = vec!["adrr".into()]; // typo
@@ -3476,8 +3140,7 @@ fn validate_rejects_frontmatter_immutable_duplicate_name() {
 
 #[test]
 fn validate_rejects_frontmatter_immutable_empty_fields() {
-    // An empty `fields` list locks nothing — refused at load,
-    // same reason an empty enums list is refused for body_line.
+    // An empty `fields` list locks nothing — refused at load.
     let mut c = Config::default();
     c.rules.frontmatter_immutable = vec![frontmatter_immutable_block("empty", vec![])];
     let err = c.validate().unwrap_err();
@@ -3499,10 +3162,6 @@ fn validate_accepts_frontmatter_immutable_kind_scoped() {
 
 #[test]
 fn validate_rejects_frontmatter_immutable_kinds_not_in_allowed() {
-    // Mirror of `validate_rejects_body_line_unknown_kind` and
-    // `validate_rejects_annotation_unknown_kind` — the same
-    // typo-silently-matches-nothing failure mode lives on the
-    // frontmatter_immutable surface too.
     let mut c = Config::default();
     // Do *not* add "adr" to kinds.allowed — that's the bug.
     let mut block = frontmatter_immutable_block("lock", vec!["kind"]);
@@ -3527,36 +3186,6 @@ fn validate_accepts_body_immutable_block_with_allowed_kind() {
     block.kinds = vec!["adr".into()];
     c.rules.body_immutable = vec![block];
     c.validate().expect("well-formed block must load");
-}
-
-#[test]
-fn validate_confines_append_section_to_append_only_with_one_heading() {
-    let with = |mode, section: &str| {
-        let mut c = Config::default();
-        let mut block = body_immutable_block("policy");
-        block.mode = mode;
-        block.append_section = Some(section.into());
-        c.rules.body_immutable = vec![block];
-        c.validate()
-    };
-    use crate::config::BodyImmutableMode::{AppendOnly, Frozen};
-
-    with(AppendOnly, "## Corrections").expect("one heading under append_only loads");
-    match with(Frozen, "## Corrections").unwrap_err() {
-        Error::Config(msg) => assert!(msg.contains("mode = \"append_only\""), "{msg}"),
-        _ => panic!("expected Config error"),
-    }
-    for malformed in [
-        "Corrections",
-        "## Corrections\n- entry",
-        "##",
-        "\n## Corrections\n",
-    ] {
-        match with(AppendOnly, malformed).unwrap_err() {
-            Error::Config(msg) => assert!(msg.contains("exactly one markdown heading"), "{msg}"),
-            _ => panic!("expected Config error"),
-        }
-    }
 }
 
 #[test]
@@ -3792,44 +3421,6 @@ fn validate_rejects_link_pattern_with_multiple_capture_groups() {
         }
         _ => panic!("expected Config error"),
     }
-}
-
-#[test]
-fn validate_rejects_unknown_conditional_exclude_condition() {
-    // `builder::scanner::apply_conditional_excludes` only honours
-    // `status_terminal`. A misspelling like `status_terminated`
-    // would load cleanly and exclude nothing — a silent no-op
-    // rule. Refuse at load with the valid set in the message.
-    let mut config = Config::default();
-    config.scope.conditional_exclude = vec![ConditionalExclude {
-        parent_glob: "specs/*/spec.md".into(),
-        child_glob: "**/*".into(),
-        condition: "status_terminated".into(),
-        may_be_empty: false,
-    }];
-    let err = config.validate().unwrap_err();
-    match err {
-        Error::Config(msg) => {
-            assert!(msg.contains("scope.conditional_exclude[0]"), "msg: {msg}");
-            assert!(msg.contains("\"status_terminated\""), "msg: {msg}");
-            assert!(msg.contains("status_terminal"), "msg: {msg}");
-        }
-        _ => panic!("expected Config error"),
-    }
-}
-
-#[test]
-fn validate_accepts_status_terminal_conditional_exclude() {
-    let mut config = Config::default();
-    config.scope.conditional_exclude = vec![ConditionalExclude {
-        parent_glob: "specs/*/spec.md".into(),
-        child_glob: "**/*".into(),
-        condition: "status_terminal".into(),
-        may_be_empty: false,
-    }];
-    config
-        .validate()
-        .expect("status_terminal condition must validate");
 }
 
 #[test]

@@ -259,15 +259,6 @@ pub fn baseline_graph(
     // the baseline is missing through no decision of the project's: the
     // document vanishes from the before graph, so it reads as added and the
     // diff-aware rules have nothing to judge it against.
-    //
-    // Scope is not one of them. `scope.conditional_exclude` is evaluated from
-    // the same config on both sides, so a path it drops is one the project
-    // says is not its own — at the ref exactly as here, and permanently, since
-    // the config outlives any run. Where the two sides disagree it is because
-    // their content does, and what that produces is a record the current graph
-    // carries and the baseline does not: an absence the rules answer for
-    // themselves, in the population they report guarding, rather than one the
-    // ref build could guess at from a path.
     let warnings: Vec<Warning> = before_result
         .warnings
         .into_iter()

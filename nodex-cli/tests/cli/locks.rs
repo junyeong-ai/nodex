@@ -751,66 +751,6 @@ fn rename_and_retarget_skip_locked_bodies_with_a_warning() {
     );
 }
 
-#[test]
-fn append_section_takes_a_correction_and_refuses_any_other_append() {
-    let tmp = scratch();
-    let root = tmp.path();
-    let git = git_runner(root);
-    git(&["init", "-q"]);
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [statuses]\nallowed = [\"active\", \"superseded\"]\n\
-         terminal = [\"superseded\"]\ninitial = \"active\"\n\
-         [rules]\nimmutable_baseline = \"HEAD\"\n\
-         [[rules.body_immutable]]\nname = \"record\"\nmode = \"append_only\"\n\
-         trigger = \"creation\"\nappend_section = \"## Corrections\"\n",
-    )
-    .unwrap();
-    let record = "---\nid: adr-1\ntitle: One\nkind: generic\nstatus: active\n---\n\
-                  # One\n\n## Decision\n\nWe do X.\n";
-    write_doc(root, "docs/adr.md", record);
-    git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "base"]);
-
-    write_doc(
-        root,
-        "docs/adr.md",
-        &format!("{record}\n## Corrections\n\n- 2026-09-15 — the bound is 32, not 64\n"),
-    );
-    nodex(root).arg("build").assert().success();
-    nodex(root).arg("check").assert().success();
-
-    write_doc(
-        root,
-        "docs/adr.md",
-        &format!("{record}Also Y.\n\n## Corrections\n\n- 2026-09-15 — fixed\n"),
-    );
-    nodex(root).arg("build").assert().success();
-    let out = nodex(root).arg("check").assert().failure().code(1);
-    let env: Value =
-        serde_json::from_str(String::from_utf8_lossy(&out.get_output().stdout).trim()).unwrap();
-    let details = env
-        .pointer("/data/violations")
-        .and_then(Value::as_array)
-        .expect("violations array")
-        .iter()
-        .find(|v| v.get("rule_id").and_then(Value::as_str) == Some("body_immutable/record"))
-        .and_then(|v| v.get("details"))
-        .cloned()
-        .unwrap_or_else(|| panic!("body_immutable/record violation expected: {env}"));
-    assert_eq!(
-        details.get("append_section").and_then(Value::as_str),
-        Some("## Corrections"),
-        "{details}"
-    );
-    assert_eq!(
-        details.get("refusal").and_then(Value::as_str),
-        Some("outside_section"),
-        "{details}"
-    );
-}
-
 /// The move is the half that cannot be undone, so every refusal has to happen
 /// before it. Asking the rules for a verdict means rebuilding the project with
 /// the rewrites overlaid, and a project that does not build has no verdict to
@@ -929,59 +869,6 @@ fn rename_gates_the_anchored_document_the_move_produces() {
     assert!(
         moved.contains("id: \"generic-a\"") || moved.contains("id: generic-a"),
         "and the moved document carries it: {moved}"
-    );
-}
-
-/// A `conditional_exclude` eviction is not a destruction. Making a parent
-/// terminal drops its sub-artifacts from *scope* by design — their files stay
-/// on disk, unmodified — and `check` reports nothing for it on either plane.
-/// Refusing the transition would be a refusal with no reading to be consistent
-/// with, and once the parent is terminal no command could clear it.
-#[test]
-fn archiving_a_parent_that_evicts_a_frozen_sub_artifact_is_allowed() {
-    let tmp = scratch();
-    let project = tmp.path();
-    let git = git_runner(project);
-    git(&["init", "-q"]);
-    fs::write(
-        project.join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [[scope.conditional_exclude]]\nparent_glob = \"docs/**/SPEC.md\"\n\
-         child_glob = \"docs/**/note-*.md\"\n\
-         [kinds]\nallowed = [\"generic\"]\n\
-         [statuses]\nallowed = [\"active\", \"archived\"]\nterminal = [\"archived\"]\n\
-         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n\
-         [rules]\nimmutable_baseline = \"HEAD\"\n\
-         [[rules.body_immutable]]\nname = \"frozen\"\nmode = \"frozen\"\n\
-         trigger = \"creation\"\n",
-    )
-    .unwrap();
-    write_doc(
-        project,
-        "docs/spec/SPEC.md",
-        "---\nid: generic-SPEC\ntitle: Spec\nkind: generic\nstatus: active\n---\n# Spec\n",
-    );
-    write_doc(
-        project,
-        "docs/spec/note-a.md",
-        "---\nid: generic-note-a\ntitle: A\nkind: generic\nstatus: archived\n---\n# A\n",
-    );
-    git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "a frozen note under an active spec"]);
-
-    nodex(project)
-        .args(["lifecycle", "set", "generic-SPEC", "--status", "archived"])
-        .assert()
-        .success();
-    let data = run_json(nodex(project).arg("check"));
-    assert_eq!(
-        data.get("total").and_then(Value::as_u64),
-        Some(0),
-        "the read plane agrees there is nothing to report: {data}"
-    );
-    assert!(
-        project.join("docs/spec/note-a.md").exists(),
-        "and the evicted note is still on disk — it left scope, not the project"
     );
 }
 

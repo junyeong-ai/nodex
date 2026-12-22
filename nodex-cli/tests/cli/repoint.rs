@@ -283,65 +283,6 @@ fn a_rename_leaves_references_to_a_document_whose_identity_it_cannot_carry() {
     );
 }
 
-#[test]
-fn a_move_writes_no_repoint_at_a_path_the_move_gives_to_somebody_else() {
-    // The target does not move; the move evicts it from scope, and the
-    // spelling that would name it from the new directory is shadowed by a
-    // document at the root. A repoint judged against the project the move
-    // leaves would ask what stands at the destination and then check that
-    // the write names what stands at the destination — which is no check
-    // at all, and the edge changes document under an envelope reporting
-    // success.
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"**/*.md\"]\n\
-         [[scope.conditional_exclude]]\n\
-         parent_glob = \"b/SPEC.md\"\nchild_glob = \"b/desired.md\"\n\
-         [statuses]\nallowed = [\"active\", \"archived\"]\n\
-         terminal = [\"archived\"]\n",
-    )
-    .unwrap();
-    write_doc(
-        root,
-        "a/deep/SPEC.md",
-        "---\nid: spec\ntitle: S\nkind: generic\nstatus: archived\n---\n\
-         [target](../../b/desired.md)\n",
-    );
-    write_doc(
-        root,
-        "b/desired.md",
-        "---\nid: desired\ntitle: D\nkind: generic\nstatus: active\n---\nd\n",
-    );
-    write_doc(
-        root,
-        "desired.md",
-        "---\nid: shadow\ntitle: S\nkind: generic\nstatus: active\n---\ns\n",
-    );
-    nodex(root).arg("build").assert().success();
-    let env = run_envelope(nodex(root).args(["rename", "a/deep/SPEC.md", "b/SPEC.md"]));
-    assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    assert!(
-        fs::read_to_string(root.join("b/SPEC.md"))
-            .unwrap()
-            .contains("[target](../../b/desired.md)"),
-        "the reference is left as it is rather than pointed at the shadow"
-    );
-    nodex(root).arg("build").assert().success();
-    let env = run_envelope(nodex(root).args(["query", "node", "spec"]));
-    let outgoing = env
-        .pointer("/data/outgoing")
-        .and_then(Value::as_array)
-        .expect("outgoing");
-    assert!(
-        outgoing
-            .iter()
-            .all(|edge| edge.get("target").and_then(Value::as_str) != Some("shadow")),
-        "no edge was moved onto a document nobody named: {outgoing:?}"
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn a_move_writes_no_repoint_where_the_moved_file_changes_which_document_it_is() {

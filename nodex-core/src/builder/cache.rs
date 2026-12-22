@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 use crate::hash;
-use crate::model::{Node, RawAnnotation, RawBodyLineMatch, RawEdge};
+use crate::model::{Node, RawEdge};
 use crate::path_guard;
 
 /// Cached parse result for a single document.
@@ -13,10 +13,6 @@ pub struct CacheEntry {
     pub content_hash: String,
     pub node: Node,
     pub raw_edges: Vec<RawEdge>,
-    #[serde(default)]
-    pub raw_annotations: Vec<RawAnnotation>,
-    #[serde(default)]
-    pub raw_body_line_matches: Vec<RawBodyLineMatch>,
 }
 
 /// On-disk shape version of `cache.json`. Bump on any change to the
@@ -27,7 +23,7 @@ pub struct CacheEntry {
 /// error), so a cache written by a binary with a different entry shape
 /// can never deserialize leniently into defaulted fields and serve
 /// stale nodes.
-const CACHE_SCHEMA_VERSION: u32 = 8;
+const CACHE_SCHEMA_VERSION: u32 = 9;
 
 /// Incremental build cache. Maps relative path → CacheEntry.
 ///
@@ -194,23 +190,13 @@ impl BuildCache {
     /// bundling into a wrapper struct would obscure the data flow
     /// without removing the parameters from the caller's hot path.
     #[allow(clippy::too_many_arguments)]
-    pub fn insert(
-        &mut self,
-        rel_path: PathBuf,
-        content: &str,
-        node: Node,
-        raw_edges: &[RawEdge],
-        raw_annotations: &[RawAnnotation],
-        raw_body_line_matches: &[RawBodyLineMatch],
-    ) {
+    pub fn insert(&mut self, rel_path: PathBuf, content: &str, node: Node, raw_edges: &[RawEdge]) {
         let previous = self.entries.insert(
             rel_path.clone(),
             CacheEntry {
                 content_hash: hash::sha256_hex(content),
                 node,
                 raw_edges: raw_edges.to_vec(),
-                raw_annotations: raw_annotations.to_vec(),
-                raw_body_line_matches: raw_body_line_matches.to_vec(),
             },
         );
         if let (Some(revisions), Some(previous)) = (&mut self.revisions, previous) {
@@ -265,7 +251,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: hash::sha256_hex("content"),
             parse_issues: vec![],
@@ -275,7 +260,7 @@ mod tests {
             config_hash: "cfg".to_string(),
             ..BuildCache::default()
         };
-        cache.insert(PathBuf::from("docs/a.md"), "content", node, &[], &[], &[]);
+        cache.insert(PathBuf::from("docs/a.md"), "content", node, &[]);
         cache
     }
 

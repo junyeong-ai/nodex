@@ -253,7 +253,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -266,14 +265,7 @@ mod tests {
         for n in nodes {
             map.insert(n.id.clone(), n);
         }
-        Graph::new(
-            map,
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        )
+        Graph::new(map, vec![], vec![], crate::model::GraphMeta::default())
     }
 
     #[test]
@@ -651,14 +643,7 @@ mod tests {
                 location: "frontmatter:related".to_string(),
             },
         ];
-        let g = Graph::new(
-            map,
-            edges,
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        );
+        let g = Graph::new(map, edges, vec![], crate::model::GraphMeta::default());
         let cfg = Config::default();
         let entries = compute_similarity(
             &g,
@@ -1013,8 +998,6 @@ mod tests {
         graph = Graph::new(
             graph.nodes().clone(),
             edges,
-            vec![],
-            vec![],
             vec![],
             crate::model::GraphMeta::default(),
         );

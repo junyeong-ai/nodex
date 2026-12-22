@@ -104,8 +104,7 @@ pub struct IssueSummary {
 /// this function is *not* pure over the graph alone: classifying
 /// unresolved edges calls [`find_unresolved_edges`], which probes the
 /// filesystem to distinguish "target file missing on disk" (`Missing`)
-/// from "target file present but outside scan scope, most commonly via
-/// `[[scope.conditional_exclude]]`" (`ExcludedFromScope`). The probe
+/// from "target file present but outside scan scope" (`ExcludedFromScope`). The probe
 /// joins paths against `root` (and the source file's parent directory)
 /// and never reads file contents; it cannot reach beyond the project
 /// root by construction. The rule pass also runs every external rule's
@@ -299,7 +298,6 @@ fn unresolved_from(
         cause,
         &edge.relation,
         sought.names(),
-        source_protection,
         source_node,
         history.as_ref().map(TargetRecord::history),
         policy,
@@ -333,7 +331,7 @@ fn unresolved_from(
 /// `relations` (which relation carries the reference — empty admits every
 /// one), `glob` (which name the resolution sought, matching any of them;
 /// load-time validation confines a glob to causes that sought a name at
-/// all), `source_protection`, `source_kinds` and `source_statuses` (the kind
+/// all), `source_kinds` and `source_statuses` (the kind
 /// and status of the document holding the reference), and `history` (what the
 /// project's history holds of a target the project holds nowhere). The
 /// fallthrough is `warning`, unattributed.
@@ -341,14 +339,12 @@ fn assign_policy(
     cause: UnresolvedCause,
     relation: &str,
     sought: &[String],
-    source_protection: crate::model::ReferenceProtection,
     source: Option<&Node>,
     history: Option<TargetHistory>,
     policy: &[(&UnresolvedPolicyRuleConfig, Option<GlobMatcher>)],
 ) -> (UnresolvedSeverity, Option<String>) {
     for (row, matcher) in policy {
         if row.cause != cause
-            || !row.admits_protection(source_protection)
             || !row.matches_relation(relation)
             || !row.admits_source_kind(source.map(|node| node.kind.as_str()))
             || !row.admits_source_status(source.map(|node| node.status.as_str()))
@@ -370,9 +366,8 @@ fn assign_policy(
 /// [`UnresolvedCause::Missing`] — a path that is no document of the graph,
 /// graphed or not (the build records an unparsed one as `TargetUnparsed`) —
 /// is refined, through the one probe that stats the disk: content that
-/// exists there is exclusion (most commonly `conditional_exclude` — and for
-/// the path-only relation, a covered directory, which is out-of-graph by
-/// nature); the fall-through remains `Missing`. Every other cause is final
+/// exists there is exclusion (for the path-only relation, a covered directory, which
+/// is out-of-graph by nature); the fall-through remains `Missing`. Every other cause is final
 /// at the refusal site.
 fn classify_unresolved(
     cause: UnresolvedCause,
@@ -441,7 +436,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -454,7 +448,7 @@ mod tests {
         for n in nodes {
             map.insert(n.id.clone(), n);
         }
-        Graph::new(map, edges, vec![], vec![], vec![], GraphMeta::default())
+        Graph::new(map, edges, Vec::new(), GraphMeta::default())
     }
 
     fn dangling(source: &str, raw: &str, relation: &str) -> Edge {
@@ -500,7 +494,6 @@ mod tests {
             cause,
             relations: relations.iter().map(|r| (*r).to_string()).collect(),
             glob: glob.map(str::to_string),
-            source_protection: None,
             source_kinds: Vec::new(),
             source_statuses: Vec::new(),
             history: None,

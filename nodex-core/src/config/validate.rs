@@ -241,7 +241,6 @@ fn claimants<'a>(
     relations: &std::collections::BTreeSet<String>,
     coverage: &mut super::cover::Coverage<'a>,
 ) -> Option<Vec<&'a str>> {
-    use crate::model::ReferenceProtection::{Protected, Unknown, Unprotected};
     use crate::model::TargetHistory::{Recorded, Unrecorded};
     let relations = classes(
         &row.relations,
@@ -265,10 +264,6 @@ fn claimants<'a>(
             .iter()
             .any(|other| other.source_statuses.contains(status))
     });
-    let states = row.source_protection.map_or_else(
-        || vec![Protected, Unprotected, Unknown],
-        |state| vec![state],
-    );
     let histories = row
         .history
         .map_or_else(|| vec![Recorded, Unrecorded], |history| vec![history]);
@@ -276,25 +271,22 @@ fn claimants<'a>(
     for relation in &relations {
         for kind in &kinds {
             for status in &statuses {
-                for &state in &states {
-                    for &history in &histories {
-                        let claiming: Vec<(usize, Option<&str>)> = earlier
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, other)| {
-                                other.cause == row.cause
-                                    && other.admits_protection(state)
-                                    && other.matches_relation(relation)
-                                    && other.admits_source_kind(Some(kind))
-                                    && other.admits_source_status(Some(status))
-                                    && other.admits_history(Some(history))
-                            })
-                            .map(|(index, other)| (index, other.glob.as_deref()))
-                            .collect();
-                        for index in coverage.covered_by(&claiming, row.glob.as_deref())? {
-                            if !claimants.contains(&earlier[index].name.as_str()) {
-                                claimants.push(earlier[index].name.as_str());
-                            }
+                for &history in &histories {
+                    let claiming: Vec<(usize, Option<&str>)> = earlier
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, other)| {
+                            other.cause == row.cause
+                                && other.matches_relation(relation)
+                                && other.admits_source_kind(Some(kind))
+                                && other.admits_source_status(Some(status))
+                                && other.admits_history(Some(history))
+                        })
+                        .map(|(index, other)| (index, other.glob.as_deref()))
+                        .collect();
+                    for index in coverage.covered_by(&claiming, row.glob.as_deref())? {
+                        if !claimants.contains(&earlier[index].name.as_str()) {
+                            claimants.push(earlier[index].name.as_str());
                         }
                     }
                 }
@@ -1359,43 +1351,6 @@ impl Config {
                     name = row.name,
                 )));
             }
-            if matches!(
-                row.source_protection,
-                Some(
-                    crate::model::ReferenceProtection::Protected
-                        | crate::model::ReferenceProtection::Unknown
-                )
-            ) && !unresolved_relations.iter().any(|relation| {
-                if !row.matches_relation(relation)
-                    || !row
-                        .cause
-                        .reachable_for(self.parser.is_id_relation(relation))
-                {
-                    return false;
-                }
-                let field = self
-                    .parser
-                    .frontmatter_relation(relation)
-                    .map(|entry| entry.field.as_str())
-                    .or_else(|| {
-                        (crate::model::edge::ID_RESOLVED_RELATIONS.contains(&relation.as_str())
-                            || crate::model::edge::is_path_only_relation(relation))
-                        .then_some(relation.as_str())
-                    });
-                match field {
-                    Some(field) => self
-                        .rules
-                        .frontmatter_immutable
-                        .iter()
-                        .any(|block| block.locks_field(field)),
-                    None => !self.rules.body_immutable.is_empty(),
-                }
-            }) {
-                return Err(Error::Config(format!(
-                    "detection.unresolved_policy[{idx}] ({:?}).source_protection requires a lock covering a selected reference source",
-                    row.name
-                )));
-            }
             if let Some(claimants) = claimants(
                 row,
                 &self.detection.unresolved_policy[..idx],
@@ -1728,47 +1683,14 @@ impl Config {
         Ok(())
     }
 
-    /// Body-extraction and scope patterns — `scope.conditional_exclude`,
-    /// `parser.link_patterns` (exactly one capture group; relation never
+    /// Body-extraction patterns — `parser.link_patterns` (exactly one capture group; relation never
     /// one whose resolution mode is code-fixed: the path-only `covers`
     /// or the id-resolved `supersedes` / `implements` / `related`),
-    /// `rules.body_line` and `[[annotations]]`
-    /// (unique names, compiled regex, every enum/key capture present,
-    /// valid `kinds`), and `parser.extensions` (non-empty, dot-prefixed).
+    /// `[[rules.external]]` (unique names, a program, valid `kinds`), and
+    /// `parser.extensions` (non-empty, dot-prefixed).
     /// All under the same "no silent runtime skips" discipline as the
     /// rest of the loader.
     fn validate_extraction(&self) -> Result<()> {
-        for (idx, ce) in self.scope.conditional_exclude.iter().enumerate() {
-            globset::Glob::new(&ce.parent_glob).map_err(|e| {
-                Error::Config(format!(
-                    "scope.conditional_exclude[{idx}].parent_glob {:?} is not a valid glob: {e}",
-                    ce.parent_glob
-                ))
-            })?;
-            globset::Glob::new(&ce.child_glob).map_err(|e| {
-                Error::Config(format!(
-                    "scope.conditional_exclude[{idx}].child_glob {:?} is not a valid glob: {e}",
-                    ce.child_glob
-                ))
-            })?;
-            // `builder::scanner::apply_conditional_excludes` only
-            // honours `condition = "status_terminal"`; any other value
-            // is silently skipped, which would make the rule load
-            // cleanly and exclude nothing. Reject unknown conditions
-            // at load so a typo surfaces with the valid set in the
-            // error message.
-            if !CONDITIONAL_EXCLUDE_CONDITIONS
-                .iter()
-                .any(|c| *c == ce.condition)
-            {
-                return Err(Error::Config(format!(
-                    "scope.conditional_exclude[{idx}].condition {value:?} is unknown; \
-                     valid values: {valid:?}",
-                    value = ce.condition,
-                    valid = CONDITIONAL_EXCLUDE_CONDITIONS,
-                )));
-            }
-        }
         // An identical (pattern, relation) pair declared twice would
         // extract every matching reference twice — duplicated edges in
         // the graph. A typo, reject it.
@@ -1844,71 +1766,6 @@ impl Config {
         // Body-line rules: compile, enum keys ∈ named captures, kinds
         // valid, names unique, `enums` non-empty. Same "no silent
         // runtime skips" discipline.
-        let mut body_line_names: std::collections::BTreeSet<&str> =
-            std::collections::BTreeSet::new();
-        for (idx, bl) in self.rules.body_line.iter().enumerate() {
-            if bl.name.trim().is_empty() {
-                return Err(Error::Config(format!(
-                    "rules.body_line[{idx}].name must be a non-empty string"
-                )));
-            }
-            if !body_line_names.insert(bl.name.as_str()) {
-                return Err(Error::Config(format!(
-                    "rules.body_line[{idx}].name {:?} is declared more than once; \
-                     names must be unique so violation rule_ids stay distinguishable",
-                    bl.name
-                )));
-            }
-            let re = regex::Regex::new(&bl.pattern).map_err(|e| {
-                Error::Config(format!(
-                    "rules.body_line[{idx}] ({name:?}).pattern {pat:?} is not a valid regex: {e}",
-                    name = bl.name,
-                    pat = bl.pattern
-                ))
-            })?;
-            if bl.enums.is_empty() {
-                return Err(Error::Config(format!(
-                    "rules.body_line[{idx}] ({name:?}).enums must have at least one entry — \
-                     a body_line rule without an enum check has no failure mode and would \
-                     silently never fire",
-                    name = bl.name
-                )));
-            }
-            let capture_names: Vec<&str> = re.capture_names().flatten().collect();
-            for capture in bl.enums.keys() {
-                if !capture_names.contains(&capture.as_str()) {
-                    return Err(Error::Config(format!(
-                        "rules.body_line[{idx}] ({name:?}).enums.{capture} is not a named \
-                         capture in pattern {pat:?}; declared captures: {caps:?}",
-                        name = bl.name,
-                        pat = bl.pattern,
-                        caps = capture_names
-                    )));
-                }
-            }
-            for (capture, allowed) in &bl.enums {
-                if allowed.is_empty() {
-                    return Err(Error::Config(format!(
-                        "rules.body_line[{idx}] ({name:?}).enums.{capture} is empty; \
-                         an empty allowed set rejects every captured value",
-                        name = bl.name
-                    )));
-                }
-                let mut seen_values = std::collections::BTreeSet::new();
-                if let Some(dup) = allowed.iter().find(|v| !seen_values.insert(v.as_str())) {
-                    return Err(Error::Config(format!(
-                        "rules.body_line[{idx}] ({name:?}).enums.{capture} lists {dup:?} \
-                         more than once — drop the duplicate",
-                        name = bl.name
-                    )));
-                }
-            }
-            self.validate_kinds(
-                &format!("rules.body_line[{idx}] ({name:?})", name = bl.name),
-                &bl.kinds,
-            )?;
-        }
-
         // External rules: a name per block, unique, and a program to run.
         let mut external_names: std::collections::BTreeSet<&str> =
             std::collections::BTreeSet::new();
@@ -1940,57 +1797,6 @@ impl Config {
                 &format!("rules.external[{idx}] ({name:?})", name = block.name),
                 &block.kinds,
             )?;
-        }
-
-        // Annotation patterns: compile, key ∈ named captures, kinds
-        // valid, names unique. Same "no silent runtime skips" discipline
-        // as everywhere else — a typo in `key` or `kinds`
-        // would otherwise silently extract zero markers forever.
-        let mut annotation_names: std::collections::BTreeSet<&str> =
-            std::collections::BTreeSet::new();
-        for (idx, ann) in self.annotations.iter().enumerate() {
-            if ann.name.trim().is_empty() {
-                return Err(Error::Config(format!(
-                    "annotations[{idx}].name must be a non-empty string"
-                )));
-            }
-            if !annotation_names.insert(ann.name.as_str()) {
-                return Err(Error::Config(format!(
-                    "annotations[{idx}].name {:?} is declared more than once; \
-                     names must be unique so CLI filters and JSON output stay deterministic",
-                    ann.name
-                )));
-            }
-            let re = regex::Regex::new(&ann.pattern).map_err(|e| {
-                Error::Config(format!(
-                    "annotations[{idx}] ({name:?}).pattern {pat:?} is not a valid regex: {e}",
-                    name = ann.name,
-                    pat = ann.pattern
-                ))
-            })?;
-            let capture_names: Vec<&str> = re.capture_names().flatten().collect();
-            if !capture_names.iter().any(|n| *n == ann.key) {
-                return Err(Error::Config(format!(
-                    "annotations[{idx}] ({name:?}).key {key:?} is not a named capture in \
-                     pattern {pat:?}; declared captures: {caps:?}",
-                    name = ann.name,
-                    key = ann.key,
-                    pat = ann.pattern,
-                    caps = capture_names
-                )));
-            }
-            self.validate_kinds(
-                &format!("annotations[{idx}] ({name:?})", name = ann.name),
-                &ann.kinds,
-            )?;
-        }
-        if let Some(name) = &self.detection.superseded_reference_ok_annotation
-            && !annotation_names.contains(name.as_str())
-        {
-            return Err(Error::Config(format!(
-                "detection.superseded_reference_ok_annotation names {name:?}, which no \
-                 [[annotations]] block declares; declare the marker there or remove the key"
-            )));
         }
 
         // The graph has no notion of "no extensions"; an empty list
@@ -2183,28 +1989,6 @@ impl Config {
                     arming: b.arming(),
                 }),
         )?;
-        for (idx, block) in self.rules.body_immutable.iter().enumerate() {
-            let ctx = format!("rules.body_immutable[{idx}] ({:?})", block.name);
-            let Some(section) = &block.append_section else {
-                continue;
-            };
-            match block.mode {
-                BodyImmutableMode::AppendOnly => {}
-                BodyImmutableMode::Frozen => {
-                    return Err(Error::Config(format!(
-                        "{ctx}.append_section confines where an append_only body may grow; \
-                         mode = \"frozen\" lets the body grow nowhere — use \
-                         mode = \"append_only\" or remove append_section"
-                    )));
-                }
-            }
-            if crate::parser::body::parse_heading(section).is_none() {
-                return Err(Error::Config(format!(
-                    "{ctx}.append_section {section:?} must be exactly one markdown heading \
-                     with text, e.g. \"## Corrections\""
-                )));
-            }
-        }
         Ok(())
     }
 
@@ -2558,7 +2342,7 @@ impl Config {
             // self-consistency: scaffold defaults a required enum field
             // to its first value, which here falls through to `""`, and
             // the tool's own `check` then flags the document it just
-            // wrote. Reject at load, symmetric with the body_line guard.
+            // wrote. Reject at load.
             if allowed.is_empty() {
                 return Err(Error::Config(format!(
                     "{ctx}: enums.{field} must list at least one value — an empty enum is \

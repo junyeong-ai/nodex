@@ -80,14 +80,12 @@ pub struct Node {
 
     // === Body fingerprints (parser-computed; never authored) ===
     //
-    // `body_hash`, `body_lines_hash` and `body_structure` are the
+    // `body_hash` and `body_lines_hash` are the
     // structural fingerprint of the document body, computed once at parse
     // time and stored on the node so check-time rules stay pure functions
     // of `(graph, config)`. They drive [`crate::rules::body_immutable`]:
     // the `frozen` mode compares `body_hash`; the `append_only` mode
-    // compares `body_lines_hash` for prefix equality, and reads
-    // `body_structure` when its growth is confined to a section. The hashes
-    // are SHA-256 hex digests via [`crate::hash::sha256_hex`] — same
+    // compares `body_lines_hash` for prefix equality. The hashes are SHA-256 hex digests via [`crate::hash::sha256_hex`] — same
     // algorithm the build cache uses, so swapping is a single-file edit.
     /// SHA-256 hex of the body text after frontmatter splitting,
     /// `""` for a body-less document.
@@ -99,10 +97,6 @@ pub struct Node {
     /// vector for prefix equality. Empty for a body-less document.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub body_lines_hash: Vec<String>,
-    /// The body's sections and resolved reference definitions
-    /// ([`crate::parser::body::extract_structure`]).
-    #[serde(default, skip_serializing_if = "crate::model::BodyStructure::is_empty")]
-    pub body_structure: crate::model::BodyStructure,
     /// The file line the body's first line is on: 1 without frontmatter,
     /// the line after the closing fence otherwise. Every line the graph
     /// reports counts from the top of the file; this is where the body's
@@ -289,7 +283,6 @@ impl From<&Node> for NodeMetadata {
             inferred_fields,
             body_hash: _,
             body_lines_hash: _,
-            body_structure: _,
             body_start_line: _,
             content_hash: _,
         } = node;
@@ -345,7 +338,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],

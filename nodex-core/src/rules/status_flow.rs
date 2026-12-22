@@ -389,7 +389,6 @@ transitions = { proposed = ["active", "archived"], active = ["superseded", "arch
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -403,14 +402,7 @@ transitions = { proposed = ["active", "archived"], active = ["superseded", "arch
 
     fn graph(nodes: &[Node]) -> Graph {
         let map: IndexMap<String, Node> = nodes.iter().map(|n| (n.id.clone(), n.clone())).collect();
-        Graph::new(
-            map,
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        )
+        Graph::new(map, vec![], vec![], crate::model::GraphMeta::default())
     }
 
     fn snapshot(nodes: &[Node]) -> Arc<Positions> {
@@ -423,8 +415,6 @@ transitions = { proposed = ["active", "archived"], active = ["superseded", "arch
         let map: IndexMap<String, Node> = nodes.iter().map(|n| (n.id.clone(), n.clone())).collect();
         let broken = Graph::new(
             map,
-            vec![],
-            vec![],
             vec![],
             vec![crate::model::ParseFailure {
                 path: path.to_string(),

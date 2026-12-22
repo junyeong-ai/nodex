@@ -1,6 +1,5 @@
 mod detect;
 mod filter;
-mod markers;
 mod score;
 mod traverse;
 
@@ -118,25 +117,6 @@ pub enum QueryCommand {
         id: String,
         #[arg(long, default_value_t = 1)]
         depth: u32,
-    },
-    /// Group body-text annotations (`[[annotations]]`) by pattern + key
-    Annotations {
-        /// Restrict output to a single pattern name (matches `[[annotations]].name`).
-        #[arg(long)]
-        name: Option<String>,
-        /// Frontmatter fields to attach to each source (comma-separated).
-        /// Each name must be either a built-in frontmatter field or
-        /// declared in `[schema]` (validated against
-        /// `Config::declared_fields_universe` at load).
-        #[arg(long, value_delimiter = ',')]
-        with_frontmatter: Vec<String>,
-        /// Drop entries whose occurrence `count` is below the
-        /// threshold. `--min-count 3` surfaces only keys repeated at
-        /// least three times. Groups left empty after the filter are
-        /// dropped from the output entirely. Default `1` keeps every
-        /// entry (no-op).
-        #[arg(long, default_value_t = 1)]
-        min_count: usize,
     },
     /// Every node whose dependency chain reaches `<id>` within `--depth`
     /// hops (reverse traversal, follows incoming edges only).
@@ -365,11 +345,6 @@ pub fn run(root: &Path, args: QueryArgs, pretty: bool, today: NaiveDate) -> Resu
         QueryCommand::Neighborhood { id, depth } => {
             traverse::run_neighborhood(root, &id, depth, pretty)
         }
-        QueryCommand::Annotations {
-            name,
-            with_frontmatter,
-            min_count,
-        } => markers::run_annotations(root, name.as_deref(), with_frontmatter, min_count, pretty),
         QueryCommand::Dependents {
             id,
             depth,

@@ -641,47 +641,6 @@ fn a_chord_inside_a_tangle_is_not_a_cycle_the_walk_arrived_with() {
     );
 }
 
-/// Where a finding sits in a body is not which finding it is.
-///
-/// The pairing key carried the body line number, so inserting a paragraph
-/// renumbered every finding below it and the gate answered for offences that
-/// were already there — a write seam refused an edit that only added prose.
-#[test]
-fn text_added_above_a_flagged_line_is_not_a_flag_the_edit_added() {
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n[kinds]\nallowed = [\"generic\"]\n\
-         [[rules.body_line]]\nname = \"step\"\n\
-         pattern = '^- (?<state>[a-z]+): .+$'\n\
-         [rules.body_line.enums]\nstate = [\"todo\", \"done\"]\n",
-    )
-    .unwrap();
-    write_doc(
-        root,
-        "docs/a.md",
-        "---\nid: a\ntitle: A\nkind: generic\nstatus: active\n---\n\n- todo: fine\n- bogus: bad\n",
-    );
-    nodex(root).arg("build").assert().success();
-
-    let proposal = root.join("with-a-paragraph.md");
-    fs::write(
-        &proposal,
-        "---\nid: a\ntitle: A\nkind: generic\nstatus: active\n---\n\nAn added sentence.\n\n- todo: fine\n- bogus: bad\n",
-    )
-    .unwrap();
-    let env = envelope_of(nodex(root).args([
-        "check",
-        "--content",
-        &format!("docs/a.md={}", proposal.display()),
-    ]));
-    assert_eq!(
-        env["data"]["total"], 0,
-        "the offending line is the one it always was, two lines lower: {env}"
-    );
-}
-
 /// Where an unresolved reference sits in a body is not which reference it is.
 ///
 /// `Edge::location` is `L<n>`, and it was part of the pairing key, so adding
@@ -1348,71 +1307,6 @@ fn a_repair_does_not_pay_for_breaking_a_different_document() {
     );
 }
 
-/// A file that could not be read has no bytes to be identified by, so it is
-/// identified by which file it is.
-///
-/// The builder records the empty digest for a read that failed, and the
-/// pairing key kept the digest while dropping everything else — giving every
-/// unreadable file in the project one identity. A mutation that left a
-/// *different* file unreadable than the one already was paired with it and
-/// passed, onto a `check` naming a document it had never named.
-#[cfg(unix)]
-#[test]
-fn an_unreadable_file_is_not_every_other_unreadable_file() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n[kinds]\nallowed = [\"generic\"]\n\
-         [statuses]\nallowed = [\"active\", \"done\"]\nterminal = [\"done\"]\n\
-         [[scope.conditional_exclude]]\n\
-         parent_glob = \"docs/*/SPEC.md\"\nchild_glob = \"docs/*/note.md\"\n",
-    )
-    .unwrap();
-    // `docs/a/note.md` is out of scope behind its terminal parent; only
-    // `docs/b/note.md` is read, and only it fails.
-    write_doc(
-        root,
-        "docs/a/SPEC.md",
-        "---\nid: sa\ntitle: SA\nkind: generic\nstatus: done\n---\n# SA\n",
-    );
-    for name in ["a", "b"] {
-        let note = root.join(format!("docs/{name}/note.md"));
-        write_doc(root, &format!("docs/{name}/note.md"), "unreadable\n");
-        fs::set_permissions(&note, fs::Permissions::from_mode(0o000)).unwrap();
-    }
-    let broken = |root: &std::path::Path| -> Vec<String> {
-        envelope_of(nodex(root).arg("check"))
-            .pointer("/data/violations")
-            .and_then(Value::as_array)
-            .expect("violations")
-            .iter()
-            .filter(|v| v["rule_id"] == "parse_failure")
-            .filter_map(|v| v["path"].as_str().map(str::to_string))
-            .collect()
-    };
-    assert_eq!(broken(root), ["docs/b/note.md"], "one file is unreadable");
-
-    // Moving the terminal parent carries the exclusion with it: `a`'s note
-    // enters scope and `b`'s leaves. The count is unchanged; the document
-    // the project is broken on is not.
-    let output = nodex(root)
-        .args(["rename", "docs/a/SPEC.md", "docs/b/SPEC.md"])
-        .output()
-        .expect("ran");
-    assert_eq!(output.status.code(), Some(2), "a newly broken document");
-    let env: Value =
-        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).expect("json");
-    let msg = env
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    assert!(msg.contains("docs/a/note.md"), "{msg}");
-    assert_eq!(broken(root), ["docs/b/note.md"], "and nothing moved");
-}
-
 /// A placeholder owns the findings about *itself*, and a finding no node owns
 /// belongs to no document.
 ///
@@ -1515,89 +1409,6 @@ fn retarget_refuses_a_repoint_that_closes_a_cycle() {
             .contains("implements: [c]"),
         "a refused repoint rewrites nothing"
     );
-    nodex(root).arg("check").assert().success();
-}
-
-/// A status change reaches past the document it is written to: a
-/// `conditional_exclude` parent going terminal drops its sub-artifacts, and
-/// every reference into them is a violation the transition introduced.
-#[test]
-fn lifecycle_refuses_a_status_change_that_strands_references() {
-    fn fixture(policy: &str) -> TempDir {
-        let tmp = scratch();
-        let root = tmp.path();
-        fs::write(
-            root.join("nodex.toml"),
-            format!(
-                "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-                 [[scope.conditional_exclude]]\n\
-                 parent_glob = \"docs/proj/index.md\"\n\
-                 child_glob = \"docs/proj/notes/**/*.md\"\n\
-                 [kinds]\nallowed = [\"generic\"]\n\
-                 [statuses]\nallowed = [\"active\", \"archived\"]\n\
-                 terminal = [\"archived\"]\ninitial = \"active\"\n{policy}"
-            ),
-        )
-        .unwrap();
-        write_doc(
-            root,
-            "docs/proj/index.md",
-            "---\nid: index\ntitle: I\nkind: generic\nstatus: active\n---\n# I\n",
-        );
-        write_doc(
-            root,
-            "docs/proj/notes/n.md",
-            "---\nid: note\ntitle: N\nkind: generic\nstatus: active\n---\n# N\n",
-        );
-        write_doc(
-            root,
-            "docs/other.md",
-            "---\nid: other\ntitle: O\nkind: generic\nstatus: active\n---\nsee [n](proj/notes/n.md)\n",
-        );
-        nodex(root).arg("build").assert().success();
-        tmp
-    }
-
-    let erroring = fixture(
-        "[[detection.unresolved_policy]]\nname = \"gone\"\n\
-         cause = \"excluded_from_scope\"\nseverity = \"error\"\n",
-    );
-    let root = erroring.path();
-    let output = nodex(root)
-        .args(["lifecycle", "set", "index", "--status", "archived"])
-        .output()
-        .expect("ran");
-    assert_eq!(output.status.code(), Some(2));
-    let env: Value =
-        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).expect("json");
-    let msg = env
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    assert_eq!(
-        env.pointer("/error/code").and_then(Value::as_str),
-        Some("CONTENT_VIOLATIONS")
-    );
-    assert!(
-        msg.contains("unresolved_reference/gone"),
-        "names the rule: {msg}"
-    );
-    assert!(
-        fs::read_to_string(root.join("docs/proj/index.md"))
-            .unwrap()
-            .contains("status: active"),
-        "a refused transition writes nothing"
-    );
-    nodex(root).arg("check").assert().success();
-
-    // The same eviction under the default policy is a reported edge `check`
-    // passes, so the same transition must land.
-    let permitting = fixture("");
-    let root = permitting.path();
-    nodex(root)
-        .args(["lifecycle", "set", "index", "--status", "archived"])
-        .assert()
-        .success();
     nodex(root).arg("check").assert().success();
 }
 

@@ -515,12 +515,6 @@ fn resolve_content_target(
             .context("proposed-content graph build failed")?;
         (before, after)
     };
-    // A proposal that turns a `conditional_exclude` parent terminal drops that
-    // parent's sub-artifacts from the project, and the delta below can only
-    // lose the findings that leave with them. The write seams answer for it
-    // through `Introduced::advisories`; a gate that stayed silent would clear
-    // an edit whose effect on the project it never mentioned.
-    let evicted = nodex_core::evicted(&before.graph, &after, &overlay);
     // The overlay build's advisories are the ones that ride this gate: its
     // verdict is about the project the proposal produces. One thing that build
     // cannot say is what the proposal was measured *against* — a proposal is
@@ -541,7 +535,6 @@ fn resolve_content_target(
     ));
     warnings.extend(out_of_scope);
     warnings.extend(probe.advisories().iter().cloned());
-    warnings.extend(evicted);
     let before = before.graph;
     let after = after.graph;
     let diff = if config.rules.immutable_baseline.is_some() {

@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Annotation, BodyStructure, Edge, Graph, Node, ResolvedTarget, UnresolvedCause};
+use crate::model::{Edge, Graph, Node, ResolvedTarget, UnresolvedCause};
 use crate::query::NodeRef;
 
 /// A structural delta between graph A (the "before" snapshot) and
@@ -29,14 +29,6 @@ pub struct GraphDiff {
     /// globs select it, what its filename must match, how a relative
     /// reference from it resolves.
     pub path_changes: Vec<PathChange>,
-    /// Body-text annotations that appear in `after` but not `before`.
-    /// Identity = `(name, key, source)` and the marker's line within the
-    /// body — a marker moved inside the body (same pattern + key,
-    /// different line) shows as removed from the old line and added on
-    /// the new one, which is the honest delta for reviewers, while a
-    /// frontmatter edit above the body moves none.
-    pub added_annotations: Vec<Annotation>,
-    pub removed_annotations: Vec<Annotation>,
     /// Per-node body-text deltas — one entry whenever the body
     /// fingerprint changed between `before` and `after`. Powers
     /// [`crate::rules::body_immutable`]: the rule consumes this slice
@@ -112,8 +104,6 @@ pub struct BodyChange {
     pub after_hash: String,
     pub before_lines_hash: Vec<String>,
     pub after_lines_hash: Vec<String>,
-    pub before_structure: BodyStructure,
-    pub after_structure: BodyStructure,
 }
 
 impl GraphDiff {
@@ -169,7 +159,7 @@ impl GraphDiff {
 
     /// Every node id this diff names, across every variant: added /
     /// removed nodes, status transitions, field, path & body changes,
-    /// edge sources, and annotation sources. The canonical "what changed" set —
+    /// and edge sources. The canonical "what changed" set —
     /// `check --since` narrows its rules to it, `impact` seeds its
     /// dependents search from it. Every id-naming variant MUST contribute,
     /// or both consumers silently under-scope.
@@ -183,8 +173,6 @@ impl GraphDiff {
         ids.extend(self.body_changes.iter().map(|c| c.id.clone()));
         ids.extend(self.added_edges.iter().map(|e| e.source.clone()));
         ids.extend(self.removed_edges.iter().map(|e| e.source.clone()));
-        ids.extend(self.added_annotations.iter().map(|a| a.source.clone()));
-        ids.extend(self.removed_annotations.iter().map(|a| a.source.clone()));
         ids
     }
 
@@ -244,8 +232,7 @@ impl Touched {
     }
 
     /// The document's own record moved: it was added or removed, its
-    /// status, a field or its body changed, or an edge or annotation it
-    /// authored did — [`GraphDiff::touched_ids`].
+    /// status, a field or its body changed, or an edge it authored did — [`GraphDiff::touched_ids`].
     pub fn document(&self, id: &str) -> bool {
         self.documents.contains(id)
     }
@@ -335,8 +322,6 @@ pub fn compute_diff(before: &Graph, after: &Graph) -> GraphDiff {
                 after_hash: a.body_hash.clone(),
                 before_lines_hash: b.body_lines_hash.clone(),
                 after_lines_hash: a.body_lines_hash.clone(),
-                before_structure: b.body_structure.clone(),
-                after_structure: a.body_structure.clone(),
             });
         }
     }
@@ -344,8 +329,6 @@ pub fn compute_diff(before: &Graph, after: &Graph) -> GraphDiff {
     field_changes.sort_by(|x, y| x.id.cmp(&y.id).then_with(|| x.field.cmp(&y.field)));
     path_changes.sort_by(|x, y| x.id.cmp(&y.id));
     body_changes.sort_by(|x, y| x.id.cmp(&y.id));
-
-    let (added_annotations, removed_annotations) = diff_annotations(before, after);
 
     GraphDiff {
         added_nodes: added,
@@ -355,71 +338,7 @@ pub fn compute_diff(before: &Graph, after: &Graph) -> GraphDiff {
         status_transitions: transitions,
         field_changes,
         path_changes,
-        added_annotations,
-        removed_annotations,
         body_changes,
-    }
-}
-
-/// Set-difference annotations on the 4-tuple identity
-/// `(name, key, source, body line)`. Output is sorted by name, key, source
-/// and file line so two runs on the same inputs produce byte-identical
-/// JSON, in line with the rest of `compute_diff`.
-fn diff_annotations(before: &Graph, after: &Graph) -> (Vec<Annotation>, Vec<Annotation>) {
-    let keys = |graph: &Graph| -> BTreeSet<AnnotationKey> {
-        graph
-            .annotations()
-            .iter()
-            .map(|a| AnnotationKey::of(graph, a))
-            .collect()
-    };
-    let (before_set, after_set) = (keys(before), keys(after));
-
-    let mut added: Vec<Annotation> = after
-        .annotations()
-        .iter()
-        .filter(|a| !before_set.contains(&AnnotationKey::of(after, a)))
-        .cloned()
-        .collect();
-    let mut removed: Vec<Annotation> = before
-        .annotations()
-        .iter()
-        .filter(|a| !after_set.contains(&AnnotationKey::of(before, a)))
-        .cloned()
-        .collect();
-
-    let sort_key = |a: &Annotation, b: &Annotation| {
-        a.name
-            .cmp(&b.name)
-            .then_with(|| a.key.cmp(&b.key))
-            .then_with(|| a.source.cmp(&b.source))
-            .then_with(|| a.line.cmp(&b.line))
-    };
-    added.sort_by(sort_key);
-    removed.sort_by(sort_key);
-    (added, removed)
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct AnnotationKey {
-    name: String,
-    key: String,
-    source: String,
-    body_line: usize,
-}
-
-impl AnnotationKey {
-    /// The annotation keyed by its line within its source's body.
-    fn of(graph: &Graph, a: &Annotation) -> Self {
-        let preceding = graph
-            .node(&a.source)
-            .map_or(0, |node| node.body_start_line - 1);
-        Self {
-            name: a.name.clone(),
-            key: a.key.clone(),
-            source: a.source.clone(),
-            body_line: a.line.saturating_sub(preceding),
-        }
     }
 }
 
@@ -492,7 +411,6 @@ const FIELDS_EXCLUDED_FROM_FIELD_CHANGES: &[&str] = &[
     "frontmatter_relations",
     "body_hash",
     "body_lines_hash",
-    "body_structure",
     "body_start_line",
     "content_hash",
     "parse_issues",
@@ -581,7 +499,6 @@ fn collect_field_changes(b: &Node, a: &Node, out: &mut Vec<FieldChange>) {
 mod tests {
     use super::*;
     use crate::model::{Edge, Graph, Kind, ResolvedTarget, Status};
-    use indexmap::IndexMap;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -607,7 +524,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -616,31 +532,8 @@ mod tests {
     }
 
     fn build(nodes: &[Node], edges: Vec<Edge>) -> Graph {
-        build_with_anns(nodes, edges, vec![])
-    }
-
-    fn build_with_anns(nodes: &[Node], edges: Vec<Edge>, anns: Vec<Annotation>) -> Graph {
-        let mut map = IndexMap::new();
-        for n in nodes {
-            map.insert(n.id.clone(), n.clone());
-        }
-        Graph::new(
-            map,
-            edges,
-            anns,
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        )
-    }
-
-    fn ann(source: &str, pattern: &str, key: &str, line: usize) -> Annotation {
-        Annotation {
-            source: source.into(),
-            name: pattern.into(),
-            key: key.into(),
-            line,
-        }
+        let map = nodes.iter().map(|n| (n.id.clone(), n.clone())).collect();
+        Graph::new(map, edges, vec![], crate::model::GraphMeta::default())
     }
 
     fn edge(source: &str, target: &str, relation: &str) -> Edge {
@@ -790,76 +683,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn detects_added_and_removed_annotations() {
-        // `before` has marker (promotes, spec-x) at line 1; `after`
-        // moves it to line 5 and adds (research, q-1). The line change
-        // must surface as removed-from-1 + added-at-5 (4-tuple identity
-        // includes line); the new pattern shows as a pure addition.
-        let before = build_with_anns(
-            &[n("a", "active")],
-            vec![],
-            vec![ann("a", "promotes", "spec-x", 1)],
-        );
-        let after = build_with_anns(
-            &[n("a", "active")],
-            vec![],
-            vec![
-                ann("a", "promotes", "spec-x", 5),
-                ann("a", "research", "q-1", 9),
-            ],
-        );
-        let d = compute_diff(&before, &after);
-        let added: Vec<(&str, &str, usize)> = d
-            .added_annotations
-            .iter()
-            .map(|a| (a.name.as_str(), a.key.as_str(), a.line))
-            .collect();
-        let removed: Vec<(&str, &str, usize)> = d
-            .removed_annotations
-            .iter()
-            .map(|a| (a.name.as_str(), a.key.as_str(), a.line))
-            .collect();
-        assert_eq!(
-            added,
-            vec![("promotes", "spec-x", 5), ("research", "q-1", 9)]
-        );
-        assert_eq!(removed, vec![("promotes", "spec-x", 1)]);
-    }
-
-    /// A field added above the body moves every marker down the file and
-    /// none of them within the body.
-    #[test]
-    fn a_frontmatter_edit_moves_no_annotation() {
-        let before = build_with_anns(
-            &[n("a", "active")],
-            vec![],
-            vec![ann("a", "promotes", "spec-x", 8)],
-        );
-        let mut grown = n("a", "active");
-        grown.body_start_line = 2;
-        let after = build_with_anns(&[grown], vec![], vec![ann("a", "promotes", "spec-x", 9)]);
-        let d = compute_diff(&before, &after);
-        assert!(d.added_annotations.is_empty(), "{:?}", d.added_annotations);
-        assert!(
-            d.removed_annotations.is_empty(),
-            "{:?}",
-            d.removed_annotations
-        );
-    }
-
-    #[test]
-    fn identical_annotations_produce_empty_diff() {
-        let g = build_with_anns(
-            &[n("a", "active")],
-            vec![],
-            vec![ann("a", "promotes", "x", 1)],
-        );
-        let d = compute_diff(&g, &g);
-        assert!(d.added_annotations.is_empty());
-        assert!(d.removed_annotations.is_empty());
-    }
-
     // ─── body_changes ──────────────────────────────────────────────────
     //
     // `body_immutable` consumes `body_changes` directly; the diff must
@@ -950,14 +773,6 @@ mod tests {
             frontmatter_relations: BTreeMap::from([("sources".into(), vec!["a".into()])]),
             body_hash: "h".into(),
             body_lines_hash: vec!["l".into()],
-            body_structure: crate::model::BodyStructure {
-                sections: vec![crate::model::BodySection {
-                    heading: None,
-                    start: 0,
-                    content_end: 1,
-                }],
-                definitions: vec![],
-            },
             body_start_line: 1,
             content_hash: "c".into(),
             parse_issues: vec![crate::model::FieldParseIssue {

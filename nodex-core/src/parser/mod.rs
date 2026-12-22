@@ -8,11 +8,9 @@ use serde::Serialize;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use crate::config::{
-    AnnotationConfig, BodyLineRuleConfig, Config, IdentityConfig, InitialStatusInputs, ParserConfig,
-};
+use crate::config::{Config, IdentityConfig, InitialStatusInputs, ParserConfig};
 use crate::error::Result;
-use crate::model::{Node, RawAnnotation, RawBodyLineMatch, RawEdge, Status};
+use crate::model::{Node, RawEdge, Status};
 
 /// The `[identity]` block projected to what resolves a document's kind and
 /// id.
@@ -113,10 +111,6 @@ pub struct ParseConfig<'a> {
     completion: Completion<'a>,
     #[serde(serialize_with = "hash_parser")]
     parser: &'a ParserConfig,
-    #[serde(serialize_with = "hash_annotations")]
-    annotations: &'a [AnnotationConfig],
-    #[serde(serialize_with = "hash_body_line")]
-    body_line: &'a [BodyLineRuleConfig],
     #[serde(skip)]
     pub(crate) prepared: Arc<OnceLock<PreparedPatterns>>,
 }
@@ -144,54 +138,13 @@ fn hash_parser<S: serde::Serializer>(
     (extensions, wikilink_enabled, link_patterns, relations).serialize(serializer)
 }
 
-fn hash_annotations<S: serde::Serializer>(
-    annotations: &&[AnnotationConfig],
-    serializer: S,
-) -> std::result::Result<S::Ok, S::Error> {
-    let projected: Vec<_> = annotations
-        .iter()
-        .map(
-            |AnnotationConfig {
-                 name,
-                 pattern,
-                 key,
-                 kinds: _,
-             }| (name, pattern, key),
-        )
-        .collect();
-    projected.serialize(serializer)
-}
-
-fn hash_body_line<S: serde::Serializer>(
-    blocks: &&[BodyLineRuleConfig],
-    serializer: S,
-) -> std::result::Result<S::Ok, S::Error> {
-    let projected: Vec<_> = blocks
-        .iter()
-        .map(
-            |BodyLineRuleConfig {
-                 name,
-                 pattern,
-                 kinds: _,
-                 enums: _,
-             }| (name, pattern),
-        )
-        .collect();
-    projected.serialize(serializer)
-}
-
 #[derive(Clone)]
 pub(crate) struct PreparedPatterns {
     links: Vec<(regex::Regex, String, bool)>,
-    annotations: Vec<(String, String, regex::Regex)>,
-    body_line: Vec<(String, regex::Regex)>,
 }
 
 /// How a document's inferrable fields are completed from config where it
-/// left them out — the one completion chain, read by the parser for every
-/// node it builds and by the scan for a `conditional_exclude` parent, whose
-/// status decides membership before any node exists. Two chains would let
-/// the scan and the graph give the same bytes two statuses.
+/// left them out.
 #[derive(Serialize)]
 pub struct Completion<'a> {
     #[serde(serialize_with = "hash_identity_resolution")]
@@ -236,8 +189,6 @@ impl<'a> ParseConfig<'a> {
         Self {
             completion: Completion::new(config),
             parser: &config.parser,
-            annotations: &config.annotations,
-            body_line: &config.rules.body_line,
             prepared: Arc::default(),
         }
     }
@@ -245,8 +196,6 @@ impl<'a> ParseConfig<'a> {
     pub(crate) fn patterns(&self) -> &PreparedPatterns {
         self.prepared.get_or_init(|| PreparedPatterns {
             links: body::compile_patterns(&self.parser.link_patterns),
-            annotations: body::compile_annotations(self.annotations),
-            body_line: body::compile_body_line(self.body_line),
         })
     }
 
@@ -256,7 +205,7 @@ impl<'a> ParseConfig<'a> {
     /// against `Node` / `RawEdge` struct-shape drift in the serialised
     /// cache. Serialisation operates on the parsed structs, so TOML
     /// whitespace and comments never perturb the key while semantic
-    /// changes (rule reordering, a new annotation pattern) always do.
+    /// changes (rule reordering, a new link pattern) always do.
     pub fn cache_key(&self) -> String {
         #[derive(Serialize)]
         struct Keyed<'a, 'b> {
@@ -286,8 +235,6 @@ impl<'a> ParseConfig<'a> {
 pub struct ParsedDocument {
     pub node: Node,
     pub raw_edges: Vec<RawEdge>,
-    pub raw_annotations: Vec<RawAnnotation>,
-    pub raw_body_line_matches: Vec<RawBodyLineMatch>,
 }
 
 /// Parse a document: extract frontmatter, infer identity, extract links.
@@ -323,24 +270,7 @@ pub(crate) fn parse_with_patterns(
     // 3. Extract links from body (pulldown-cmark + wikilinks + custom patterns)
     let mut raw_edges = body::extract_links_prepared(&body, config.parser, &prepared.links);
 
-    // 3a. Extract config-declared annotations from the same body —
-    // pre-graph markers (`[PROMOTES: …]`, `[NEEDS RESEARCH: …]`, …)
-    // captured independently from edge resolution. Kind-based filtering
-    // (`kinds`) is applied by the builder during
-    // materialisation; this pass extracts every match so a doc whose
-    // kind changes does not require a body re-read.
-    let mut raw_annotations = body::extract_annotations_prepared(&body, &prepared.annotations);
-
-    // 3b. Extract config-declared body-line pattern matches. Same
-    // discipline as annotations — pattern matching only, no enum
-    // validation. `BodyLineRule` validates the stored captures
-    // against current enum config at check time, so the parser
-    // stays a pure function of (body, pattern list) with no
-    // rule-output coupling.
-    let mut raw_body_line_matches =
-        body::extract_body_line_matches_prepared(&body, &prepared.body_line);
-
-    // 3c. The extractors read the body alone and count its lines from 1;
+    // The extractor reads the body alone and counts its lines from 1;
     // every line the graph reports counts from the top of the file.
     let preceding = node.body_start_line - 1;
     for edge in &mut raw_edges {
@@ -352,12 +282,6 @@ pub(crate) fn parse_with_patterns(
             *start_line += preceding;
             *end_line += preceding;
         }
-    }
-    for annotation in &mut raw_annotations {
-        annotation.line += preceding;
-    }
-    for found in &mut raw_body_line_matches {
-        found.line += preceding;
     }
 
     // 4. Generate edges from frontmatter relations
@@ -418,12 +342,7 @@ pub(crate) fn parse_with_patterns(
         });
     }
 
-    Ok(ParsedDocument {
-        node,
-        raw_edges,
-        raw_annotations,
-        raw_body_line_matches,
-    })
+    Ok(ParsedDocument { node, raw_edges })
 }
 
 #[cfg(test)]

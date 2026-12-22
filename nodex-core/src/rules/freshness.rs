@@ -116,7 +116,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -131,14 +130,7 @@ mod tests {
         ] {
             nodes.insert(n.id.clone(), n);
         }
-        let graph = Graph::new(
-            nodes,
-            vec![],
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        );
+        let graph = Graph::new(nodes, vec![], vec![], crate::model::GraphMeta::default());
 
         let listing =
             crate::query::detect::find_stale(&graph, &config, today).expect("a declared horizon");

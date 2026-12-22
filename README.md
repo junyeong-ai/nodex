@@ -196,7 +196,6 @@ flowchart LR
 | `nodex query node <id>` | One document and its edges |
 | `nodex query recent` | Documents dated within a window |
 | `nodex query similar` | Documents like this one, or like a title |
-| `nodex query annotations` | Markers you declared in body text |
 | **Follow links** | |
 | `nodex query backlinks <id>` | What points at it |
 | `nodex query dependents <id>` | What reaches it, over several hops |
@@ -295,7 +294,6 @@ A warning says what the answer does not cover. The command still ran.
 | `baseline_inert` | The baseline holds nothing to compare with, so a lock or one side of a diff did not apply |
 | `binary_compat` | This nodex is outside `[meta] nodex_version`: reads run, writes refuse |
 | `cache` | A cache could not be read or saved; the next run redoes the work |
-| `document_evicted` | A status change dropped related documents from the graph (`conditional_exclude`) |
 | `file_skipped` | An edit was not made, or a moved link now points elsewhere or nowhere |
 | `gate_suppression` | The list is filtered; `has_errors` and the exit code still count everything judged |
 | `history_rebound` | A new document took over references that meant a deleted one |
@@ -381,7 +379,6 @@ stateDiagram-v2
 | `[schema]` | Required fields, types and allowed values, per kind |
 | `[rules]` | Severities, locks, file naming, your own checks |
 | `[detection]` | When a document is stale or orphaned, and how much a broken reference matters |
-| `[[annotations]]` | Body markers to collect |
 | `[output]` `[report]` `[similarity]` `[search]` | Output folder, report size, ranking |
 | `[meta]` | `nodex_version`: which nodex may write here |
 

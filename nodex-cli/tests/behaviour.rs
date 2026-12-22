@@ -53,7 +53,6 @@ const SHARED: &[&[&str]] = &[
     &["query", "stale"],
     &["query", "issues"],
     &["query", "components"],
-    &["query", "annotations"],
     &["query", "recent", "--days", "365"],
     &["query", "node", "no-such-id"],
     &["export", "schema"],

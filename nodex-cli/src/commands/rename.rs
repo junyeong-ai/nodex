@@ -113,9 +113,7 @@ pub fn run(
     // resolve each link's pre-rewrite binding so it rewrites exactly
     // the links the build bound to `old_path` — leaving a link bound to
     // a different file (e.g. a bare sibling shadowing the renamed
-    // `.md`) untouched. A *real* scan rather than one fabricated from
-    // the post-move scan is essential: `scope` is status- and
-    // location-dependent (`conditional_exclude`).
+    // `.md`) untouched.
     let pre_move_scan = nodex_core::builder::scanner::scan_scope(root, &config)
         .context("pre-move scope scan failed")?;
     let pre_move_scope: BTreeSet<String> = pre_move_scan
@@ -141,8 +139,7 @@ pub fn run(
         .into());
     }
 
-    // An untracked source — outside scope or conditionally excluded —
-    // has no node and no edges: nothing can dangle, so the rename is a
+    // An untracked source, outside scope, has no node and no edges: nothing can dangle, so the rename is a
     // plain guarded move with no destination gate, no id anchoring, and
     // no reference rewriting. The gate below therefore fires exactly
     // when it protects something: moving a *tracked* document to a spot
@@ -328,7 +325,6 @@ pub fn run(
                 old_rel,
                 new_rel,
                 destination,
-                &pre_move_scope,
                 &post_move_scope,
                 nodex_core::builder::resolver::Worlds {
                     before: &nodex_core::builder::resolver::Bindings::of_graph(&before.graph),
@@ -500,7 +496,6 @@ pub fn run(
             ),
         ));
     }
-    warnings.extend(introduced.advisories());
     let completion = nodex_core::WriteCompletion::of(!args.dry_run, !skipped.is_empty());
     warnings.extend(
         skipped
@@ -602,11 +597,6 @@ fn unadmitted_cause(
         )
         .into();
     }
-    if scan.conditionally_excluded.iter().any(|p| p == new_rel) {
-        return "a [[scope.conditional_exclude]] rule drops it there (a terminal parent's \
-                sub-artifact); change the parent's status or the rule"
-            .into();
-    }
     "it is outside scope.include / inside scope.exclude; adjust the path or the scope config in \
      nodex.toml"
         .into()
@@ -681,11 +671,7 @@ fn untracked_destination(
 /// Whether the scan would admit a document at `new_rel`.
 ///
 /// Asked with an empty document overlaid, because admission is a question
-/// about the *path*: the scope globs, the prune list and the hidden opt-in all
-/// read it, and the one rule that reads content — a `conditional_exclude`
-/// parent's status — reads a different file's. An empty document is what a
-/// bare one would be, so the probe answers what a document arriving there
-/// would get.
+/// about the path alone.
 fn lands_in_scope(root: &Path, config: &Config, new_rel: &Path) -> Result<bool> {
     let scan = nodex_core::builder::scanner::scan_scope_with_overlay(
         root,
@@ -733,26 +719,15 @@ fn plan_all_references(
     old_rel: &Path,
     new_rel: &Path,
     destination: &str,
-    pre_move_scope: &BTreeSet<String>,
     post_move_scope: &BTreeSet<String>,
     worlds: nodex_core::builder::resolver::Worlds<'_>,
     skipped: &mut Vec<String>,
 ) -> Result<Vec<(nodex_core::Planned, PlanKind)>> {
     let new_rel_forward = nodex_core::path_guard::forward_string(new_rel);
-    let old_rel_forward = nodex_core::path_guard::forward_string(old_rel);
     let mut plans: Vec<(nodex_core::Planned, PlanKind)> = Vec::new();
 
-    // Visit every file that is in scope before OR after the move: a
-    // referencing file can be evicted from scope *by* the move (a
-    // `conditional_exclude` parent landing in its directory), yet it
-    // still holds a real pre-move edge to the renamed file that must be
-    // repointed. Iterating only the post-move scan would silently leave
-    // that edge dangling. The old path (going away) and the new path (the
-    // moved file, handled separately) are excluded.
-    let inbound: BTreeSet<&String> = pre_move_scope
-        .union(post_move_scope)
-        .filter(|p| **p != old_rel_forward && **p != new_rel_forward)
-        .collect();
+    // The moved file itself is handled separately.
+    let inbound = post_move_scope.iter().filter(|p| **p != new_rel_forward);
 
     for rel in inbound {
         let rel_path = Path::new(rel);

@@ -347,8 +347,7 @@ impl Config {
     ///
     /// The single seam for that question. `scaffold`, `migrate` and
     /// `status_entry` call it; the parser's fallback for a document declaring no
-    /// status and the scan's reading of a `conditional_exclude` parent hold its
-    /// inputs in `parser::Completion` and answer through the same
+    /// status holds its inputs in `parser::Completion` and answers through the same
     /// `InitialStatusInputs::initial_for`, so this stays a pure delegation — an
     /// input it starts reading joins `initial_status_inputs`, where the build
     /// cache key sees it. A tool-written document therefore passes the same

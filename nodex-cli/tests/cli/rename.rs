@@ -1031,85 +1031,6 @@ fn rename_refuses_a_project_that_cannot_build_before_it_moves_anything() {
 }
 
 #[test]
-fn rename_of_a_terminal_parent_is_not_vetoed_by_its_own_pre_move_presence() {
-    // The destination probe models the POST-move world: the source path
-    // is overlaid empty, so the still-on-disk source cannot act as its
-    // own terminal conditional-exclude parent and veto a move the build
-    // would admit once the source is gone.
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"specs/**/*.md\"]\n\
-         [[scope.conditional_exclude]]\nparent_glob = \"specs/*/spec.md\"\n\
-         child_glob = \"specs/*/*.md\"\n\
-         [statuses]\nallowed = [\"active\", \"done\"]\nterminal = [\"done\"]\ninitial = \"active\"\n\
-         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
-    )
-    .unwrap();
-    write_doc(
-        root,
-        "specs/auth/spec.md",
-        "---\nid: spec-auth\ntitle: Auth\nkind: generic\nstatus: done\n---\n# Auth\n",
-    );
-    nodex(root).arg("build").assert().success();
-
-    // Renaming the terminal parent itself: post-move no terminal parent
-    // remains in the directory, so the destination IS graphed.
-    nodex(root)
-        .args([
-            "rename",
-            "specs/auth/spec.md",
-            "specs/auth/spec-archived.md",
-        ])
-        .assert()
-        .success();
-    nodex(root).arg("build").assert().success();
-    let data =
-        run_json(nodex(root).args(["query", "node", "--path", "specs/auth/spec-archived.md"]));
-    assert_eq!(
-        data.pointer("/node/id").and_then(Value::as_str),
-        Some("spec-auth"),
-        "moved doc is graphed: {data}"
-    );
-
-    // Inverse protection still holds: moving a doc INTO a directory
-    // governed by a different, still-present terminal parent is refused
-    // — post-move it would be conditionally excluded — and the message
-    // names the actual cause.
-    write_doc(
-        root,
-        "specs/billing/spec.md",
-        "---\nid: spec-billing\ntitle: Billing\nkind: generic\nstatus: done\n---\n# B\n",
-    );
-    write_doc(
-        root,
-        "specs/other/notes.md",
-        "---\nid: generic-notes\ntitle: N\nkind: generic\nstatus: active\n---\n# N\n",
-    );
-    nodex(root).arg("build").assert().success();
-    let output = nodex(root)
-        .args(["rename", "specs/other/notes.md", "specs/billing/notes.md"])
-        .output()
-        .expect("ran");
-    assert_eq!(output.status.code(), Some(2));
-    let envelope: Value =
-        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).expect("json");
-    assert!(
-        envelope
-            .pointer("/error/message")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .contains("conditional_exclude"),
-        "names the actual cause: {envelope}"
-    );
-    assert!(
-        root.join("specs/other/notes.md").exists(),
-        "source untouched"
-    );
-}
-
-#[test]
 fn rename_cross_dir_moved_file_with_self_and_outbound_links() {
     // The moved file carries BOTH a self-reference (a link to its own
     // old path) and an outbound relative link to another file. A
@@ -1190,56 +1111,6 @@ fn rename_rewrites_custom_pattern_inbound_reference() {
             .unwrap()
             .contains("@import c.md here"),
         "the custom-pattern target is rewritten to the new path"
-    );
-}
-
-#[test]
-fn rename_terminal_parent_under_conditional_exclude_resolves_against_real_pre_move_scope() {
-    // `conditional_exclude` makes scope location-dependent: a terminal
-    // parent excludes its directory siblings. Renaming that parent
-    // changes which files are in scope. The inbound rewrite must
-    // resolve against the *real* pre-move scope (scanned before the
-    // move), not a set fabricated from the post-move scan — otherwise a
-    // sibling that only re-enters scope after the move could corrupt
-    // resolution.
-    let tmp = scratch();
-    fs::write(
-        tmp.path().join("nodex.toml"),
-        "[scope]\ninclude = [\"**/*.md\"]\n\
-         [[scope.conditional_exclude]]\nparent_glob = \"docs/feat/SPEC.md\"\nchild_glob = \"**/*\"\ncondition = \"status_terminal\"\n\
-         [kinds]\nallowed = [\"generic\"]\n\
-         [statuses]\nallowed = [\"active\", \"superseded\", \"archived\", \"deprecated\", \"abandoned\"]\n\
-         terminal = [\"superseded\", \"archived\", \"deprecated\", \"abandoned\"]\n\
-         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
-    )
-    .unwrap();
-    // Terminal parent → its sibling `notes.md` is excluded from scope.
-    write_doc(
-        tmp.path(),
-        "docs/feat/SPEC.md",
-        "---\nid: spec\ntitle: Spec\nkind: generic\nstatus: superseded\nsuperseded_by: ext\n---\n# Spec\n",
-    );
-    write_doc(
-        tmp.path(),
-        "docs/feat/notes.md",
-        "scratch notes, out of scope\n",
-    );
-    // An in-scope file links the terminal parent.
-    write_doc(
-        tmp.path(),
-        "ext.md",
-        "---\nid: ext\ntitle: Ext\nkind: generic\nstatus: active\n---\n# Ext\n[s](docs/feat/SPEC.md)\n",
-    );
-    nodex(tmp.path()).arg("build").assert().success();
-    nodex(tmp.path())
-        .args(["rename", "docs/feat/SPEC.md", "docs/archived-spec.md"])
-        .assert()
-        .success();
-    assert!(
-        fs::read_to_string(tmp.path().join("ext.md"))
-            .unwrap()
-            .contains("[s](docs/archived-spec.md)"),
-        "inbound link to the moved terminal parent must be repointed"
     );
 }
 
@@ -1426,47 +1297,6 @@ fn rename_anchors_id_in_crlf_frontmatter_document() {
         data.pointer("/id_stability/type").and_then(Value::as_str),
         Some("already_anchored"),
         "CRLF frontmatter must be seen, not mis-read as bare: {data}"
-    );
-}
-
-#[test]
-fn rename_repoints_link_in_file_evicted_from_scope_by_the_move() {
-    // `conditional_exclude` makes scope move-dependent: moving a file
-    // can turn a sibling directory into an excluded one. A file that
-    // drops out of post-move scope still holds a real pre-move edge to
-    // the renamed file — the rewrite must visit it (the iteration set
-    // is the union of pre- and post-move scope) and repoint its link.
-    let tmp = scratch();
-    fs::write(
-        tmp.path().join("nodex.toml"),
-        "[scope]\ninclude = [\"**/*.md\"]\n\
-         [[scope.conditional_exclude]]\nparent_glob = \"work/SPEC.md\"\nchild_glob = \"**/*\"\ncondition = \"status_terminal\"\n\
-         [kinds]\nallowed = [\"generic\"]\n\
-         [statuses]\nallowed = [\"active\", \"superseded\", \"archived\", \"deprecated\", \"abandoned\"]\n\
-         terminal = [\"superseded\", \"archived\", \"deprecated\", \"abandoned\"]\n\
-         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
-    )
-    .unwrap();
-    write_doc(
-        tmp.path(),
-        "staging/SPEC.md",
-        "---\nid: spec\ntitle: S\nkind: generic\nstatus: superseded\nsuperseded_by: peer\n---\n# S\n",
-    );
-    write_doc(
-        tmp.path(),
-        "work/peer.md",
-        "---\nid: peer\ntitle: P\nkind: generic\nstatus: active\n---\n# P\n[s](../staging/SPEC.md)\n",
-    );
-    nodex(tmp.path()).arg("build").assert().success();
-    nodex(tmp.path())
-        .args(["rename", "staging/SPEC.md", "work/SPEC.md"])
-        .assert()
-        .success();
-    assert!(
-        fs::read_to_string(tmp.path().join("work/peer.md"))
-            .unwrap()
-            .contains("[s](SPEC.md)"),
-        "the evicted file's pre-move edge must be repointed, not left dangling"
     );
 }
 

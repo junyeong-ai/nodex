@@ -15,7 +15,6 @@ use crate::model::{Edge, Graph, ResolvedTarget};
 use crate::parser::editor::{FrontmatterEditor, Scalar};
 use crate::parser::frontmatter::split_frontmatter;
 use crate::path_guard;
-use crate::warning::Warning;
 
 /// The status `supersede` writes. Superseding carries a structural
 /// payload — a successor id plus a supersession-DAG safety check — so it
@@ -86,9 +85,8 @@ pub fn check_supersede_safe(graph: &Graph, old_id: &str, new_id: &str) -> Result
 }
 
 /// Apply a lifecycle transition to a document file. Returns the new
-/// file content and the advisories the write carries. Symlinks are refused
-/// (writing through one could escape the project root); the scanner still
-/// follows them on read.
+/// file content. Symlinks are refused (writing through one could escape
+/// the project root); the scanner still follows them on read.
 ///
 /// The write is gated on the project built with it overlaid: the baseline
 /// locks ([`crate::mutate::BaselineProbe::refusals`]) and every
@@ -105,7 +103,7 @@ pub fn transition(
     before: &Graph,
     probe: &crate::mutate::BaselineProbe,
     today: NaiveDate,
-) -> Result<(String, Vec<Warning>)> {
+) -> Result<String> {
     let action_name = action.name();
     let plan = prepare_transition(root, rel_path, action, config, before, probe, today)?;
     let new_content = &plan.content;
@@ -131,9 +129,7 @@ pub fn transition(
 
     // The whole registry, over the project this transition produces. The
     // guards above each answer for one family the action was built around;
-    // a status change reaches further than that — a `conditional_exclude`
-    // parent going terminal drops its sub-artifacts, and every reference
-    // into them is a check violation this write introduced.
+    // a status change reaches every rule that reads a status.
     let introduced = crate::mutate::introduced(
         root,
         config,
@@ -148,7 +144,7 @@ pub fn transition(
     }
 
     crate::mutate::write_plan(root, &plan)?;
-    Ok((plan.content, introduced.advisories()))
+    Ok(plan.content)
 }
 
 /// Prepare a lifecycle change without writing or judging an incomplete batch.

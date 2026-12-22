@@ -43,7 +43,6 @@ mod tests {
             frontmatter_relations: Default::default(),
             body_hash: String::new(),
             body_lines_hash: Vec::new(),
-            body_structure: Default::default(),
             body_start_line: 1,
             content_hash: String::new(),
             parse_issues: vec![],
@@ -76,14 +75,7 @@ mod tests {
                 location: "L2".into(),
             },
         ];
-        let graph = Graph::new(
-            nodes,
-            edges,
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        );
+        let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
         let detail = find_node_entry(&graph, "x").unwrap();
         let json = serde_json::to_value(&detail).unwrap();
         assert_eq!(json["incoming"][0]["source"], "z");
@@ -122,14 +114,7 @@ mod tests {
                 location: "frontmatter:supersedes".into(),
             },
         ];
-        let graph = Graph::new(
-            nodes,
-            edges,
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        );
+        let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
         let chain_ids = |start: &str| -> Vec<String> {
             find_chain(&graph, start)
                 .iter()
@@ -173,14 +158,7 @@ mod tests {
                     location: "frontmatter:supersedes".into(),
                 })
                 .collect();
-            let graph = Graph::new(
-                nodes,
-                edges,
-                vec![],
-                vec![],
-                vec![],
-                crate::model::GraphMeta::default(),
-            );
+            let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
             find_chain(&graph, anchor)
                 .iter()
                 .map(|e| {
@@ -229,14 +207,7 @@ mod tests {
                 location: "frontmatter".into(),
             }));
         }
-        Graph::new(
-            nodes,
-            edges,
-            vec![],
-            vec![],
-            vec![],
-            crate::model::GraphMeta::default(),
-        )
+        Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default())
     }
 
     #[test]

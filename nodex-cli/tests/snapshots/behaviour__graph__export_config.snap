@@ -47,7 +47,6 @@ exit: 0
       }
     },
     "scope": {
-      "conditional_exclude": [],
       "exclude": [],
       "follow_symlinks": false,
       "include": [

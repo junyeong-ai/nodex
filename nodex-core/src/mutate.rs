@@ -649,14 +649,6 @@ impl BaselineProbe {
     /// `introduced`. Locks refuse absolute drift here; other findings refuse
     /// only the delta a proposal introduces.
     ///
-    /// A rewrite of a document the proposed project does not contain — a
-    /// `conditional_exclude` can evict one a batch still has to repoint — is
-    /// not refused. `check` cannot flag a document outside the project, so
-    /// there is nothing for the seam to be consistent with, and refusing on
-    /// evidence no rule produced would be a refusal the operator cannot clear:
-    /// `check` would report nothing to fix. Leaving the reference unrewritten
-    /// is the concrete harm the batch exists to prevent.
-    ///
     /// Costs one build, so it is asked once per command over every plan, and
     /// never per document. With neither a baseline bound nor a history held it
     /// refuses nothing, because the rules it consults cannot fire at check
@@ -781,13 +773,7 @@ impl BaselineProbe {
         // is the write to refuse, so the baseline is asked directly.
         //
         // Destruction is the bytes ceasing to exist, which is what an `Absent`
-        // entry says and the only thing that says it. A record that leaves the
-        // *graph* has not necessarily left the project: `conditional_exclude`
-        // drops a terminal parent's sub-artifacts from scope by design, with
-        // their files intact, unmodified and committed. `check` reports nothing
-        // for that — on either plane — so refusing it would be a refusal with
-        // no reading to be consistent with, and, once the parent is terminal,
-        // no command sequence could clear it.
+        // entry says and the only thing that says it.
         //
         // Emptying a path is not by itself destruction either. A move takes the
         // same record, under the same id, to another path in the same proposal,
@@ -1093,8 +1079,7 @@ impl Refusals {
     }
 
     /// A frozen baseline record this write would leave without a counterpart,
-    /// and the lock that freezes it. Its path need not appear in the proposal:
-    /// a record can be evicted by the project the write produces.
+    /// and the lock that freezes it.
     pub fn destroyed(&self) -> Option<(&Path, &str)> {
         self.destroyed
             .iter()
@@ -1482,7 +1467,6 @@ pub enum ProposalDiff {
 /// [`advisories`]: Self::advisories
 pub struct Introduced {
     violations: Vec<crate::rules::Violation>,
-    evicted: Vec<Warning>,
     /// The lock rules among those judged (`Rule::is_lock`): a finding of one
     /// is refused as a lock and is never a placeholder to fill in.
     locks: std::collections::BTreeSet<String>,
@@ -1536,10 +1520,7 @@ impl Introduced {
     /// happened to sort first, so filtering on it made the verdict depend on
     /// a filename's alphabetical luck.
     ///
-    /// An eviction is never filtered: it is a document the proposal drops
-    /// *without naming it*, so it is somebody else's by construction, and no
-    /// licence to skip advising about one's own placeholder reaches it. Nor
-    /// is a lock's finding: a placeholder written over a record a lock
+    /// A lock's finding is never filtered: a placeholder written over a record a lock
     /// freezes replaces that record, which no field left to fill in excuses.
     pub fn owned_by_others(&self, id: &str) -> Self {
         Self {
@@ -1549,27 +1530,17 @@ impl Introduced {
                 .filter(|v| v.node_id.as_deref() != Some(id) || self.locks.contains(&v.rule_id))
                 .cloned()
                 .collect(),
-            evicted: self.evicted.clone(),
             locks: self.locks.clone(),
         }
     }
 
-    /// Everything about this proposal a seam must surface that is not a
-    /// refusal: the findings [`refusal`](Self::refusal) reports, for a seam
-    /// that chooses to advise rather than refuse (`scaffold`'s config-default
-    /// placeholders, which are meant to be filled in), and the documents the
-    /// proposal evicts, which no seam may refuse and none may drop.
-    ///
-    /// Every gated write seam calls this, which is why the eviction channel lives
-    /// here rather than in an accessor of its own — a report a handler has to
-    /// remember is one a handler can forget. `check --content` judges a proposal
-    /// without an [`Introduced`] and calls [`evicted`] itself, so a channel added
-    /// here is added there, or the gate passes what the write then warns about.
+    /// The findings [`refusal`](Self::refusal) reports, worded for a seam that
+    /// advises rather than refuses: `scaffold`'s config-default placeholders,
+    /// which are meant to be filled in.
     pub fn advisories(&self) -> Vec<Warning> {
         self.violations
             .iter()
             .map(|v| Warning::new(WarningCode::ViolationsIntroduced, Self::finding(v)))
-            .chain(self.evicted.iter().cloned())
             .collect()
     }
 
@@ -1634,7 +1605,6 @@ pub fn introduced(
             .filter(|rule| rule.is_lock())
             .map(|rule| rule.id().to_string())
             .collect(),
-        evicted: evicted(before, &after, proposal),
         violations: crate::rules::introduced_violations(
             crate::rules::run_rules(
                 gate_rules(config),
@@ -1664,97 +1634,6 @@ pub fn introduced(
             .violations,
         ),
     })
-}
-
-/// The documents a proposal drops from the project without naming them —
-/// records whose files it leaves byte for byte, and which no rule speaks for
-/// once it lands.
-///
-/// [`introduced`] cannot report these, and not by oversight: it is a delta of
-/// findings over the population `check` runs on, so a document that leaves
-/// that population takes its findings with it and the delta can only shrink.
-/// The read plane answers the same blind spot with the reach a rule reports
-/// ([`crate::rules::RuleRun::subjects`]); this is the write plane's half of
-/// it, so a mutation answers for the project it produces and not only for
-/// what that project's `check` would go on to say.
-///
-/// `scope.conditional_exclude` is the whole of it, and the set is read from
-/// the scan's own record rather than inferred from a node gone missing: it is
-/// the one membership rule a document's *content* moves, so it is the one way
-/// a write evicts a record it never names. Every other way a node can vanish
-/// is already accounted for — the rest of scope keys on paths, which only a
-/// proposal changes; a duplicate id fails the build outright; and an
-/// untouched file parses to what it parsed to before.
-///
-/// What the project holds is nodes *and* the documents it could not parse
-/// — `Graph::parse_failures`, the same union `status` reports coverage over.
-/// A record with no node is the one this matters most for: its
-/// `parse_failure` is an Error the project's `check` is reporting right now,
-/// and a write that drops the document drops the finding with it, turning a
-/// red `check` green with nothing said.
-///
-/// A path the proposal itself names is never here. A deletion and a move are
-/// what the operator asked for, and a move takes the record with it.
-///
-/// Advisory, never a refusal. Evicting a terminal parent's sub-artifacts is
-/// what the rule was declared to do, and the seam's contract is to refuse
-/// what a proposal *introduces* — a removal inverts that, and inverting it
-/// for one rule would leave a project unable to terminalize a parent whose
-/// sub-artifact is exactly what it is archiving away. What the advisory owes
-/// instead is the consequence, named.
-pub fn evicted(
-    before: &crate::model::Graph,
-    after: &crate::builder::BuildOutcome,
-    proposal: &[(PathBuf, Proposed)],
-) -> Vec<Warning> {
-    if after.conditionally_excluded.is_empty() {
-        return Vec::new();
-    }
-    let named: BTreeSet<String> = proposal
-        .iter()
-        .map(|(rel_path, _)| crate::path_guard::forward_string(rel_path))
-        .collect();
-    let held: BTreeMap<String, Option<&str>> = before
-        .nodes()
-        .values()
-        .map(|node| {
-            (
-                crate::path_guard::forward_string(&node.path),
-                Some(node.id.as_str()),
-            )
-        })
-        .chain(
-            before
-                .parse_failures()
-                .iter()
-                .map(|failure| (failure.path.clone(), None)),
-        )
-        .collect();
-    let remedy = "a [[scope.conditional_exclude]] rule drops the child_glob matches in a terminal \
-                  parent's directory subtree — this file's own parent need not be the terminal \
-                  one — so the file stays exactly as it is; give the records their own \
-                  directories, or change the rule, to keep it graphed";
-    after
-        .conditionally_excluded
-        .iter()
-        .filter(|path| !named.contains(*path))
-        .filter_map(|path| held.get(path).map(|id| (path, id)))
-        .map(|(path, id)| {
-            Warning::new(
-                WarningCode::DocumentEvicted,
-                match id {
-                    Some(id) => format!(
-                        "{path} (`{id}`) leaves the project with this write, and no rule guards \
-                         it from here on — {remedy}"
-                    ),
-                    None => format!(
-                        "{path} leaves the project with this write, and the `parse_failure` error \
-                         `check` reports for it leaves with it — {remedy}"
-                    ),
-                },
-            )
-        })
-        .collect()
 }
 
 /// The rules a proposal gate runs: every Error-severity rule, and only
@@ -2465,8 +2344,6 @@ mod tests {
                 nodes,
                 Vec::new(),
                 Vec::new(),
-                Vec::new(),
-                Vec::new(),
                 crate::model::GraphMeta::default(),
             )),
             ancestry: None,
@@ -2483,202 +2360,6 @@ mod tests {
         chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
     }
 
-    /// A project whose terminal `specs/*/spec.md` drops its siblings, built
-    /// from `files` — the one config shape an eviction is reachable under.
-    fn sub_artifact_project(files: &[(&str, &str)]) -> (TempDir, Config) {
-        let dir = TempDir::new().unwrap();
-        for (rel_path, content) in files {
-            let abs = dir.path().join(rel_path);
-            fs::create_dir_all(abs.parent().unwrap()).unwrap();
-            fs::write(abs, content).unwrap();
-        }
-        let mut config = Config::default();
-        config.scope.conditional_exclude = vec![crate::config::ConditionalExclude {
-            parent_glob: "specs/*/spec.md".into(),
-            child_glob: "specs/*/*.md".into(),
-            condition: "status_terminal".into(),
-            may_be_empty: false,
-        }];
-        config.validate().unwrap();
-        (dir, config)
-    }
-
-    fn spec(status: &str) -> String {
-        format!("---\nid: spec-a\ntitle: A\nkind: generic\nstatus: {status}\n---\n# A\n")
-    }
-
-    const PLAN: &str = "---\nid: plan-a\ntitle: Plan\nkind: generic\nstatus: active\n---\n# Plan\n";
-
-    fn evicted_for(
-        dir: &TempDir,
-        config: &Config,
-        proposal: &[(PathBuf, Proposed)],
-    ) -> Vec<Warning> {
-        let before = crate::builder::build_with_overlay(dir.path(), config, &[])
-            .unwrap()
-            .graph;
-        let after = crate::builder::build_with_overlay(dir.path(), config, proposal).unwrap();
-        evicted(&before, &after, proposal)
-    }
-
-    /// The write that makes a parent terminal is the write that drops its
-    /// sub-artifacts, and it is the only place that fact exists to be
-    /// reported: the document leaves the population `check` runs on, taking
-    /// its findings with it, so the introduced-violation delta is silent by
-    /// construction.
-    #[test]
-    fn a_status_change_names_the_sub_artifacts_it_evicts() {
-        let (dir, config) = sub_artifact_project(&[
-            ("specs/a/spec.md", &spec("active")),
-            ("specs/a/plan.md", PLAN),
-        ]);
-
-        let warnings = evicted_for(
-            &dir,
-            &config,
-            &[(
-                PathBuf::from("specs/a/spec.md"),
-                Proposed::Content(spec("superseded")),
-            )],
-        );
-
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert_eq!(warnings[0].code, WarningCode::DocumentEvicted);
-        assert!(
-            warnings[0].message.contains("specs/a/plan.md")
-                && warnings[0].message.contains("plan-a"),
-            "the advisory must name the document that left: {}",
-            warnings[0].message
-        );
-    }
-
-    /// The record with no node is the one this matters most for. Its
-    /// `parse_failure` is an Error the project's `check` reports right now, so
-    /// a write that drops the document takes the finding with it and turns a
-    /// red `check` green — the exact silence the channel exists to end, and
-    /// invisible to a population read as nodes alone.
-    #[test]
-    fn a_record_the_project_holds_as_a_parse_failure_is_evicted_out_loud() {
-        let (dir, config) = sub_artifact_project(&[
-            ("specs/a/spec.md", &spec("active")),
-            ("specs/a/plan.md", "---\n  title: [unclosed\n---\nBroken.\n"),
-        ]);
-        let before = crate::builder::build_with_overlay(dir.path(), &config, &[])
-            .unwrap()
-            .graph;
-        assert!(
-            before.node_by_path(Path::new("specs/a/plan.md")).is_none()
-                && before
-                    .parse_failures()
-                    .iter()
-                    .any(|f| f.path == "specs/a/plan.md"),
-            "the fixture must hold the document with no node"
-        );
-
-        let warnings = evicted_for(
-            &dir,
-            &config,
-            &[(
-                PathBuf::from("specs/a/spec.md"),
-                Proposed::Content(spec("superseded")),
-            )],
-        );
-
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(
-            warnings[0].message.contains("specs/a/plan.md")
-                && warnings[0].message.contains("parse_failure"),
-            "the advisory must name the finding that left with it: {}",
-            warnings[0].message
-        );
-    }
-
-    /// A document the project already dropped is not this write's doing, and
-    /// re-reporting it on every unrelated mutation is the census that buries
-    /// the signal. It has no node in the before graph, which is exactly what
-    /// says the project was not holding it.
-    #[test]
-    fn a_document_the_project_already_dropped_is_not_reported_again() {
-        let (dir, config) = sub_artifact_project(&[
-            ("specs/a/spec.md", &spec("superseded")),
-            ("specs/a/plan.md", PLAN),
-            (
-                "note.md",
-                "---\nid: note\ntitle: N\nkind: generic\nstatus: active\n---\n# N\n",
-            ),
-        ]);
-
-        let warnings = evicted_for(
-            &dir,
-            &config,
-            &[(
-                PathBuf::from("note.md"),
-                Proposed::Content(
-                    "---\nid: note\ntitle: N\nkind: generic\nstatus: superseded\n---\n# N\n".into(),
-                ),
-            )],
-        );
-
-        assert!(warnings.is_empty(), "{warnings:?}");
-    }
-
-    /// A path the proposal names is the operator's own instruction. A
-    /// deletion is what was asked for, and a move takes the record with it —
-    /// reported as an eviction, every `rename` of a sub-artifact would claim
-    /// the project had lost a document it still holds.
-    #[test]
-    fn a_path_the_proposal_names_is_never_an_eviction() {
-        let (dir, config) = sub_artifact_project(&[
-            ("specs/a/spec.md", &spec("active")),
-            ("specs/a/plan.md", PLAN),
-        ]);
-
-        let warnings = evicted_for(
-            &dir,
-            &config,
-            &[
-                (
-                    PathBuf::from("specs/a/spec.md"),
-                    Proposed::Content(spec("superseded")),
-                ),
-                (PathBuf::from("specs/a/plan.md"), Proposed::Absent),
-            ],
-        );
-
-        assert!(warnings.is_empty(), "{warnings:?}");
-    }
-
-    /// Why reading one record accounts for every document a write drops: with
-    /// no `conditional_exclude` rule, `ScanConfig` projects no status
-    /// vocabulary at all, so membership is a function of paths — which only a
-    /// proposal that names one can move.
-    #[test]
-    fn without_a_conditional_exclude_rule_content_cannot_move_membership() {
-        let dir = TempDir::new().unwrap();
-        fs::create_dir_all(dir.path().join("specs/a")).unwrap();
-        fs::write(dir.path().join("specs/a/spec.md"), spec("active")).unwrap();
-        fs::write(dir.path().join("specs/a/plan.md"), PLAN).unwrap();
-        let config = Config::default();
-        assert!(config.scope.conditional_exclude.is_empty());
-
-        let scan = |status: &str| {
-            crate::builder::scanner::scan_scope_with_overlay(
-                dir.path(),
-                &config,
-                &[(
-                    PathBuf::from("specs/a/spec.md"),
-                    Proposed::Content(spec(status)),
-                )],
-            )
-            .unwrap()
-        };
-
-        let (active, terminal) = (scan("active"), scan("superseded"));
-        assert_eq!(active.paths, terminal.paths);
-        assert!(active.conditionally_excluded.is_empty());
-        assert!(terminal.conditionally_excluded.is_empty());
-    }
-
     #[test]
     /// A rewrite of a body the baseline froze is refused, and the refusal
     /// names the rule `check` would name.
@@ -2692,7 +2373,6 @@ mod tests {
                 trigger: ImmutableTrigger::Terminal,
                 kinds: vec![],
                 statuses: Vec::new(),
-                append_section: None,
             }];
         });
 

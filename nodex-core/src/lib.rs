@@ -40,10 +40,9 @@ pub use command_result::{
     RetargetResult, WriteCompletion,
 };
 pub use config::{
-    AnnotationConfig, BUILTIN_FRONTMATTER_FIELDS, BodyImmutableMode, BodyImmutableRuleConfig,
-    BodyLineRuleConfig, Config, ExternalRuleConfig, FrontmatterImmutableRuleConfig,
-    FrontmatterRelation, MetaConfig, RetargetPolicy, SchemaMode, UnresolvedPolicyRuleConfig,
-    UnresolvedSeverity,
+    BUILTIN_FRONTMATTER_FIELDS, BodyImmutableMode, BodyImmutableRuleConfig, Config,
+    ExternalRuleConfig, FrontmatterImmutableRuleConfig, FrontmatterRelation, MetaConfig,
+    RetargetPolicy, SchemaMode, UnresolvedPolicyRuleConfig, UnresolvedSeverity,
 };
 pub use diff::{
     BodyChange, EdgeRef, FieldChange, GraphDiff, PathChange, StatusTransition, Touched,
@@ -64,19 +63,14 @@ pub use history::{
 pub use impact::{ChangeKind, ImpactEntry, ImpactReport, compute_impact};
 pub use lifecycle::{Action, check_supersede_safe, transition};
 pub use model::{
-    Annotation, BUILTIN_EDGE_RELATIONS, BodyLineMatch, BodySection, BodyStructure, Edge,
-    FieldParseIssue, Graph, GraphMeta, Kind, Node, ParseFailure, RawAnnotation, RawBodyLineMatch,
-    RawEdge, Reference, ReferenceDefinition, ReferenceLocation, ReferenceProtection,
-    ReferenceSource, ReferenceSyntax, ResolvedTarget, SectionHeading, Status, TargetHistory,
-    TargetRecord, UnresolvedCause,
+    BUILTIN_EDGE_RELATIONS, Edge, FieldParseIssue, Graph, GraphMeta, Kind, Node, ParseFailure,
+    RawEdge, Reference, ReferenceLocation, ReferenceProtection, ReferenceSource, ReferenceSyntax,
+    ResolvedTarget, Status, TargetHistory, TargetRecord, UnresolvedCause,
 };
 pub use mutate::{
     BaselineBinding, BaselineProbe, GraphedBaseline, HeldBack, Introduced, Kept, Narrowing,
-    PlanOutcome, Planned, ProposalDiff, Refusal, Refusals, evicted, introduced, named_parts,
-    narrow, plan_file, stage_plan, write_plan,
-};
-pub use query::annotations::{
-    AnnotationEntry, AnnotationGroup, AnnotationOptions, AnnotationSourceRef, find_annotations,
+    PlanOutcome, Planned, ProposalDiff, Refusal, Refusals, introduced, named_parts, narrow,
+    plan_file, stage_plan, write_plan,
 };
 pub use query::dependents::{DependentEntry, DependentsReport, find_dependents};
 pub use query::detect::{OrphanEntry, StaleEntry, find_orphans, find_stale};
@@ -96,8 +90,8 @@ pub use query::traverse::{
 };
 pub use query::{DetectionOutcome, NodeRef, RankingOutcome};
 pub use rules::{
-    AppendRefusal, CheckReport, DocumentPart, DriftHotspot, Rule, RuleContext, Severity, Since,
-    SkippedRule, ValueKind, Violation, ViolationDetails, check, preflight,
+    CheckReport, DocumentPart, DriftHotspot, Rule, RuleContext, Severity, Since, SkippedRule,
+    ValueKind, Violation, ViolationDetails, check, preflight,
 };
 pub use scaffold::{ScaffoldResult, ScaffoldSpec, scaffold};
 pub use status::{

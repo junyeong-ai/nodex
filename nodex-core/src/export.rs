@@ -737,7 +737,7 @@ pub fn export_diagnostics() -> DiagnosticsManifest {
 /// `envelope` is the generic `{ ok, data, warnings?, error? }` shape
 /// independent of any specific command (with `data` as the open
 /// `Schema` placeholder). `per_command` keys each canonical command
-/// identifier (dotted form, e.g. `query.annotations`) to the schema of
+/// identifier (dotted form, e.g. `query.nodes`) to the schema of
 /// its `data` payload. Multiple commands sharing one shape (e.g. every
 /// `lifecycle.*` action returning `LifecycleResult`) map to the same
 /// schema value — the canonical-name map carries the surface mapping
@@ -753,7 +753,7 @@ pub struct EnvelopeSchemaManifest {
     pub envelope: Value,
     /// `canonical_command_name -> JSON Schema of the `data` payload`.
     /// Canonical names use dot-separated form
-    /// (`query.annotations`, `lifecycle.supersede`, `export.rules`, …).
+    /// (`query.nodes`, `lifecycle.supersede`, `export.rules`, …).
     pub per_command: Map<String, Value>,
 }
 
@@ -1674,7 +1674,6 @@ fn per_command_schemas() -> Map<String, Value> {
     use crate::diff::GraphDiff;
     use crate::impact::ImpactReport;
     use crate::query::NodeListingEntry;
-    use crate::query::annotations::AnnotationGroup;
     use crate::query::dependents::DependentsReport;
     use crate::query::detect::{OrphanEntry, StaleEntry};
     use crate::query::issues::IssueReport;
@@ -1715,10 +1714,6 @@ fn per_command_schemas() -> Map<String, Value> {
     out.insert("query.components".into(), items_envelope::<Component>());
     out.insert("query.neighborhood".into(), schema_of::<Neighborhood>());
     out.insert("query.dependents".into(), schema_of::<DependentsReport>());
-    out.insert(
-        "query.annotations".into(),
-        items_envelope::<AnnotationGroup>(),
-    );
 
     // Build / check / diff / report — single-object shapes
     out.insert("build".into(), schema_of::<BuildResult>());
@@ -1779,8 +1774,8 @@ fn schema_of<T: schemars::JsonSchema>() -> Value {
 /// `--limit` cap dropped entries (mirrors the CLI's `ItemsEnvelope`;
 /// the two shapes must stay in lockstep or a capped response fails
 /// schema validation). Built via `schema_for!` over a generic helper
-/// so `$defs` for nested types (e.g. `AnnotationEntry` inside
-/// `AnnotationGroup`) propagate to the outer schema root — the default
+/// so `$defs` for nested types (e.g. `UnresolvedEdge` inside
+/// `IssueReport`) propagate to the outer schema root — the default
 /// emission form, whose `$defs` names drive named-model codegen;
 /// `export_envelope_schema(true)` re-emits the same model with every
 /// reference inlined for `$ref`-naive generators.
@@ -2231,28 +2226,6 @@ mod tests {
     }
 
     #[test]
-    fn rules_manifest_emits_one_entry_per_body_line_block() {
-        let mut c = Config::default();
-        let mut enums = BTreeMap::new();
-        enums.insert("g".into(), vec!["a".into()]);
-        c.rules.body_line = vec![crate::config::BodyLineRuleConfig {
-            name: "one".into(),
-            pattern: r"(?P<g>\w+)".into(),
-            enums: enums.clone(),
-
-            kinds: vec![],
-        }];
-        let m = export_rules(&c);
-        let entry = m
-            .rules
-            .iter()
-            .find(|r| r.id == "body_line/one")
-            .expect("expected body_line/one entry");
-        assert!(matches!(entry.source, RuleSource::Config));
-        assert_eq!(entry.params["pattern"].as_str(), Some(r"(?P<g>\w+)"));
-    }
-
-    #[test]
     fn export_rules_lists_unresolved_reference_row_with_params() {
         // An error-severity `[[detection.unresolved_policy]]` row is a
         // registered rule like any other per-block instance: listed
@@ -2276,7 +2249,6 @@ mod tests {
             cause: crate::model::UnresolvedCause::Missing,
             relations: vec!["references".into()],
             glob: Some("docs/**".into()),
-            source_protection: None,
             source_kinds: Vec::new(),
             source_statuses: Vec::new(),
             history: None,
@@ -2377,8 +2349,7 @@ mod tests {
     #[test]
     fn rules_manifest_emits_one_entry_per_body_immutable_block() {
         // Each `[[rules.body_immutable]]` block becomes its own
-        // manifest entry, mirroring the body_line / annotations
-        // multi-block pattern. Consumers see `body_immutable/<name>`
+        // manifest entry. Consumers see `body_immutable/<name>`
         // and can dispatch on `mode` / `kinds` without re-parsing
         // nodex.toml.
         let mut c = Config::default();
@@ -2390,7 +2361,6 @@ mod tests {
                 trigger: crate::config::ImmutableTrigger::Terminal,
                 kinds: vec![],
                 statuses: Vec::new(),
-                append_section: None,
             },
             crate::config::BodyImmutableRuleConfig {
                 name: "log-append".into(),
@@ -2398,7 +2368,6 @@ mod tests {
                 trigger: crate::config::ImmutableTrigger::Terminal,
                 kinds: vec![],
                 statuses: Vec::new(),
-                append_section: None,
             },
         ];
         let m = export_rules(&c);
@@ -2921,84 +2890,6 @@ mod tests {
     }
 
     #[test]
-    fn envelope_schema_validates_real_annotations_items_envelope() {
-        // The items-shape wrapper (`ItemsEnvelopeShape<T>`) plus a real
-        // serialised `AnnotationGroup` must round-trip cleanly against
-        // the schema. Specifically locks `AnnotationSourceRef.frontmatter`
-        // as optional: a real envelope produced without `--with-frontmatter`
-        // omits the key entirely, and that absence must still validate.
-        use crate::query::annotations::{AnnotationEntry, AnnotationGroup, AnnotationSourceRef};
-        use std::collections::BTreeMap;
-        let m = envelope_manifest();
-        let schema = m
-            .per_command
-            .get("query.annotations")
-            .expect("query.annotations entry");
-        let validator =
-            jsonschema::draft202012::new(schema).expect("query.annotations schema must compile");
-
-        // Case 1: no frontmatter requested — `frontmatter` key absent.
-        let bare_group = AnnotationGroup {
-            name: "promotes".into(),
-            entries: vec![AnnotationEntry {
-                key: "x".into(),
-                count: 1,
-                sources: vec![AnnotationSourceRef {
-                    source: "doc-a".into(),
-                    path: "docs/a.md".into(),
-                    line: 4,
-                    frontmatter: BTreeMap::new(),
-                }],
-            }],
-        };
-        let bare_envelope = serde_json::json!({
-            "items": [serde_json::to_value(&bare_group).unwrap()],
-            "total": 1,
-        });
-        assert!(
-            validator.is_valid(&bare_envelope),
-            "bare items envelope must validate (frontmatter absent): {:?}",
-            validator
-                .iter_errors(&bare_envelope)
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-        );
-
-        // Case 2: frontmatter populated — both built-in and project-declared.
-        let mut fm = BTreeMap::new();
-        fm.insert(
-            "created".into(),
-            serde_json::Value::String("2026-04-01".into()),
-        );
-        fm.insert("priority".into(), serde_json::Value::String("high".into()));
-        let enriched_group = AnnotationGroup {
-            name: "promotes".into(),
-            entries: vec![AnnotationEntry {
-                key: "x".into(),
-                count: 1,
-                sources: vec![AnnotationSourceRef {
-                    source: "doc-a".into(),
-                    path: "docs/a.md".into(),
-                    line: 4,
-                    frontmatter: fm,
-                }],
-            }],
-        };
-        let enriched_envelope = serde_json::json!({
-            "items": [serde_json::to_value(&enriched_group).unwrap()],
-            "total": 1,
-        });
-        assert!(
-            validator.is_valid(&enriched_envelope),
-            "enriched items envelope must validate: {:?}",
-            validator
-                .iter_errors(&enriched_envelope)
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
     fn envelope_schema_validates_real_build_summary_instance() {
         // The `build` command emits a richer envelope than the core
         // `BuildStats` (adds `duration_ms`). Verify the schema entry
@@ -3012,13 +2903,9 @@ mod tests {
         let instance = serde_json::to_value(BuildResult {
             nodes: 3,
             edges: 1,
-            annotations: 0,
-            body_line_matches: 0,
             cached: 0,
             parsed: 3,
             duration_ms: 5,
-            conditionally_excluded: vec![],
-            conditionally_kept: vec!["docs/adr/0001.notes.md".into()],
             dangling_paths: vec!["docs/gone.md".into()],
             escaping_paths: vec![],
             unfollowed_paths: vec!["docs/alias".into()],

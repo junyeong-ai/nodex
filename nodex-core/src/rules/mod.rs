@@ -2,7 +2,6 @@ use schemars::JsonSchema;
 use serde_json::{Map, Value};
 
 pub mod body_immutable;
-pub mod body_line;
 pub mod detail;
 pub mod external;
 pub mod freshness;
@@ -28,9 +27,7 @@ use crate::diff::{GraphDiff, Touched};
 use crate::error::{Error, Result};
 use crate::model::Graph;
 
-pub use detail::{
-    AppendRefusal, DocumentPart, DriftHotspot, Evidence, ValueKind, ViolationDetails,
-};
+pub use detail::{DocumentPart, DriftHotspot, Evidence, ValueKind, ViolationDetails};
 
 /// The diff a pass reads, and what the report answers over.
 ///
@@ -70,8 +67,7 @@ impl<'a> Since<'a> {
 }
 
 /// Provenance of a [`Rule`] — distinguishes nodex-shipped built-ins
-/// from rules instantiated per `[[rules.body_line]]` (or future
-/// per-block) config block. Consumers of `nodex export rules` use
+/// from rules a config block declares. Consumers of `nodex export rules` use
 /// this to render UIs that say "this rule disappears if the config
 /// block is removed".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, JsonSchema)]
@@ -82,7 +78,7 @@ pub enum RuleSource {
     /// config is absent — in which case `registered_rules` omits it
     /// from the registry entirely.
     Builtin,
-    /// One rule per config block (`body_line/<name>`). Removing the
+    /// One rule per config block (`external/<name>`). Removing the
     /// block removes the rule from the registry.
     Config,
 }
@@ -458,8 +454,6 @@ fn lock_steps(
                         indexmap::IndexMap::from([(node.id.clone(), node.clone())]),
                         Vec::new(),
                         Vec::new(),
-                        Vec::new(),
-                        Vec::new(),
                         crate::model::GraphMeta::default(),
                     )
                 };
@@ -752,7 +746,7 @@ pub trait Rule: Send + Sync {
     }
     /// Where the rule comes from — built-in code or per-config-block
     /// instance. Default [`RuleSource::Builtin`]; per-block rules
-    /// (e.g. `BodyLineRule`) override to [`RuleSource::Config`].
+    /// (e.g. `ExternalRule`) override to [`RuleSource::Config`].
     fn source(&self) -> RuleSource {
         RuleSource::Builtin
     }
@@ -857,9 +851,6 @@ fn rules_with_classification(
         rules.push(Box::new(body_immutable::BodyImmutableRule::new(
             block.clone(),
         )));
-    }
-    for block in &config.rules.body_line {
-        rules.push(Box::new(body_line::BodyLineRule::new(block.clone())));
     }
     for block in &config.rules.external {
         rules.push(Box::new(external::ExternalRule::new(block.clone())));
@@ -1228,8 +1219,6 @@ mod tests {
             indexmap::IndexMap::new(),
             vec![],
             vec![],
-            vec![],
-            vec![],
             crate::model::GraphMeta::default(),
         );
         let config = Config::default();
@@ -1315,8 +1304,6 @@ mod tests {
             indexmap::IndexMap::new(),
             Vec::new(),
             Vec::new(),
-            Vec::new(),
-            Vec::new(),
             crate::model::GraphMeta::default(),
         );
         let registry: Vec<String> = registered_rules(&config)
@@ -1356,8 +1343,6 @@ mod tests {
         let config = Config::default();
         let graph = Graph::new(
             indexmap::IndexMap::new(),
-            Vec::new(),
-            Vec::new(),
             Vec::new(),
             Vec::new(),
             crate::model::GraphMeta::default(),

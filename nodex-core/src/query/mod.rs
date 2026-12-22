@@ -1,4 +1,3 @@
-pub mod annotations;
 pub mod dependents;
 pub mod detect;
 pub mod issues;
@@ -12,7 +11,9 @@ pub mod traverse;
 use chrono::NaiveDate;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
+use crate::config::BUILTIN_FRONTMATTER_FIELDS;
 use crate::model::Node;
 
 /// Common identifying view of a node embedded in every query result.
@@ -138,12 +139,11 @@ impl NodeRefProjection {
 pub struct NodeListingEntry {
     #[serde(flatten)]
     pub node: NodeRefProjection,
-    // `default + skip_serializing_if = empty` (the convention `Node` and
-    // `AnnotationSourceRef.frontmatter` use): an entry without a declared
+    // `default + skip_serializing_if = empty` (the convention `Node` uses): an entry without a declared
     // non-spine field projected omits `attrs` entirely, and the schema
     // marks it optional so a default listing validates.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub attrs: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attrs: BTreeMap<String, serde_json::Value>,
 }
 
 impl NodeListingEntry {
@@ -168,12 +168,52 @@ impl NodeListingEntry {
         Self {
             node: NodeRefProjection::from_node_ref(NodeRef::from_node(node), spine_fields),
             attrs: if extra_fields.is_empty() {
-                std::collections::BTreeMap::new()
+                BTreeMap::new()
             } else {
-                crate::query::annotations::collect_frontmatter(node, extra_fields)
+                collect_frontmatter(node, extra_fields)
             },
         }
     }
+}
+
+/// Read the requested frontmatter fields off a node.
+///
+/// Built-in fields are looked up against the canonical serde
+/// projection of [`Node`] itself, so the field vocabulary stays
+/// single-sourced through [`BUILTIN_FRONTMATTER_FIELDS`] and any
+/// future built-in addition (struct field + const entry) is surfaced
+/// automatically — no parallel match arm to maintain. Project-declared
+/// fields are drawn from [`Node::attrs`], the canonical catch-all for
+/// any frontmatter key not built in.
+///
+/// Fields the source node does not carry (a built-in `Option::None`,
+/// an empty `Vec`, or a missing `attrs` key) are omitted entirely
+/// rather than surfaced as JSON `null` — matching the
+/// `skip_serializing_if` convention already used elsewhere in the
+/// envelope.
+pub(crate) fn collect_frontmatter(
+    node: &Node,
+    fields: &[String],
+) -> BTreeMap<String, serde_json::Value> {
+    let node_json =
+        serde_json::to_value(node).expect("Node is always JSON-serialisable by construction");
+    let mut out = BTreeMap::new();
+    for field in fields {
+        if BUILTIN_FRONTMATTER_FIELDS.contains(&field.as_str()) {
+            // Built-in: top-level key on Node's serde projection. If
+            // the field was omitted by `skip_serializing_if`, it's
+            // absent from the JSON — propagate that absence.
+            if let Some(v) = node_json.get(field) {
+                out.insert(field.clone(), v.clone());
+            }
+        } else if let Some(values) = node.frontmatter_relations.get(field) {
+            out.insert(field.clone(), serde_json::json!(values));
+        } else if let Some(v) = node.attrs.get(field) {
+            // Project-declared: lives under the `attrs` catch-all.
+            out.insert(field.clone(), v.clone());
+        }
+    }
+    out
 }
 
 /// Whole days from `date` to `today`. Clamps negatives (future dates

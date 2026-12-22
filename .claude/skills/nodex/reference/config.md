@@ -5,7 +5,6 @@
 ## Scope and identity
 
 - Dot-prefixed paths and `prune_dirs` names are skipped without a warning. `nodex classify <path>` says whether a document there is read.
-- `conditional_exclude` drops every `child_glob` match in the terminal parent's directory subtree, live siblings' files included; a sub-artifact `parent_glob` also matches counts as a parent. A dropped document leaves every rule and lock. `build`, `check --content` and nodex's own writes name it; a plain `check` after a hand edit does not. Give each record its own directory.
 - The first matching id rule wins. Load refuses only a rule that can never match, so a `kind = "*"` rule with a `glob` silently takes the documents it shares with a narrower rule below it.
 - Git-ignore all of `output.dir`; nodex keeps its snapshot, caches and `write.lock` there.
 
@@ -68,7 +67,7 @@ trigger = "creation"
 None of these is reported as a lock violation:
 
 - The record's id changed: `git mv` of a document whose id comes from its path. Give records an explicit `id`, or move them with `nodex rename`.
-- The record was deleted, or left the scope (`exclude`, `conditional_exclude`).
+- The record was deleted, or left the scope (`exclude`).
 - The same change edits `nodex.toml`: the baseline is read under the new config, so removing a lock or reclassifying a kind passes.
 - `trigger` was omitted: it defaults to `terminal`, so a live record stays editable.
 - The edit that moves a record into an armed status also rewrites what the lock covers.

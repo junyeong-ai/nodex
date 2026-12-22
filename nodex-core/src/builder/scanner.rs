@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ScopeConfig};
 use crate::error::{Error, Result};
-use crate::parser::Completion;
 
 /// The `[scope]` block projected to what decides membership.
 ///
@@ -25,20 +24,8 @@ use crate::parser::Completion;
 pub(crate) struct ScopeMembership<'a> {
     include: Vec<&'a str>,
     exclude: Vec<&'a str>,
-    conditional_exclude: Vec<ExcludeRule<'a>>,
     prune_dirs: &'a [String],
     follow_symlinks: bool,
-}
-
-/// The half of a `conditional_exclude` rule a scan reads. Its sibling
-/// `may_be_empty` is a disclosure attribute, so it is named here only to be
-/// left out: a projection that carried it would declare every existing graph
-/// outdated the moment a project wrote down that a rule may be idle.
-#[derive(Serialize)]
-struct ExcludeRule<'a> {
-    parent_glob: &'a str,
-    child_glob: &'a str,
-    condition: &'a str,
 }
 
 impl<'a> ScopeMembership<'a> {
@@ -46,7 +33,6 @@ impl<'a> ScopeMembership<'a> {
         let ScopeConfig {
             include,
             exclude,
-            conditional_exclude,
             prune_dirs,
             follow_symlinks,
         } = scope;
@@ -65,22 +51,6 @@ impl<'a> ScopeMembership<'a> {
         Self {
             include: globs(include),
             exclude: globs(exclude),
-            conditional_exclude: conditional_exclude
-                .iter()
-                .map(|rule| {
-                    let crate::config::ConditionalExclude {
-                        parent_glob,
-                        child_glob,
-                        condition,
-                        may_be_empty: _,
-                    } = rule;
-                    ExcludeRule {
-                        parent_glob: parent_glob.as_str(),
-                        child_glob: child_glob.as_str(),
-                        condition: condition.as_str(),
-                    }
-                })
-                .collect(),
             prune_dirs,
             follow_symlinks: *follow_symlinks,
         }
@@ -88,36 +58,18 @@ impl<'a> ScopeMembership<'a> {
 }
 
 /// The exact slice of [`Config`] that decides scope membership: the
-/// `[scope]` block, the output directory (whose self-exclusion glob is
-/// derived below), and — only when a `conditional_exclude` rule can
-/// consult it — the terminal status vocabulary. Public scan functions
+/// `[scope]` block and the output directory, whose self-exclusion glob is
+/// derived below. It keys on paths alone, so no write changes membership
+/// except of the paths it names. Public scan functions
 /// project into this view immediately and every private helper takes
 /// `&ScanConfig`, so a new membership-affecting option cannot be read
 /// without surfacing in the hashed projection
 /// (`builder::graph_config_hash`) — the same compiler-enforcement
-/// story as `parser::ParseConfig`. `terminal` and `completion` are
-/// `None` when `scope.conditional_exclude` is empty, so retuning the
-/// status vocabulary can never flag a graph outdated when no exclusion
-/// rule reads it.
-///
-/// They are also the only fields a *document* reaches — `scope` and
-/// `output_dir` key on paths alone — so membership moves with content exactly
-/// where a `conditional_exclude` rule reads it. That is what lets
-/// [`crate::mutate::evicted`] account for every document a write drops from
-/// the project by reading one record. A membership input derived from
-/// anything a document says belongs in that accounting too.
+/// story as `parser::ParseConfig`.
 #[derive(Serialize)]
 pub struct ScanConfig<'a> {
     scope: ScopeMembership<'a>,
     output_dir: &'a str,
-    terminal: Option<&'a [String]>,
-    /// How a parent that declares no status is *built* — the parser's own
-    /// completion, which resolves its kind and then the status that kind
-    /// starts at. A document's status is what the graph gives it, not only
-    /// what it spells: reading "declares none" any other way makes the scan
-    /// and the graph describe different documents wherever the fallback is
-    /// terminal.
-    completion: Option<Completion<'a>>,
 }
 
 impl<'a> ScanConfig<'a> {
@@ -126,18 +78,7 @@ impl<'a> ScanConfig<'a> {
         Self {
             scope: ScopeMembership::new(&config.scope),
             output_dir: &config.output.dir,
-            terminal: (!config.scope.conditional_exclude.is_empty())
-                .then_some(config.statuses.terminal.as_slice()),
-            completion: (!config.scope.conditional_exclude.is_empty())
-                .then(|| Completion::new(config)),
         }
-    }
-
-    /// True when `status` is terminal under the projected vocabulary.
-    /// Always false when no `conditional_exclude` rule exists to ask.
-    fn is_terminal(&self, status: &str) -> bool {
-        self.terminal
-            .is_some_and(|terminal| terminal.iter().any(|s| s == status))
     }
 
     /// The exclude patterns a scan actually enforces: the user's
@@ -323,17 +264,6 @@ impl<'a> ProjectFiles<'a> {
 #[derive(Debug, Default)]
 pub struct ScopeScan {
     pub paths: Vec<PathBuf>,
-    /// Paths a `conditional_exclude` rule dropped.
-    pub conditionally_excluded: Vec<PathBuf>,
-    /// Paths a `conditional_exclude` rule would have dropped and kept, because
-    /// the same rule also read them as one of its terminal parents. The
-    /// counterpart to `conditionally_excluded`: that field says what a rule
-    /// removed, and without this one nothing says what it spared. They are
-    /// the halves an operator needs together — a directory where one record's
-    /// sub-artifact stays while its live neighbours' leave is a `parent_glob`
-    /// that reaches the derivatives, and the surprising half is the one that
-    /// stayed.
-    pub conditionally_kept: Vec<PathBuf>,
     /// In-scope paths whose resolved location lies outside the scanned root,
     /// dropped because they are not part of it. Only a confined scan
     /// ([`scan_ref`]) produces these: the working tree follows a symlink out
@@ -374,16 +304,6 @@ pub struct ScopeScan {
 }
 
 impl ScopeScan {
-    /// Every file the scope selected, the ones a `conditional_exclude` then
-    /// dropped included: what a declaration matched and what the scan read,
-    /// whatever a parent's status went on to do with them.
-    pub fn selected(&self) -> impl Iterator<Item = &Path> {
-        self.paths
-            .iter()
-            .chain(&self.conditionally_excluded)
-            .map(PathBuf::as_path)
-    }
-
     /// Whether this scan holds a document at `path`, a normalized project path.
     ///
     /// A path naming a document the scan holds under another name is refused,
@@ -428,8 +348,7 @@ pub fn boundary_warning(unfollowed_in_scope: &[PathBuf], action: &str) -> Option
     ))
 }
 
-/// A scan that selected nothing ([`ScopeScan::selected`], which counts a file a
-/// `conditional_exclude` dropped), said out loud. `action` is what the caller
+/// A scan that selected nothing, said out loud. `action` is what the caller
 /// would have done with the corpus. A build supplies one verb for every
 /// command that graphs through it, since one run emits both of the scan's
 /// disclosures and naming any one of those commands' jobs would be a foreign
@@ -444,7 +363,7 @@ pub fn boundary_warning(unfollowed_in_scope: &[PathBuf], action: &str) -> Option
 /// property of the scan, so every command that scans owes it, whether or not
 /// it goes on to build a graph.
 pub fn coverage_warning(scan: &ScopeScan, action: &str) -> Option<crate::Warning> {
-    scan.selected().next().is_none().then(|| {
+    scan.paths.is_empty().then(|| {
         crate::Warning::new(
             crate::WarningCode::ScopeCoverage,
             format!(
@@ -457,7 +376,6 @@ pub fn coverage_warning(scan: &ScopeScan, action: &str) -> Option<crate::Warning
 }
 
 /// Scan the filesystem for in-scope document paths.
-/// Applies include/exclude globs, then conditional_exclude rules.
 pub fn scan_scope(root: &Path, config: &Config) -> Result<ScopeScan> {
     scan(root, config, &[], Confinement::Follow)
 }
@@ -480,13 +398,9 @@ pub fn scan_ref(root: &Path, checkout: &Path, config: &Config) -> Result<ScopeSc
 /// [`scan_scope`] with proposed content overlaid: each overlay
 /// `(rel_path, content)` participates in scope exactly as if it were
 /// that file's on-disk bytes. A not-yet-written path joins the
-/// candidate set under the same static policy the walk applies, and
-/// `conditional_exclude` reads a parent's status from the overlay
-/// before the disk. The scan is the single scope authority, so an
-/// overlay graph and the real post-write build can never disagree
-/// about a path's membership — including when the proposal itself
-/// flips a conditional-exclude parent into or out of a terminal
-/// status.
+/// candidate set under the same static policy the walk applies, so an
+/// overlay graph and the real post-write build can never disagree about a
+/// path's membership.
 pub fn scan_scope_with_overlay(
     root: &Path,
     config: &Config,
@@ -528,8 +442,8 @@ impl ScopeSpelling {
     }
 
     /// Whether the spelling admits `rel_path`, a project path, as a document.
-    /// The links a walk would descend and the parents a `conditional_exclude`
-    /// reads are the filesystem's to answer, and are not asked.
+    /// The links a walk would descend are the filesystem's to answer, and are
+    /// not asked.
     pub fn admits(&self, rel_path: &Path) -> bool {
         self.policy(false, None, None).admits(rel_path)
     }
@@ -659,51 +573,23 @@ fn scan(
         }
     }
 
-    // Every policy that keys on a path is applied while all of a document's
-    // admitted spellings are still present, because each names the document as
-    // truthfully as the others: a `parent_glob` that matches only one of them
-    // still describes the terminal parent it found, and its sub-artifacts are
-    // derivative whichever name they are read under.
-    let (mut conditionally_excluded, mut conditionally_kept) =
-        if scan.scope.conditional_exclude.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            apply_conditional_excludes(root, &mut paths, &scan, overlay, policy.follow_symlinks)
-        };
-
-    // Only now is there one document per entry. An entry any spelling excluded
-    // is excluded — the property the rule tests belongs to the document, not to
-    // the name it was reached by. Where the walk found one name for every
+    // One document per entry. Where the walk found one name for every
     // directory this is the identity map, so it is not computed: resolving each
-    // document's entry is a `canonicalize` per document, and a project with no
-    // aliased directory would pay it only to be told what the walk established.
+    // document's entry is a `canonicalize` per document.
     let mut aliases: Vec<(PathBuf, PathBuf)> = Vec::new();
     if aliased {
-        let excluded_entries: BTreeSet<PathBuf> = conditionally_excluded
-            .iter()
-            .map(|p| entry_of(root, p))
-            .collect();
-        let kept = documents_by_file(root, paths, &mut aliases);
-        let (evicted, surviving): (Vec<PathBuf>, Vec<PathBuf>) = kept
-            .into_iter()
-            .partition(|rel| excluded_entries.contains(&entry_of(root, rel)));
-        paths = surviving;
-        conditionally_excluded.extend(evicted);
+        paths = documents_by_file(root, paths, &mut aliases);
         aliases.sort();
     }
 
     // Sort for deterministic processing order
     paths.sort();
-    conditionally_excluded.sort();
-    conditionally_kept.sort();
     dangling.sort();
     unfollowed.sort();
     unfollowed_in_scope.sort();
     escaping.sort();
     Ok(ScopeScan {
         paths,
-        conditionally_excluded,
-        conditionally_kept,
         dangling,
         unfollowed,
         unfollowed_in_scope,
@@ -949,152 +835,6 @@ pub(crate) fn proposed_document_content<'a>(
         Proposed::Content(content) => Some(content.as_str()),
         Proposed::Absent => None,
     }
-}
-
-/// For each conditional_exclude rule:
-/// 1. Find "parent" files matching `parent_glob` whose frontmatter
-///    status is terminal — read from the overlay when the parent is
-///    overlaid, so a proposal's own bytes decide its terminality.
-/// 2. Within that parent's directory subtree, drop every file that
-///    matches the rule's `child_glob` — except the parents themselves. A
-///    sibling the `child_glob` does not name is left in scope, so an
-///    independently-owned document is never erased just for sharing a
-///    directory with a terminal parent.
-///
-/// The exemption is what a `parent_glob` that also matches the derivatives
-/// costs, and it is deliberate in both directions. A rule may name the same
-/// document under both globs — `child_glob = "**/*"` is how a project asks for
-/// the whole subtree cleared, and there the parent is the only thing that may
-/// survive it. So a terminal `child_glob` match that this rule also read as a
-/// parent stays, while its live siblings go: the project declared that path a
-/// record, and a record whose terminality is causing drops cannot be one of
-/// them without taking the reason for them out of the graph. A project that
-/// means its derivatives never to be records says so in `parent_glob` — the
-/// rule has no other signal, and inferring one from how broad each glob is
-/// would decide a document's kind by the shape of a pattern.
-///
-/// Every rule reads the same candidate set and contributes drops
-/// independently, so the project a config describes does not depend on the
-/// order its rules are written in. That is what confines the parent
-/// exemption to the rule that granted it: a rule must keep the parents *it*
-/// read a status from — evicting one would take away the document whose
-/// terminality caused the drop, and the `parse_failure` or field error
-/// `check` reports for it — but a document some *other* rule calls a parent
-/// is an ordinary candidate here, and exempting it made the later rule's
-/// verdict depend on which rule came first.
-///
-/// Mutates `paths` in place to the surviving set and returns the
-/// excluded paths (for reporting on the build result — the exclusion is
-/// auditable, never silent).
-fn apply_conditional_excludes(
-    root: &Path,
-    paths: &mut Vec<PathBuf>,
-    scan: &ScanConfig<'_>,
-    overlay: &[(PathBuf, Proposed)],
-    follow_symlinks: bool,
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let by_entry = overlay_by_entry(root, overlay, follow_symlinks);
-    // A sub-artifact is dropped iff it sits under a terminal parent's
-    // directory AND matches that rule's `child_glob`. The parent file
-    // itself is always kept so it still parses into the graph.
-    let mut drop: BTreeSet<PathBuf> = BTreeSet::new();
-    // What the exemption spared, collected where the exemption is applied so
-    // the two answers cannot drift apart.
-    let mut kept: BTreeSet<PathBuf> = BTreeSet::new();
-
-    for rule in &scan.scope.conditional_exclude {
-        if rule.condition != "status_terminal" {
-            continue;
-        }
-        let mut parents_to_keep: BTreeSet<PathBuf> = BTreeSet::new();
-
-        let parent_glob = Glob::new(rule.parent_glob)
-            .expect("validated by Config::load")
-            .compile_matcher();
-        let child_glob = Glob::new(rule.child_glob)
-            .expect("validated by Config::load")
-            .compile_matcher();
-
-        // Directories whose terminal parent this rule governs.
-        let mut terminal_dirs: BTreeSet<PathBuf> = BTreeSet::new();
-        for rel_path in paths.iter() {
-            let rel_str = crate::path_guard::forward_string(rel_path);
-            if !parent_glob.is_match(&rel_str) {
-                continue;
-            }
-
-            // The overlay is the authoritative source for an overlaid
-            // parent — its proposed bytes, not the stale on-disk ones,
-            // decide whether the parent is terminal. Asked of the document,
-            // so a proposal naming one of its spellings answers for the
-            // spelling this glob happened to match.
-            let content = if let Some(proposed) =
-                proposed_document_content(root, overlay, by_entry.as_ref(), rel_path)
-            {
-                proposed.to_string()
-            } else {
-                // A parent the probe cannot read (vanished, permissions,
-                // bad UTF-8, …) cannot be *confirmed* terminal, and
-                // exclusion is a positive decision — so the probe
-                // degrades conservatively: the sub-artifacts stay in
-                // scope, and the unreadable parent — itself a scanned
-                // path — is recorded as a typed `ParseFailure` by the
-                // build's read phase, so `check` reds the same file
-                // (reader-degrades / loud-elsewhere, exactly like an
-                // unparseable or fence-broken parent below). Never a
-                // silent exclusion, never a halted scan.
-                match std::fs::read_to_string(root.join(rel_path)) {
-                    Ok(c) => c,
-                    Err(_) => continue,
-                }
-            };
-            if is_terminal_status(rel_path, &content, scan) {
-                parents_to_keep.insert(rel_path.clone());
-                terminal_dirs.insert(rel_path.parent().map(Path::to_path_buf).unwrap_or_default());
-            }
-        }
-
-        if terminal_dirs.is_empty() {
-            continue;
-        }
-        for rel_path in paths.iter() {
-            let under_terminal = terminal_dirs.iter().any(|dir| rel_path.starts_with(dir));
-            let rel_str = crate::path_guard::forward_string(rel_path);
-            if !(under_terminal && child_glob.is_match(&rel_str)) {
-                continue;
-            }
-            if parents_to_keep.contains(rel_path) {
-                kept.insert(rel_path.clone());
-                continue;
-            }
-            drop.insert(rel_path.clone());
-        }
-    }
-
-    paths.retain(|p| !drop.contains(p));
-    (drop.into_iter().collect(), kept.into_iter().collect())
-}
-
-/// Whether the document at `path` holds a terminal status — the question a
-/// `conditional_exclude` rule asks of a parent.
-///
-/// The status is the one the build gives the document: its frontmatter is
-/// read by the build's own pass and completed by the parser's own chain, so
-/// the scan and the graph cannot describe different documents from the same
-/// bytes. What the pass rejects, it rejects for both: the build produces no
-/// node there, `check` reds it as `parse_failure`, and no document stands at
-/// that path to be a terminal parent.
-fn is_terminal_status(path: &Path, content: &str, scan: &ScanConfig<'_>) -> bool {
-    // No `conditional_exclude` rule exists to ask, so nothing was projected
-    // and nothing consults this answer.
-    let Some(completion) = &scan.completion else {
-        return false;
-    };
-    let Ok((mut node, _)) = crate::parser::frontmatter::parse_frontmatter(path, content) else {
-        return false;
-    };
-    completion.resolve_identity(&mut node, path);
-    scan.is_terminal(node.status.as_str())
 }
 
 /// The leading part of one `scope.include` pattern that a path's segments
@@ -1621,7 +1361,6 @@ fn build_subtree_excludes(patterns: &[String]) -> Result<SubtreeExcludes> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ConditionalExclude;
     use std::fs;
     use tempfile::TempDir;
 
@@ -2174,53 +1913,6 @@ mod tests {
         assert!(followed.unfollowed.is_empty());
     }
 
-    /// `conditional_exclude` keys on paths, so it is applied while every
-    /// admitted spelling is still present: a `parent_glob` naming one of them
-    /// still found the terminal parent, and its sub-artifacts are derivative
-    /// under any name. Otherwise an unrelated symlink turns the rule off.
-    #[test]
-    #[cfg(unix)]
-    fn an_alias_does_not_switch_off_a_conditional_exclude() {
-        let dir = TempDir::new().unwrap();
-        let root = dir.path();
-        fs::create_dir_all(root.join("docs/real")).unwrap();
-        fs::write(
-            root.join("docs/real/SPEC.md"),
-            "---\nstatus: archived\n---\n# S\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("docs/real/note-a.md"),
-            "---\nstatus: active\n---\n# N\n",
-        )
-        .unwrap();
-        std::os::unix::fs::symlink("real", root.join("docs/alias")).unwrap();
-
-        let mut config = Config::default();
-        config.scope.follow_symlinks = true;
-        config.scope.include = vec!["docs/**/*.md".into()];
-        config.scope.conditional_exclude = vec![ConditionalExclude {
-            condition: "status_terminal".to_string(),
-            parent_glob: "docs/real/SPEC.md".to_string(),
-            child_glob: "docs/**/note-*.md".to_string(),
-            may_be_empty: false,
-        }];
-        config.statuses.terminal = vec!["archived".to_string()];
-
-        let scan = scan_scope(root, &config).unwrap();
-        assert_eq!(
-            scan.paths,
-            vec![PathBuf::from("docs/alias/SPEC.md")],
-            "the sub-artifact is dropped whichever name it was reached by"
-        );
-        assert!(
-            scan.conditionally_excluded
-                .contains(&PathBuf::from("docs/real/note-a.md")),
-            "and the exclusion is reported: {:?}",
-            scan.conditionally_excluded
-        );
-    }
-
     /// A document that is a symlink to another is a second entry, not a second
     /// spelling of the first: both are filed under names of their own, infer
     /// ids of their own, and are two documents.
@@ -2300,68 +1992,6 @@ mod tests {
         );
     }
 
-    /// An overlay scan and the post-write scan must reach the same membership,
-    /// and a document admitted under several names is where that is hard: a
-    /// `conditional_exclude` sees every spelling by design while a proposal
-    /// names one. Asked by spelling, the rule read the disk for the spelling
-    /// the proposal did not type and judged the parent by the status it is
-    /// being changed *from* — so whether the gate saw the write's own project
-    /// turned on whether the link's basename sorted before or after the real
-    /// directory's.
-    #[cfg(unix)]
-    #[test]
-    fn an_aliased_parent_is_judged_by_the_proposal_under_every_name_it_has() {
-        for link in ["before", "zz"] {
-            let dir = TempDir::new().unwrap();
-            fs::create_dir_all(dir.path().join("specs/a")).unwrap();
-            fs::write(
-                dir.path().join("specs/a/spec.md"),
-                "---\nid: spec-a\nstatus: active\n---\n",
-            )
-            .unwrap();
-            fs::write(
-                dir.path().join("specs/a/plan.md"),
-                "---\nid: plan-a\nstatus: active\n---\n",
-            )
-            .unwrap();
-            std::os::unix::fs::symlink("specs", dir.path().join(link)).unwrap();
-
-            let mut config = Config::default();
-            config.scope.follow_symlinks = true;
-            config.scope.conditional_exclude = vec![ConditionalExclude {
-                parent_glob: "specs/*/spec.md".into(),
-                child_glob: "specs/*/*.md".into(),
-                condition: "status_terminal".into(),
-                may_be_empty: false,
-            }];
-
-            let overlay = vec![(
-                PathBuf::from(format!("{link}/a/spec.md")),
-                Proposed::Content("---\nid: spec-a\nstatus: archived\n---\n".into()),
-            )];
-            let proposed = scan_scope_with_overlay(dir.path(), &config, &overlay).unwrap();
-
-            fs::write(
-                dir.path().join("specs/a/spec.md"),
-                "---\nid: spec-a\nstatus: archived\n---\n",
-            )
-            .unwrap();
-            let written = scan_scope(dir.path(), &config).unwrap();
-
-            assert_eq!(
-                proposed.paths, written.paths,
-                "link {link:?}: the overlay scan judged a project the write does not produce"
-            );
-            assert!(
-                proposed
-                    .conditionally_excluded
-                    .iter()
-                    .any(|p| p.ends_with("plan.md")),
-                "link {link:?}: the proposal makes the parent terminal, so the sub-artifact goes"
-            );
-        }
-    }
-
     #[cfg(unix)]
     #[test]
     fn scan_does_not_overflow_on_a_symlink_cycle() {
@@ -2388,633 +2018,6 @@ mod tests {
             "real file must be found: {paths:?}"
         );
         assert!(paths.len() < 5, "cycle must not multiply paths: {paths:?}");
-    }
-
-    #[test]
-    fn conditional_exclude_drops_only_child_glob_matches() {
-        // A terminal `SPEC.md` drops its `child_glob`-matching
-        // sub-artefacts (here `tasks/*`) while keeping the parent — and
-        // crucially leaves an independently-owned sibling (an active
-        // decision log the rule never names) in scope, instead of
-        // erasing the whole directory.
-        let dir = TempDir::new().unwrap();
-        let auth = dir.path().join("specs/auth");
-        fs::create_dir_all(auth.join("tasks")).unwrap();
-        fs::write(
-            auth.join("SPEC.md"),
-            "---\nid: spec-auth\ntitle: Auth\nkind: spec\nstatus: superseded\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            auth.join("tasks/t1.md"),
-            "---\nid: spec-auth-t1\ntitle: T1\nkind: spec\nstatus: draft\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            auth.join("decisions.md"),
-            "---\nid: dec-auth\ntitle: Decisions\nkind: generic\nstatus: active\n---\n",
-        )
-        .unwrap();
-
-        let mut config = Config::default();
-        config.scope.include = vec!["specs/**/*.md".into()];
-        config.scope.conditional_exclude = vec![ConditionalExclude {
-            parent_glob: "specs/**/SPEC.md".to_string(),
-            child_glob: "specs/**/tasks/**".to_string(),
-            condition: "status_terminal".to_string(),
-            may_be_empty: false,
-        }];
-
-        let scan = scan_scope(dir.path(), &config).unwrap();
-        let kept: Vec<String> = scan
-            .paths
-            .iter()
-            .map(|p| crate::path_guard::forward_string(p))
-            .collect();
-        assert!(
-            kept.iter().any(|p| p.ends_with("SPEC.md")),
-            "parent kept: {kept:?}"
-        );
-        assert!(
-            kept.iter().any(|p| p.ends_with("decisions.md")),
-            "independent active sibling must survive: {kept:?}"
-        );
-        assert!(
-            !kept.iter().any(|p| p.contains("tasks/")),
-            "child_glob sub-artefact dropped: {kept:?}"
-        );
-        // The drop is reported, not silent.
-        assert_eq!(
-            scan.conditionally_excluded
-                .iter()
-                .map(|p| crate::path_guard::forward_string(p))
-                .collect::<Vec<_>>(),
-            vec!["specs/auth/tasks/t1.md".to_string()]
-        );
-    }
-
-    #[test]
-    fn one_terminal_parent_governs_every_child_in_its_directory() {
-        // The directory is the unit of the rule — neither the individual
-        // record nor the project. Three halves are asserted, because each
-        // alone admits an implementation the others catch: a flat directory
-        // where a live record's notes go with its terminal neighbour rules
-        // out name-based pairing; a second directory whose notes survive
-        // rules out excluding every `child_glob` match project-wide; and a
-        // notes file that is itself terminal rules out an exemption that
-        // reads as "not a `child_glob` match". This `parent_glob` matches the
-        // notes as well as the records, which is what makes that third one a
-        // parent — so it stays while its live siblings go, and every fixture
-        // where the notes are uniformly live leaves the two implementations
-        // byte-identical. The first shape is the one a project reaches for
-        // and the one the rule serves worst, so a reader needs it here rather
-        // than in a surprising build; the second is the remedy.
-        let dir = TempDir::new().unwrap();
-        let adr = dir.path().join("adr");
-        let rfc = dir.path().join("rfc");
-        fs::create_dir_all(&adr).unwrap();
-        fs::create_dir_all(&rfc).unwrap();
-        fs::write(
-            rfc.join("0100.md"),
-            "---\nid: rfc-100\ntitle: Hundred\nkind: generic\nstatus: active\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            rfc.join("0100.notes.md"),
-            "---\nid: rfc-100-notes\ntitle: Hundred Notes\nkind: generic\nstatus: active\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            adr.join("0001.md"),
-            "---\nid: adr-1\ntitle: One\nkind: generic\nstatus: superseded\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            adr.join("0001.notes.md"),
-            "---\nid: adr-1-notes\ntitle: One Notes\nkind: generic\nstatus: active\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            adr.join("0002.md"),
-            "---\nid: adr-2\ntitle: Two\nkind: generic\nstatus: active\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            adr.join("0002.notes.md"),
-            "---\nid: adr-2-notes\ntitle: Two Notes\nkind: generic\nstatus: active\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            adr.join("0003.md"),
-            "---\nid: adr-3\ntitle: Three\nkind: generic\nstatus: active\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            adr.join("0003.notes.md"),
-            "---\nid: adr-3-notes\ntitle: Three Notes\nkind: generic\nstatus: superseded\n---\n",
-        )
-        .unwrap();
-
-        let mut config = Config::default();
-        config.scope.include = vec!["**/*.md".into()];
-        config.scope.conditional_exclude = vec![ConditionalExclude {
-            parent_glob: "*/*.md".to_string(),
-            child_glob: "*/*.notes.md".to_string(),
-            condition: "status_terminal".to_string(),
-            may_be_empty: false,
-        }];
-
-        let scan = scan_scope(dir.path(), &config).unwrap();
-        let excluded: Vec<String> = scan
-            .conditionally_excluded
-            .iter()
-            .map(|p| crate::path_guard::forward_string(p))
-            .collect();
-        assert_eq!(
-            excluded,
-            vec![
-                "adr/0001.notes.md".to_string(),
-                "adr/0002.notes.md".to_string()
-            ],
-            "a live record's notes go with the directory's terminal one, a \
-             directory holding no terminal record keeps its own, and a notes \
-             file this rule reads as a terminal parent keeps itself"
-        );
-        // The kept one is the half a reader cannot derive: it is a
-        // `child_glob` match under a terminal directory, indistinguishable
-        // from the two that left except by a status the drop list does not
-        // carry. Reported beside them for the same reason they are.
-        assert_eq!(
-            scan.conditionally_kept
-                .iter()
-                .map(|p| crate::path_guard::forward_string(p))
-                .collect::<Vec<_>>(),
-            vec!["adr/0003.notes.md".to_string()],
-            "the rule names what it spared, not only what it dropped"
-        );
-        let kept: Vec<String> = scan
-            .paths
-            .iter()
-            .map(|p| crate::path_guard::forward_string(p))
-            .collect();
-        assert!(
-            kept.iter().any(|p| p == "adr/0002.md"),
-            "every parent stays in scope: {kept:?}"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn conditional_exclude_degrades_on_unreadable_parent_and_build_reds_it() {
-        // A parent the terminality probe cannot read is never *confirmed*
-        // terminal, so the scan completes with its sub-artifacts in scope
-        // (exclusion is a positive decision) — and the unreadable parent,
-        // itself a scanned path, becomes a typed ParseFailure in the
-        // build, so `check` reds the same file. Loud through the typed
-        // channel, never a halted scan, never a silent exclusion.
-        use std::os::unix::fs::PermissionsExt;
-        let dir = TempDir::new().unwrap();
-        let auth = dir.path().join("specs/auth");
-        fs::create_dir_all(auth.join("tasks")).unwrap();
-        let spec = auth.join("SPEC.md");
-        fs::write(
-            &spec,
-            "---\nid: spec-auth\ntitle: Auth\nkind: spec\nstatus: superseded\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            auth.join("tasks/t1.md"),
-            "---\nid: spec-auth-t1\ntitle: T1\nkind: spec\nstatus: draft\n---\n",
-        )
-        .unwrap();
-        fs::set_permissions(&spec, fs::Permissions::from_mode(0o000)).unwrap();
-
-        let mut config = Config::default();
-        config.scope.include = vec!["specs/**/*.md".into()];
-        config.scope.conditional_exclude = vec![ConditionalExclude {
-            parent_glob: "specs/**/SPEC.md".to_string(),
-            child_glob: "specs/**/tasks/**".to_string(),
-            condition: "status_terminal".to_string(),
-            may_be_empty: false,
-        }];
-
-        let scan = scan_scope(dir.path(), &config).expect("scan completes");
-        let kept: Vec<String> = scan
-            .paths
-            .iter()
-            .map(|p| crate::path_guard::forward_string(p))
-            .collect();
-        assert!(
-            kept.contains(&"specs/auth/tasks/t1.md".to_string()),
-            "unconfirmed terminality keeps the children in scope: {kept:?}"
-        );
-        assert!(
-            scan.conditionally_excluded.is_empty(),
-            "nothing was excluded: {:?}",
-            scan.conditionally_excluded
-        );
-
-        let outcome = crate::builder::build(dir.path(), &config, true).expect("build never halts");
-        assert!(
-            outcome
-                .graph
-                .parse_failures()
-                .iter()
-                .any(|f| f.path == "specs/auth/SPEC.md"),
-            "the unreadable parent is a typed parse failure: {:?}",
-            outcome.graph.parse_failures()
-        );
-
-        fs::set_permissions(&spec, fs::Permissions::from_mode(0o644)).unwrap();
-    }
-
-    #[test]
-    fn conditional_exclude_can_drop_whole_directory_explicitly() {
-        // `child_glob = "**/*"` is the explicit opt-in to clearing the
-        // whole subtree under a terminal parent.
-        let dir = TempDir::new().unwrap();
-        let auth = dir.path().join("specs/auth");
-        fs::create_dir_all(&auth).unwrap();
-        fs::write(
-            auth.join("SPEC.md"),
-            "---\nid: spec-auth\ntitle: Auth\nkind: spec\nstatus: superseded\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            auth.join("tasks.md"),
-            "---\nid: spec-auth-tasks\ntitle: Tasks\nkind: spec\nstatus: draft\n---\n",
-        )
-        .unwrap();
-
-        let mut config = Config::default();
-        config.scope.include = vec!["specs/**/*.md".into()];
-        config.scope.conditional_exclude = vec![ConditionalExclude {
-            parent_glob: "specs/**/SPEC.md".to_string(),
-            child_glob: "**/*".to_string(),
-            condition: "status_terminal".to_string(),
-            may_be_empty: false,
-        }];
-
-        let paths = scan_scope(dir.path(), &config).unwrap().paths;
-        assert_eq!(paths.len(), 1, "only the parent survives: {paths:?}");
-        assert!(paths[0].ends_with("SPEC.md"));
-    }
-
-    /// A `parent_glob` narrow enough to exclude the derivatives beside it is
-    /// what a flat directory of records needs, and the config reference tells
-    /// an operator how to write one. What that costs is asserted through the
-    /// scan rather than against a matcher built here: a claim an operator acts
-    /// on is a claim about what nodex does with their config, and one checked
-    /// against globset alone holds while nothing in this crate consults it.
-    ///
-    /// The records are two widths on purpose. Every spelling that separates a
-    /// record from its derivative does it on some accident of how the two are
-    /// named — a width, the set of widths in use, a character one has and the
-    /// other does not — so each is exact for the corpus it was written against
-    /// and silently wrong for the next name added to it. That is the case for
-    /// the per-record directory, and it is why this fixture is the shape it is
-    /// rather than the shape that makes every spelling look equivalent.
-    #[test]
-    fn what_a_parent_glob_can_and_cannot_separate_from_the_derivatives() {
-        let dir = TempDir::new().unwrap();
-        let adr = dir.path().join("docs/adr");
-        fs::create_dir_all(&adr).unwrap();
-        for (name, id, status) in [
-            ("0001.md", "adr-1", "superseded"),
-            ("0001.notes.md", "adr-1-notes", "superseded"),
-            ("002.md", "adr-2", "active"),
-            ("002.notes.md", "adr-2-notes", "active"),
-        ] {
-            fs::write(
-                adr.join(name),
-                format!("---\nid: {id}\ntitle: {id}\nkind: generic\nstatus: {status}\n---\n"),
-            )
-            .unwrap();
-        }
-
-        let evicted_under = |parent_glob: &str| -> Vec<String> {
-            let mut config = Config::default();
-            config.scope.include = vec!["docs/**/*.md".into()];
-            config.scope.conditional_exclude = vec![ConditionalExclude {
-                parent_glob: parent_glob.to_string(),
-                child_glob: "docs/adr/*.notes.md".to_string(),
-                condition: "status_terminal".to_string(),
-                may_be_empty: false,
-            }];
-            let mut out: Vec<String> = scan_scope(dir.path(), &config)
-                .expect("scan completes")
-                .conditionally_excluded
-                .iter()
-                .map(|p| crate::path_guard::forward_string(p))
-                .collect();
-            out.sort();
-            out
-        };
-
-        let both = vec![
-            "docs/adr/0001.notes.md".to_string(),
-            "docs/adr/002.notes.md".to_string(),
-        ];
-
-        // A wildcard crosses a dot, so the obvious spellings name the
-        // derivatives too — each terminal notes file is then a parent this
-        // rule keeps, and the live record's notes leave while it stays.
-        for reaches_them in ["docs/adr/*.md", "docs/adr/[0-9]*.md"] {
-            assert_eq!(
-                evicted_under(reaches_them),
-                vec!["docs/adr/002.notes.md".to_string()],
-                "{reaches_them} names the derivatives, so a terminal one is a kept parent"
-            );
-        }
-
-        // Three shapes a derivative's name cannot satisfy. Globset has no
-        // pattern-level negation, but it has negated classes and alternation,
-        // so the separating spelling need not be a fixed width.
-        for separates in [
-            "docs/adr/[0-9][0-9][0-9][0-9].md",
-            "docs/adr/*[!s].md",
-            "docs/adr/{[0-9][0-9][0-9][0-9],[0-9][0-9][0-9]}.md",
-        ] {
-            assert_eq!(
-                evicted_under(separates),
-                both,
-                "{separates} names the records and not the notes"
-            );
-        }
-
-        // The gitignore spelling of the same intent. A leading `!` is a
-        // literal to globset, so this compiles, matches nothing, and leaves
-        // the rule inert — which the scan reports rather than performs.
-        assert_eq!(
-            evicted_under("!docs/adr/*.notes.md"),
-            Vec::<String>::new(),
-            "a pattern-level negation is a literal here and selects nothing"
-        );
-    }
-
-    /// The scan decides membership from a parent's status before any node
-    /// exists, so it reads that status out of the bytes itself rather than
-    /// asking the graph. A reading that disagreed with the graph's would
-    /// exclude a document the project holds as active, or keep one it holds
-    /// as terminal, and nothing downstream could report the difference —
-    /// membership is what decides whether a rule ever sees the document.
-    ///
-    /// The two readers are pinned against each other rather than described,
-    /// over whole documents rather than status lines, because the disagreement
-    /// they can have is about the frontmatter's *shape* as much as its value.
-    /// A block that is present but empty declares every field absent and is
-    /// graphed under the fallbacks; one that is not a mapping produces no node
-    /// at all. Both readers complete a bare document through one
-    /// `parser::Completion`, so the differential runs under an initial status
-    /// that is terminal as well as one that is not, and under a flow whose
-    /// entry point differs from it — every document that reads as "status not
-    /// declared" is terminal under the second and depends on its kind under
-    /// the third, which is where a disagreement about what counts as a
-    /// declaration, which shapes reach the fallback, or which kind the
-    /// fallback is asked for is visible.
-    ///
-    /// The claim is the one membership depends on: this reader says terminal
-    /// exactly when the graph holds a terminal document at that path.
-    #[test]
-    fn the_scan_and_the_graph_read_one_documents_status_the_same_way() {
-        let with_status = |spelling: &str| {
-            format!("---\nid: p\ntitle: P\nkind: generic\n{spelling}\n---\n\n# P\n")
-        };
-        let documents: Vec<String> = [
-            "status: archived",
-            "status: \"archived\"",
-            "status: 'archived'",
-            "status: active",
-            "status: \"\"",
-            "status:",
-            "status: ~",
-            "status: 123",
-            "status: true",
-            "status: [archived]",
-            "status: {a: b}",
-            // A core-schema tag resolves to the plain scalar before either
-            // reader sees it; a custom one does not, and only a match on the
-            // value's own shape keeps the two readers together — an accessor
-            // that resolves the tag reads a status the graph does not hold.
-            "status: !!str archived",
-            "status: !custom archived",
-            // The key side. A key spelling that resolves to the string
-            // `status` is found; one that does not is no declaration; and a
-            // key that is not a string at all fails the whole document —
-            // `attrs` is a string-keyed map by contract — so the terminal
-            // status beside it belongs to a document the graph does not hold.
-            "!custom status: archived",
-            "? status\n: archived",
-            "status: active\nstatus: archived",
-            "status: archived\n2026: released",
-            "status: archived\ntrue: x",
-            "status: archived\n~: x",
-            "status: archived\n1.0: x",
-            "status: archived\n? [a, b]\n: x",
-            "status: archived\n? {a: b}\n: x",
-            "status: archived\n!custom 123: x",
-            "2026: released",
-        ]
-        .iter()
-        .map(|spelling| with_status(spelling))
-        .chain(
-            [
-                // No frontmatter fence at all.
-                "# P\n",
-                // Present but empty, and present but nothing except comments:
-                // both parse to YAML null, and both are graphed.
-                "---\n---\n\n# P\n",
-                "---\n\n---\n\n# P\n",
-                "---\n# just a comment\n---\n\n# P\n",
-                // Status left to config under a kind a flow may or may not
-                // govern: where the document starts depends on its kind.
-                "---\nid: p\ntitle: P\nkind: guide\n---\n\n# P\n",
-                "---\nid: p\ntitle: P\n---\n\n# P\n",
-                // Shapes that are not a mapping — no node stands here.
-                "---\n- a\n- b\n---\n\n# P\n",
-                "---\nplain scalar\n---\n\n# P\n",
-                "---\n: [unbalanced\n---\n\n# P\n",
-            ]
-            .iter()
-            .map(|doc| (*doc).to_string()),
-        )
-        .collect();
-
-        for (initial, flow_initial) in [
-            ("active", None),
-            ("archived", None),
-            ("archived", Some("active")),
-        ] {
-            let mut config = Config::default();
-            config.statuses.allowed = vec!["active".to_string(), "archived".to_string()];
-            config.statuses.terminal = vec!["archived".to_string()];
-            config.statuses.initial = Some(initial.to_string());
-            config.statuses.flow = flow_initial
-                .map(|entry| crate::config::StatusFlowConfig {
-                    kinds: vec!["generic".to_string()],
-                    initial: Some(entry.to_string()),
-                    transitions: [("active".to_string(), vec!["archived".to_string()])].into(),
-                })
-                .into_iter()
-                .collect();
-            config.scope.conditional_exclude = vec![ConditionalExclude {
-                parent_glob: "*.md".to_string(),
-                child_glob: "*.notes.md".to_string(),
-                condition: "status_terminal".to_string(),
-                may_be_empty: false,
-            }];
-            let scan = ScanConfig::new(&config);
-            let parse = crate::parser::ParseConfig::new(&config);
-
-            for authored in &documents {
-                let content = crate::parser::frontmatter::canonicalize(authored);
-                let graph_holds_terminal =
-                    match crate::parser::parse_document(Path::new("p.md"), &content, &parse) {
-                        Ok(parsed) => config.is_terminal(parsed.node.status.as_str()),
-                        // The build records a parse failure and no node, so no
-                        // document stands here to be a terminal parent.
-                        Err(_) => false,
-                    };
-                assert_eq!(
-                    is_terminal_status(Path::new("p.md"), &content, &scan),
-                    graph_holds_terminal,
-                    "initial={initial:?} flow_initial={flow_initial:?} document={authored:?}"
-                );
-            }
-        }
-    }
-
-    /// Two rules governing one directory contribute their drops
-    /// independently, so the project a config describes is the same project
-    /// whatever order its rules are written in. Each rule keeps the parents
-    /// *it* read a status from — otherwise it would evict the document whose
-    /// terminality caused the drop, and the `check` that reds it goes with it
-    /// — and that licence reaches no further: a document another rule calls a
-    /// parent is an ordinary path here, and reading it as exempt made the
-    /// second rule's verdict depend on which rule was declared first.
-    #[test]
-    fn two_rules_over_one_directory_compose_the_same_way_in_either_order() {
-        fn scan_with(rules: Vec<ConditionalExclude>) -> Vec<String> {
-            let dir = TempDir::new().unwrap();
-            let records = dir.path().join("records");
-            fs::create_dir_all(&records).unwrap();
-            for (name, id, status) in [
-                ("index.md", "rec-index", "superseded"),
-                ("0001.md", "rec-0001", "superseded"),
-                ("0001.notes.md", "rec-0001-notes", "active"),
-            ] {
-                fs::write(
-                    records.join(name),
-                    format!("---\nid: {id}\ntitle: {id}\nkind: generic\nstatus: {status}\n---\n"),
-                )
-                .unwrap();
-            }
-
-            let mut config = Config::default();
-            config.scope.include = vec!["records/**/*.md".into()];
-            config.scope.conditional_exclude = rules;
-            scan_scope(dir.path(), &config)
-                .unwrap()
-                .paths
-                .iter()
-                .map(|p| crate::path_guard::forward_string(p))
-                .collect()
-        }
-
-        let by_record = ConditionalExclude {
-            parent_glob: "records/0*.md".to_string(),
-            child_glob: "records/*.notes.md".to_string(),
-            condition: "status_terminal".to_string(),
-            may_be_empty: false,
-        };
-        let by_index = ConditionalExclude {
-            parent_glob: "records/index.md".to_string(),
-            child_glob: "records/0*.md".to_string(),
-            condition: "status_terminal".to_string(),
-            may_be_empty: false,
-        };
-
-        let forward = scan_with(vec![by_record.clone(), by_index.clone()]);
-        let reversed = scan_with(vec![by_index, by_record]);
-        assert_eq!(forward, reversed, "declaration order changed the project");
-        assert_eq!(
-            forward,
-            vec!["records/index.md".to_string()],
-            "each rule's drops apply: {forward:?}"
-        );
-    }
-
-    #[test]
-    fn overlay_parent_status_drives_conditional_exclude_both_ways() {
-        // The proposal's bytes — not the stale on-disk ones — decide a
-        // conditional-exclude parent's terminality, so an overlay scan
-        // matches the post-write world in both directions: a proposal
-        // that terminalizes the parent drops its children, and one that
-        // re-activates a terminal parent re-admits them.
-        let dir = TempDir::new().unwrap();
-        let auth = dir.path().join("specs/auth");
-        fs::create_dir_all(auth.join("tasks")).unwrap();
-        fs::write(
-            auth.join("SPEC.md"),
-            "---\nid: spec-auth\ntitle: Auth\nkind: spec\nstatus: active\n---\n",
-        )
-        .unwrap();
-        fs::write(
-            auth.join("tasks/t1.md"),
-            "---\nid: spec-auth-t1\ntitle: T1\nkind: spec\nstatus: draft\n---\n",
-        )
-        .unwrap();
-
-        let mut config = Config::default();
-        config.scope.include = vec!["specs/**/*.md".into()];
-        config.scope.conditional_exclude = vec![ConditionalExclude {
-            parent_glob: "specs/**/SPEC.md".to_string(),
-            child_glob: "specs/**/tasks/**".to_string(),
-            condition: "status_terminal".to_string(),
-            may_be_empty: false,
-        }];
-
-        let terminal_parent = (
-            PathBuf::from("specs/auth/SPEC.md"),
-            Proposed::Content(
-                "---\nid: spec-auth\ntitle: Auth\nkind: spec\nstatus: superseded\n---\n"
-                    .to_string(),
-            ),
-        );
-        let scan =
-            scan_scope_with_overlay(dir.path(), &config, std::slice::from_ref(&terminal_parent))
-                .unwrap();
-        assert!(
-            !scan
-                .paths
-                .iter()
-                .any(|p| p.to_string_lossy().contains("tasks")),
-            "a proposal terminalizing the parent must drop its children: {:?}",
-            scan.paths
-        );
-
-        // Reverse: terminal on disk, proposal re-activates → children return.
-        fs::write(
-            auth.join("SPEC.md"),
-            "---\nid: spec-auth\ntitle: Auth\nkind: spec\nstatus: superseded\n---\n",
-        )
-        .unwrap();
-        let active_parent = (
-            PathBuf::from("specs/auth/SPEC.md"),
-            Proposed::Content(
-                "---\nid: spec-auth\ntitle: Auth\nkind: spec\nstatus: active\n---\n".to_string(),
-            ),
-        );
-        let scan =
-            scan_scope_with_overlay(dir.path(), &config, std::slice::from_ref(&active_parent))
-                .unwrap();
-        assert!(
-            scan.paths
-                .iter()
-                .any(|p| p.to_string_lossy().contains("tasks")),
-            "a proposal re-activating a terminal parent must re-admit its children: {:?}",
-            scan.paths
-        );
     }
 
     #[test]

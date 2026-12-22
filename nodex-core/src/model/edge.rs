@@ -13,8 +13,7 @@ pub mod categories {
     pub const VIOLATION_PREFIX: &str = "violation_";
     /// Name of the default `[[detection.unresolved_policy]]` row
     /// (`config::default_unresolved_policy`): links whose target exists
-    /// on disk but sits outside scan scope (most commonly
-    /// `[[scope.conditional_exclude]]`) report under this category at
+    /// on disk but sits outside scan scope report under this category at
     /// `info` severity — out of `summary.total`, because the reference
     /// points at a real, intentionally-ungraphed file. Unlike the keys
     /// above it is *not* reserved: a project that declares its own
@@ -58,8 +57,7 @@ pub enum UnresolvedCause {
     /// resolves it.
     TargetUnparsed,
     /// A reference whose file exists on disk but isn't in the graph's
-    /// scan scope — most commonly removed by
-    /// `[[scope.conditional_exclude]]` on a terminal-status parent.
+    /// scan scope.
     ExcludedFromScope,
     /// A path that walks above the source file's directory via `..`
     /// segments. Refused as a security guard, never resolved.

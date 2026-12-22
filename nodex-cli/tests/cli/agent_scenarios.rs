@@ -135,7 +135,6 @@ fn ai_node_reads_are_bounded_by_requested_information() {
     nodex(root).arg("build").assert().success();
     let detail = run_json(nodex(root).args(["query", "node", "long"]));
     assert!(serde_json::to_vec(&detail).unwrap().len() < 2000);
-    assert!(detail["node"].get("body_structure").is_none());
     let missing =
         run_json(nodex(root).args(["query", "nodes", "--missing", "reviewed", "--fields", "id"]));
     assert_eq!(missing["items"][0]["id"], "long");

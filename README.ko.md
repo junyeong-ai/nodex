@@ -196,7 +196,6 @@ flowchart LR
 | `nodex query node <id>` | 문서 하나와 그 간선 |
 | `nodex query recent` | 날짜가 기간 안에 드는 문서 |
 | `nodex query similar` | 어떤 문서나 제목과 비슷한 문서 |
-| `nodex query annotations` | 본문에 쓰기로 선언한 표식 |
 | **링크 따라가기** | |
 | `nodex query backlinks <id>` | 이 문서를 가리키는 문서 |
 | `nodex query dependents <id>` | 여러 단계를 거쳐 이 문서에 닿는 문서 |
@@ -295,7 +294,6 @@ flowchart LR
 | `baseline_inert` | 기준선에 비교할 것이 없어 잠금이나 비교의 한쪽이 적용되지 않음 |
 | `binary_compat` | nodex 버전이 `[meta] nodex_version` 범위 밖: 읽기는 실행, 쓰기는 거부 |
 | `cache` | 캐시를 읽거나 저장하지 못함. 다음 실행이 그 작업을 다시 함 |
-| `document_evicted` | 상태 변경으로 관련 문서가 그래프에서 빠짐(`conditional_exclude`) |
 | `file_skipped` | 편집하지 못했거나, 옮긴 링크가 다른 곳을 가리키거나 아무 곳도 가리키지 않음 |
 | `gate_suppression` | 목록이 걸러진 상태임. `has_errors`와 종료 코드는 검사한 전체를 기준으로 함 |
 | `history_rebound` | 지운 문서를 뜻하던 참조를 새 문서가 넘겨받음 |
@@ -381,7 +379,6 @@ stateDiagram-v2
 | `[schema]` | kind별 필수 필드, 타입, 허용 값 |
 | `[rules]` | 심각도, 잠금, 파일 이름, 직접 만든 검사 |
 | `[detection]` | 낡은 문서와 고립 문서의 기준, 깨진 참조의 심각도 |
-| `[[annotations]]` | 모아 볼 본문 표식 |
 | `[output]` `[report]` `[similarity]` `[search]` | 출력 폴더, 보고서 분량, 순위 |
 | `[meta]` | `nodex_version`: 이 프로젝트에 쓸 수 있는 nodex 버전 |
 

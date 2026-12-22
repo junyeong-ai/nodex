@@ -110,7 +110,7 @@ pub fn run(root: &Path, cmd: LifecycleCommand, pretty: bool, today: NaiveDate) -
     // probe, leaving the transition unconstrained by immutability.
     let probe = super::git_checkout::write_baseline(root, &config)?;
 
-    let (_, introduced) = lifecycle::transition(
+    lifecycle::transition(
         root,
         &rel_path,
         action,
@@ -121,17 +121,14 @@ pub fn run(root: &Path, cmd: LifecycleCommand, pretty: bool, today: NaiveDate) -
     )?;
 
     // The graph this transition was decided against carries what the walk
-    // could not read; the gate carries what the transition itself introduced
-    // and did not refuse.
-    let mut warnings = result.warnings.clone();
-    warnings.extend(introduced);
+    // could not read.
     emit_write(
         LifecycleResult {
             node_id,
             action: action_name.to_string(),
             path: nodex_core::path_guard::forward_string(&rel_path),
         },
-        warnings,
+        result.warnings,
         &probe,
         pretty,
     );
