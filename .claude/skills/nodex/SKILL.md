@@ -40,7 +40,8 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
   successor and supersede. `--baseline`, a `nodex.toml` edit and a move each make the
   refusal go away and hide the change.
 - No lock refuses a deletion. Before one, run `nodex check --remove <path>` with a
-  `--content` pair for each citation you repair.
+  `--content` pair for each citation you repair, and read `violations`: what a deletion
+  breaks is a warning by default, which leaves the exit code at 0.
 - No command leaves a terminal status. `lifecycle` has no `--dry-run`: preview the new
   content with `check --content`, and undo by hand before committing.
 - `orphan` and `stale_review` are not reasons to archive, and `lifecycle review` records
@@ -65,8 +66,9 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 
 Exit 2 with `ok: true` is half applied: `failures` did not land, the rest did. Do not
 rerun it. Finish `retarget --supersede` with `nodex retarget <old> <new>`, and a `rename`
-by editing the links `failures` names. `completion: partial` with exit 0 means a lock
-kept some citations where they were.
+by editing the links `failures` names. With exit 0, `completion: partial` means some
+citations still name the old path or id, and `warnings` says where: a lock holds them, or
+they stand in code, which no command edits.
 
 ## Answers that are not proof
 
@@ -78,7 +80,8 @@ kept some citations where they were.
   out of scope, which `nodex classify <path>` tells.
 - `query search` matches id, title and tags; body text is `query nodes --body-contains`.
 - An empty `query similar` means no shared title word, tag or neighbour, not "no duplicate".
-- `query backlinks` counts citations; `query dependents` lists each document once.
+- `query backlinks` lists every link, and under `citations` the code that names the
+  document; `query dependents` lists each linking document once and no code.
 - A lineage can fork: the current documents in `query chain` are those with a non-terminal
   `status`, not the last one.
 - `diff` and `impact` read both refs under the later `nodex.toml`, so a config change shows

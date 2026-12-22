@@ -88,7 +88,7 @@ None of these is reported as a lock violation:
 | `merge_group` | `${{ github.event.merge_group.base_sha }}` |
 | `push` | `${{ github.event.before }}` |
 
-Check out with `fetch-depth: 0`. A push that creates a branch has `before` all zeros: omit `--baseline`. Fetch a force push's `before` by id first.
+A push that creates a branch has `before` all zeros: omit `--baseline`. Fetch a force push's `before` by id first.
 
 ## Status flow
 
@@ -104,7 +104,7 @@ transitions = { proposed = ["active", "archived"], active = ["superseded", "arch
 
 ## External rules
 
-nodex runs whatever the block declares, so read it before running nodex in a repository you do not trust. The program gets one request on stdin and prints one answer:
+The program gets one request on stdin and prints one answer:
 
 ```json
 {"protocol": 1, "rule": "external/adr-outline", "tree": "/abs/project",
