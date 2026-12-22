@@ -903,7 +903,7 @@ pub fn violations_at(
     let files = repository.locate(checkout.dir());
     let outcome = checkout
         .graph(&tree, config, RefRead::PriorOf(current))
-        .and_then(|outcome| Ok(outcome.with_citations(&files, config)?))
+        .and_then(|outcome| Ok(outcome.with_citations(&files, checkout.dir(), config)?))
         .with_context(|| format!("the project at {} could not be graphed", at.name))?;
     let read = ProjectFiles::working_tree(&files).checked_out_from(work_tree);
     let unchanged = baselined

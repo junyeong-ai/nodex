@@ -193,11 +193,8 @@ pub fn run(
 
     // The scope as the move leaves it, modelled through the same scope
     // authority the build uses: the moved document's bytes are overlaid at
-    // the destination (its status is what a conditional-exclude evaluation
-    // reads there), and the source path is overlaid empty — equivalent to
-    // absent for every other path's admission, so the still-on-disk source
-    // can't act as its own terminal parent and veto its own move. Nothing has
-    // been written, so this is also the world every gate below is asked about.
+    // the destination, and the source path is absent. Nothing has been
+    // written, so this is also the world every gate below is asked about.
     let move_overlay: Vec<(std::path::PathBuf, Proposed)> = vec![
         (
             new_rel.to_path_buf(),

@@ -195,3 +195,77 @@ fn a_citations_section_that_reads_nothing_is_said_or_refused() {
     write_doc(root, "nodex.toml", "[citations]\nexclude = [\"src/**\"]\n");
     assert_eq!(error_code(nodex(root).arg("check")), "CONFIG_ERROR");
 }
+
+/// A proposal is judged by the project it makes: the files it edits are read
+/// as proposed, and what it breaks is measured from the tree it is made on.
+#[test]
+fn a_proposal_answers_for_the_citations_it_breaks_and_repairs() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    commit_all(root);
+    write_doc(root, "docs/new.md", "---\nid: adr-new\n---\n# New\n");
+    write_doc(root, "src/lib.rs", "// docs/new.md\n");
+    let check = |args: &[&str], stdin: &str| {
+        let mut command = nodex(root);
+        command
+            .arg("check")
+            .args(args)
+            .write_stdin(stdin.to_string());
+        run_envelope(&mut command)
+    };
+    assert_eq!(
+        broken(&check(&["--remove", "docs/new.md"], "")["data"]),
+        ["src/lib.rs:1 docs/new.md"],
+        "the baseline never held it"
+    );
+    let repaired = ["--remove", "docs/new.md", "--content", "src/lib.rs=-"];
+    let repaired = check(&repaired, "// gone\n");
+    assert!(broken(&repaired["data"]).is_empty(), "{repaired}");
+    assert!(
+        !repaired["warnings"].to_string().contains("out of scope"),
+        "{repaired}"
+    );
+    let both = ["--remove", "docs/new.md", "--remove", "src/lib.rs"];
+    assert!(broken(&check(&both, "")["data"]).is_empty());
+
+    // The moved document is no file beside the graph, at either end.
+    write_doc(
+        root,
+        "nodex.toml",
+        &format!(
+            "{}[rules.severity]\nremoved_citation = \"error\"\n",
+            CONFIG.replace("src/**", "**/*.md")
+        ),
+    );
+    write_doc(root, "docs/c.md", "---\nid: adr-c\n---\ndocs/c.md\n");
+    let moved = run_envelope(nodex(root).args(["rename", "docs/c.md", "docs/deep/c.md"]));
+    assert_eq!(moved["ok"], true, "{moved}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_citing_file_is_read_once_whatever_links_lead_to_it() {
+    use std::os::unix::fs::symlink;
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    let named = CONFIG.replace("\"AGENTS.md\"", "\"*.md\", \".claude/**\"");
+    write_doc(root, "nodex.toml", &named);
+    write_doc(root, "shared/notes.txt", "adr-c\n");
+    write_doc(root, ".claude/latin.txt", "");
+    std::fs::write(root.join(".claude/latin.txt"), b"caf\xe9 docs/c.md\n").unwrap();
+    std::fs::write(root.join(".claude/binary"), b"\0docs/c.md\n").unwrap();
+    symlink("AGENTS.md", root.join("CLAUDE.md")).unwrap();
+    symlink("../docs/b.md", root.join(".claude/b.md")).unwrap();
+    symlink("../shared", root.join(".claude/shared")).unwrap();
+    symlink("../docs", root.join(".claude/docs")).unwrap();
+
+    let cited = |id: &str| run_json(nodex(root).args(["query", "backlinks", id]));
+    assert_eq!(sites(&cited("adr-b")["citations"]), ["AGENTS.md:1"]);
+    let c = cited("adr-c");
+    assert_eq!(
+        sites(&c["citations"]),
+        [".claude/latin.txt:1", ".claude/shared/notes.txt:1"]
+    );
+}

@@ -272,11 +272,12 @@ struct CheckTarget {
     /// heads, preceded by every commit an explicit `--since` adds. `None`
     /// outside a git work tree.
     steps: Option<Vec<nodex_core::Step>>,
-    /// The report's change diff and source ref, independent of the lock
-    /// comparison. Absent without a report diff — a `--since` ref that does not carry the project
-    /// widens back to the whole project and says so; one git cannot
-    /// resolve is refused before this is built.
-    range: Option<(nodex_core::diff::GraphDiff, String)>,
+    /// The change the report answers for, independent of the lock
+    /// comparison: a `--since` range, or a proposal. Absent where the whole
+    /// project is reported — a `--since` ref that does not carry the project
+    /// widens back to that and says so; one git cannot resolve is refused
+    /// before this is built.
+    change: Option<Change>,
     /// One `(normalized forward-slash path, in_scope, change)` per
     /// proposal: the `--content` pairs, then the `--remove` paths, each in
     /// invocation order. `Some` only in proposal mode — drives the
@@ -302,22 +303,28 @@ struct CheckTarget {
     staged: Option<Checkout>,
 }
 
+/// A change a report answers for.
+enum Change {
+    /// What the project gained since the commit named.
+    Range(nodex_core::diff::GraphDiff, String),
+    Proposal(nodex_core::diff::GraphDiff),
+}
+
 impl CheckTarget {
     fn since(&self) -> Since<'_> {
-        match (&self.baseline, &self.range) {
-            (baseline, Some((changes, _))) if self.baseline_violations.is_some() => {
-                Since::Introduced {
-                    baseline: baseline.as_ref(),
+        let baseline = self.baseline.as_ref();
+        match &self.change {
+            Some(Change::Range(changes, since)) if self.baseline_violations.is_none() => {
+                Since::Narrowed {
+                    baseline,
                     changes,
+                    since,
                 }
             }
-            (baseline, Some((changes, since))) => Since::Narrowed {
-                baseline: baseline.as_ref(),
-                changes,
-                since,
-            },
-            (Some(baseline), None) => Since::Baseline(baseline),
-            (None, None) => Since::None,
+            Some(Change::Range(changes, _) | Change::Proposal(changes)) => {
+                Since::Introduced { baseline, changes }
+            }
+            None => baseline.map_or(Since::None, Since::Baseline),
         }
     }
 }
@@ -345,7 +352,7 @@ fn resolve_target(
 
     let outcome = nodex_core::builder::build(root, &config, false).context("graph build failed")?;
     let current = outcome.graph;
-    let (baseline, steps, range, carried, baseline_warnings) = resolve_diff(
+    let (baseline, steps, change, carried, baseline_warnings) = resolve_diff(
         root,
         args,
         &config,
@@ -370,7 +377,7 @@ fn resolve_target(
             baseline_violations: carried,
             baseline,
             steps,
-            range,
+            change,
             proposals: None,
             history,
             warnings,
@@ -412,10 +419,10 @@ fn resolve_staged_target(
         &config,
         nodex_core::builder::RefRead::Project,
     )
-    .and_then(|outcome| outcome.with_citations(&files, &config))
+    .and_then(|outcome| outcome.with_citations(&files, checkout.dir(), &config))
     .context("graph build failed")?;
     let current = outcome.graph;
-    let (baseline, steps, range, carried, baseline_warnings) = resolve_diff(
+    let (baseline, steps, change, carried, baseline_warnings) = resolve_diff(
         root,
         args,
         &config,
@@ -444,7 +451,7 @@ fn resolve_staged_target(
             baseline_violations: carried,
             baseline,
             steps,
-            range,
+            change,
             proposals: None,
             history,
             warnings,
@@ -499,18 +506,8 @@ fn resolve_content_target(
             continue;
         }
         let admitted = scan.admits(path)?;
-        // A path the scan does not admit is vacuously clean whatever it
-        // contains — a write gate would pass on a misaimed/out-of-scope
-        // path having validated nothing. Surface it so the green is never
-        // silent; the per-proposal `in_scope` flag carries the same fact.
         if !admitted {
-            out_of_scope.push(nodex_core::Warning::new(
-                nodex_core::WarningCode::ScopeCoverage,
-                format!(
-                    "path {fwd:?} is out of scope — the proposed content was validated against no \
-                     rule (nodex governs no document there); verify the path or scope.include"
-                ),
-            ));
+            out_of_scope.push(path);
         }
         proposals.push((fwd, admitted, nodex_core::ProposalChange::Content));
     }
@@ -543,7 +540,26 @@ fn resolve_content_target(
         &standing,
         "gate this proposal against",
     ));
-    warnings.extend(out_of_scope);
+    // A path neither scan admits is vacuously clean whatever it contains — a
+    // write gate would pass on a misaimed path having validated nothing. Said
+    // out loud, so the green is never silent; the per-proposal `in_scope` flag
+    // carries the same fact.
+    warnings.extend(
+        out_of_scope
+            .into_iter()
+            .filter(|path| !after.graph.citations().files.contains(path))
+            .map(|path| {
+                nodex_core::Warning::new(
+                    nodex_core::WarningCode::ScopeCoverage,
+                    format!(
+                        "path {:?} is out of scope — the proposed content was validated against \
+                         no rule (nodex governs no document there); verify the path or \
+                         scope.include",
+                        nodex_core::path_guard::forward_string(path)
+                    ),
+                )
+            }),
+    );
     warnings.extend(probe.advisories().iter().cloned());
     let before = before.graph;
     let after = after.graph;
@@ -558,6 +574,7 @@ fn resolve_content_target(
         let with = |graph| nodex_core::Comparison::new(&before, graph, Arc::clone(&documents));
         (Some(with(&after)), Some(with(&before)))
     };
+    let changes = nodex_core::diff::compute_diff(&before, &after);
     let steps = probe.steps(&after);
     let history = ProjectHistory::of(config, root)?;
     let before_steps = probe.steps(&before);
@@ -571,9 +588,10 @@ fn resolve_content_target(
         config,
         ProjectFiles::working_tree(root),
         &history,
-        before_compared
-            .as_ref()
-            .map_or(Since::None, Since::Baseline),
+        Since::Introduced {
+            baseline: before_compared.as_ref(),
+            changes: &nodex_core::diff::compute_diff(&before, &before),
+        },
         before_steps.as_deref(),
         today,
     )?
@@ -586,7 +604,7 @@ fn resolve_content_target(
         baseline_violations: Some(carried),
         baseline: compared,
         steps,
-        range: None,
+        change: Some(Change::Proposal(changes)),
         proposals: Some(proposals),
         history,
         warnings,
@@ -687,7 +705,7 @@ fn parse_proposals(
 type DiffResolution = (
     Option<nodex_core::Comparison>,
     Option<Vec<nodex_core::Step>>,
-    Option<(nodex_core::diff::GraphDiff, String)>,
+    Option<Change>,
     Option<Vec<nodex_core::Violation>>,
     Vec<nodex_core::Warning>,
 );
@@ -748,10 +766,10 @@ fn resolve_diff(
             None,
         ),
     };
-    let range = match changes {
+    let change = match changes {
         Some((BaselineResolution::Resolved(baseline), source)) => {
             prior.unread.extend(baseline.warnings);
-            Some((baseline.comparison.diff().clone(), source))
+            Some(Change::Range(baseline.comparison.diff().clone(), source))
         }
         Some((BaselineResolution::Inert { warning }, _)) => {
             prior.unread.push(warning);
@@ -762,7 +780,7 @@ fn resolve_diff(
         Some((BaselineResolution::NotApplicable, _)) => None,
         None => match (&prior.baseline, since) {
             (BaselineResolution::Resolved(baseline), Some(source)) => {
-                Some((baseline.comparison.diff().clone(), source))
+                Some(Change::Range(baseline.comparison.diff().clone(), source))
             }
             (BaselineResolution::Inert { .. }, Some(_)) => {
                 prior.unread.push(nodex_core::Warning::new(nodex_core::WarningCode::GateSuppression,
@@ -804,5 +822,5 @@ fn resolve_diff(
         )?),
         _ => None,
     };
-    Ok((baseline, steps, range, carried, unread))
+    Ok((baseline, steps, change, carried, unread))
 }

@@ -77,8 +77,8 @@ pub enum Since<'a> {
         changes: &'a GraphDiff,
         since: &'a str,
     },
-    /// The same two, for a report that answers for the range by
-    /// subtracting what its start carried: nothing is narrowed.
+    /// The same two, for a report that answers for `changes`, a range or a
+    /// proposal, by subtracting what its start carried: nothing is narrowed.
     Introduced {
         baseline: Option<&'a Comparison>,
         changes: &'a GraphDiff,
@@ -100,8 +100,8 @@ impl<'a> Since<'a> {
         self.baseline().map(Comparison::diff)
     }
 
-    /// The change the report is asked about: a named range's, else the one
-    /// from the baseline.
+    /// The change the report is asked about: a range's or a proposal's, else
+    /// the one from the baseline.
     pub fn changes(self) -> Option<&'a GraphDiff> {
         match self {
             Since::Narrowed { changes, .. } | Since::Introduced { changes, .. } => Some(changes),
@@ -1070,7 +1070,7 @@ pub(crate) fn run_rules(
     let broken_citations = since
         .changes()
         .filter(|_| asks_citations)
-        .map(|changes| crate::citations::broken(config, graph, changes, files))
+        .map(|changes| crate::citations::broken(graph, changes, files))
         .transpose()?;
     let ctx = RuleContext {
         graph,

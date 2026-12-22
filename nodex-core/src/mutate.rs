@@ -1609,6 +1609,8 @@ pub fn introduced(
     } else {
         (probe.compare(&after.graph), probe.compare(before))
     };
+    let changes = crate::diff::compute_diff(before, &after.graph);
+    let unchanged = crate::diff::compute_diff(before, before);
     let after_steps = probe.steps(&after.graph);
     let before_steps = probe.steps(before);
     // One reading of git for both passes: the proposal is unwritten
@@ -1627,9 +1629,10 @@ pub fn introduced(
                 config,
                 ProjectFiles::proposed(root, proposal),
                 &history,
-                since
-                    .as_ref()
-                    .map_or(crate::rules::Since::None, crate::rules::Since::Baseline),
+                crate::rules::Since::Introduced {
+                    baseline: since.as_ref(),
+                    changes: &changes,
+                },
                 after_steps.as_deref(),
                 today,
             )?
@@ -1640,9 +1643,10 @@ pub fn introduced(
                 config,
                 ProjectFiles::working_tree(root),
                 &history,
-                standing
-                    .as_ref()
-                    .map_or(crate::rules::Since::None, crate::rules::Since::Baseline),
+                crate::rules::Since::Introduced {
+                    baseline: standing.as_ref(),
+                    changes: &unchanged,
+                },
                 before_steps.as_deref(),
                 today,
             )?

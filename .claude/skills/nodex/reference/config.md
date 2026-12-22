@@ -10,8 +10,9 @@
 
 ## Citations from code
 
-- `[citations]` finds a name only where it is written out whole. An id that is an ordinary word (`release`) is cited by every file using the word: narrow `include`, or give the document a longer id. An id holding a space or a colon is found by its path only.
-- `removed_citation` judges a change, not the project: without a baseline or `--since` it is skipped. `nodex history` lists what still cites every document ever removed.
+- `[citations]` finds a name only where it is written out whole. An id that is an ordinary word (`release`) is cited by every file using the word: narrow `include`, or give the document a longer id.
+- A binary file cites nothing, by git's test: a NUL byte near its start, which UTF-16 text holds too.
+- `removed_citation` judges a change, not the project: a plain `check` without a baseline or `--since` skips it. `nodex history` lists what still cites every document ever removed.
 - Under `rules.severity.removed_citation = "error"` a `rename` is refused while a file still cites the old path. Write the new path into the file first, then rename.
 
 ## Links and relations
@@ -125,7 +126,7 @@ The program gets one request on stdin and prints one answer:
 ```
 
 - Judge `content`, not the file on disk: a proposal is not written yet, and `tree` does not hold it.
-- `frontmatter` is what nodex read (`tags: x` arrives as a list), without the fields the document already carries beside it. A reference that resolved has `id`; one that did not has `cause`.
+- `frontmatter` is what nodex read (`tags: x` arrives as a list), without empty values and the fields the document already carries beside it. A reference that resolved has `id`; one that did not has `cause`.
 - `change` is `added`, `changed` or `unchanged` against what the locks compare with: `immutable_baseline`, or without one the `--since` ref or, for a proposal, the working tree. `before` comes with `changed` alone.
 - A run with nothing to compare with sends no `change`. A program that judges changes counts those documents in `unjudged`, or an unarmed check reads as a pass.
 - Put what the finding is about in `data`, never its line or path. Gates match old and new findings by rule, document and `data`: without `data`, a write that swaps one problem for another passes; with a location in it, an unrelated edit is refused.

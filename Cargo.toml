@@ -31,6 +31,7 @@ percent-encoding = "2.3.2"
 regex = "1.13.2"
 regex-automata = { version = "0.4.19", default-features = false, features = ["std", "syntax", "dfa-build"] }
 globset = "0.4.22"
+aho-corasick = "1.1.5"
 
 # Time
 jiff = { version = "1.1.1", features = ["serde"] }

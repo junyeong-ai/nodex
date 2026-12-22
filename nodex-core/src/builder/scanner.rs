@@ -192,6 +192,16 @@ impl<'a> ProjectFiles<'a> {
         self.work_tree
     }
 
+    /// The proposal, to be asked file by file, by the names a walk that follows
+    /// links or does not reaches one under.
+    pub(crate) fn proposals(&self, follow_symlinks: bool) -> Proposals<'a> {
+        Proposals {
+            root: self.root,
+            overlay: self.overlay,
+            by_entry: overlay_by_entry(self.root, self.overlay, follow_symlinks),
+        }
+    }
+
     /// The text each of `nodes` was graphed from in this evaluation, read the
     /// way the build read it — the proposal's where one names the document
     /// under any of its spellings, the tree's otherwise — and canonicalized as
@@ -202,16 +212,11 @@ impl<'a> ProjectFiles<'a> {
         nodes: &[&crate::model::Node],
         follow_symlinks: bool,
     ) -> crate::error::Result<Vec<String>> {
-        let by_entry = overlay_by_entry(self.root, self.overlay, follow_symlinks);
+        let proposals = self.proposals(follow_symlinks);
         nodes
             .iter()
             .map(|node| {
-                let text = match proposed_document_content(
-                    self.root,
-                    self.overlay,
-                    by_entry.as_ref(),
-                    &node.path,
-                ) {
+                let text = match proposals.content(&node.path) {
                     Some(proposed) => proposed.to_string(),
                     None => {
                         let path = self.root.join(&node.path);
@@ -250,6 +255,20 @@ impl<'a> ProjectFiles<'a> {
                 |probe| probe.holds(self.root, rel, admit_dirs),
             ),
         }
+    }
+}
+
+/// What a proposal says of each file, whichever of its names it is asked by.
+pub(crate) struct Proposals<'a> {
+    root: &'a Path,
+    overlay: &'a [(PathBuf, Proposed)],
+    by_entry: Option<BTreeMap<PathBuf, &'a Proposed>>,
+}
+
+impl Proposals<'_> {
+    /// The text proposed for the file at `path`, where there is one.
+    pub(crate) fn content(&self, path: &Path) -> Option<&str> {
+        proposed_document_content(self.root, self.overlay, self.by_entry.as_ref(), path)
     }
 }
 
@@ -373,7 +392,7 @@ pub fn coverage_warning(scan: &ScopeScan, action: &str) -> Option<crate::Warning
 
 /// Scan the filesystem for in-scope document paths.
 pub fn scan_scope(root: &Path, config: &Config) -> Result<ScopeScan> {
-    scan(root, config, &[], Confinement::Follow)
+    scan_scope_with_overlay(root, config, &[])
 }
 
 /// [`scan_scope`] for a materialised git ref: a path whose resolved location
@@ -388,7 +407,7 @@ pub fn scan_scope(root: &Path, config: &Config) -> Result<ScopeScan> {
 /// fires, which is a silence no advisory can make honest — the document has
 /// no faithful content at the ref, so it has none here either.
 pub fn scan_ref(root: &Path, checkout: &Path, config: &Config) -> Result<ScopeScan> {
-    scan(root, config, &[], Confinement::Confine(checkout))
+    scan_documents(root, config, &[], Confinement::Confine(checkout))
 }
 
 /// [`scan_scope`] with proposed content overlaid: each overlay
@@ -402,7 +421,7 @@ pub fn scan_scope_with_overlay(
     config: &Config,
     overlay: &[(PathBuf, Proposed)],
 ) -> Result<ScopeScan> {
-    scan(root, config, overlay, Confinement::Follow)
+    scan_documents(root, config, overlay, Confinement::Follow)
 }
 
 /// The scope's compiled patterns: what a path's spelling alone decides —
@@ -509,15 +528,45 @@ enum Confinement<'a> {
     Confine(&'a Path),
 }
 
-fn scan(
+fn scan_documents(
     root: &Path,
     config: &Config,
     overlay: &[(PathBuf, Proposed)],
     confinement: Confinement<'_>,
 ) -> Result<ScopeScan> {
-    let scan = ScanConfig::new(config);
-    let spelling = ScopeSpelling::new(config)?;
+    let (mut scan, aliased) = scan(
+        root,
+        &ScopeSpelling::new(config)?,
+        config.scope.exclude.len(),
+        &config.output.dir,
+        config.scope.follow_symlinks,
+        overlay,
+        confinement,
+    )?;
+    // One document per entry. Where the walk found one name for every
+    // directory this is the identity map, so it is not computed: resolving each
+    // document's entry is a `canonicalize` per document.
+    if aliased {
+        scan.paths = documents_by_file(root, scan.paths, &mut scan.aliases);
+        scan.paths.sort();
+        scan.aliases.sort();
+    }
+    Ok(scan)
+}
 
+/// Walk `root` for what `spelling` admits, and whether a followed link put a
+/// directory under a second name, which leaves a file below it under each.
+/// `excludes` counts the exclude patterns the project declared, which come
+/// before nodex's own.
+fn scan(
+    root: &Path,
+    spelling: &ScopeSpelling,
+    excludes: usize,
+    output_dir: &str,
+    follow_symlinks: bool,
+    overlay: &[(PathBuf, Proposed)],
+    confinement: Confinement<'_>,
+) -> Result<(ScopeScan, bool)> {
     // A confined scan compares against the checkout's *real* location, so a
     // checkout reached through a symlink does not read as an escape from
     // itself.
@@ -527,12 +576,8 @@ fn scan(
             Some(std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf()))
         }
     };
-    let output = output_location(root, scan.output_dir);
-    let policy = spelling.policy(
-        scan.scope.follow_symlinks,
-        confine.as_deref(),
-        output.as_deref(),
-    );
+    let output = output_location(root, output_dir);
+    let policy = spelling.policy(follow_symlinks, confine.as_deref(), output.as_deref());
     let mut found = WalkFindings::default();
     walk_dir(root, root, &policy, &mut found)?;
     let WalkFindings {
@@ -581,33 +626,25 @@ fn scan(
         }
     }
 
-    // One document per entry. Where the walk found one name for every
-    // directory this is the identity map, so it is not computed: resolving each
-    // document's entry is a `canonicalize` per document.
-    let mut aliases: Vec<(PathBuf, PathBuf)> = Vec::new();
-    if aliased {
-        paths = documents_by_file(root, paths, &mut aliases);
-        aliases.sort();
-    }
-
     // Sort for deterministic processing order
     paths.sort();
     dangling.sort();
     unfollowed.sort();
     unfollowed_in_scope.sort();
     escaping.sort();
-    Ok(ScopeScan {
+    let scan = ScopeScan {
         paths,
         dangling,
         unfollowed,
         unfollowed_in_scope,
         escaping,
-        aliases,
+        aliases: Vec::new(),
         excludes_applied: excluded
             .into_iter()
-            .filter(|&index| index < scan.scope.exclude.len())
+            .filter(|&index| index < excludes)
             .collect(),
-    })
+    };
+    Ok((scan, aliased))
 }
 
 /// Where the output directory really is, so reaching it under any name is
@@ -625,33 +662,27 @@ fn output_location(root: &Path, output_dir: &str) -> Option<PathBuf> {
         .map(|(_, output)| output)
 }
 
-/// The files `[citations]` names, a document among them included.
-pub(crate) struct CitingScan {
-    pub(crate) paths: Vec<PathBuf>,
-    /// The `citations.exclude` patterns, by position, that kept a file out.
-    pub(crate) excludes_applied: BTreeSet<usize>,
-}
-
-/// Scan for the files `[citations]` names, walking as [`scan_scope`] does.
-pub(crate) fn scan_citing(root: &Path, config: &Config) -> Result<CitingScan> {
-    let spelling = ScopeSpelling::citing(config)?;
-    let output = output_location(root, &config.output.dir);
-    let policy = spelling.policy(config.scope.follow_symlinks, None, output.as_deref());
-    let mut found = WalkFindings::default();
-    walk_dir(root, root, &policy, &mut found)?;
-    let mut paths = found.paths;
-    if found.aliased {
-        paths = documents_by_file(root, paths, &mut Vec::new());
-    }
-    paths.sort();
-    Ok(CitingScan {
-        paths,
-        excludes_applied: found
-            .excluded
-            .into_iter()
-            .filter(|&index| index < config.citations.exclude.len())
-            .collect(),
-    })
+/// Scan for the files `[citations]` names, a document among them included,
+/// confined to `checkout` as [`scan_ref`] is where they are a ref's. Links are
+/// followed whatever `scope.follow_symlinks` says: that keeps one path per
+/// document, and a citing file is only read, so one reached under several
+/// names is listed under each. The `excludes_applied` are
+/// `citations.exclude`'s.
+pub(crate) fn scan_citing(
+    files: ProjectFiles<'_>,
+    checkout: Option<&Path>,
+    config: &Config,
+) -> Result<ScopeScan> {
+    let (scan, _) = scan(
+        files.root,
+        &ScopeSpelling::citing(config)?,
+        config.citations.exclude.len(),
+        &config.output.dir,
+        true,
+        files.overlay,
+        checkout.map_or(Confinement::Follow, Confinement::Confine),
+    )?;
+    Ok(scan)
 }
 
 /// The compiled static scope policy: non-content pruning, hidden-segment

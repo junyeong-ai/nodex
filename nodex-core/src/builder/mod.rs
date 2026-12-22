@@ -18,7 +18,7 @@ use crate::error::{Error, Result};
 use crate::model::{Graph, GraphMeta, Node, ParseFailure, RawEdge};
 use crate::parser::{self, ParsedDocument};
 use crate::warning::{Warning, WarningCode};
-use scanner::Proposed;
+use scanner::{ProjectFiles, Proposed};
 
 use cache::BuildCache;
 use resolver::{Bindings, resolve_edges};
@@ -818,7 +818,8 @@ fn build_inner(
     );
     if !matches!(mode, BuildMode::Ref { .. }) {
         let judges_config = !answers_only;
-        graph = cite(root, config, graph, judges_config, &mut warnings)?;
+        let files = ProjectFiles::proposed(root, overlay);
+        graph = cite(files, None, config, graph, judges_config, &mut warnings)?;
     }
 
     let outcome = BuildOutcome {
@@ -853,17 +854,26 @@ fn build_inner(
 }
 
 impl BuildOutcome {
-    /// Read what cites a ref's documents outside its graph. A ref is graphed
-    /// to be compared, and only one judged as a project of its own is asked
-    /// who cites it.
-    pub fn with_citations(mut self, root: &Path, config: &Config) -> Result<Self> {
-        self.graph = cite(root, config, self.graph, true, &mut self.warnings)?;
+    /// Read what cites the documents of a ref checked out at `checkout`, with
+    /// the project at `root` in it. A ref is graphed to be compared, and only
+    /// one judged as a project of its own is asked who cites it.
+    pub fn with_citations(mut self, root: &Path, checkout: &Path, config: &Config) -> Result<Self> {
+        let files = ProjectFiles::working_tree(root);
+        self.graph = cite(
+            files,
+            Some(checkout),
+            config,
+            self.graph,
+            true,
+            &mut self.warnings,
+        )?;
         Ok(self)
     }
 }
 
 fn cite(
-    root: &Path,
+    files: ProjectFiles<'_>,
+    checkout: Option<&Path>,
     config: &Config,
     graph: Graph,
     judges_config: bool,
@@ -872,7 +882,7 @@ fn cite(
     if config.citations.include.is_empty() {
         return Ok(graph);
     }
-    let read = crate::citations::read(root, config, &graph)?;
+    let read = crate::citations::read(files, checkout, config, &graph)?;
     let mut disclosed = Vec::new();
     if judges_config {
         disclosed.extend(idle_includes(

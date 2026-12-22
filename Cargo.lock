@@ -749,6 +749,7 @@ dependencies = [
 name = "nodex-core"
 version = "0.69.4"
 dependencies = [
+ "aho-corasick",
  "fluent-uri",
  "globset",
  "indexmap",

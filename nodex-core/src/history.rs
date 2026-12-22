@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::builder::resolver::Bindings;
-use crate::builder::scanner::ScopeSpelling;
+use crate::builder::scanner::{ProjectFiles, ScopeSpelling};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::git::{CommitStamp, FileEvent, FileEventKind, Repository};
@@ -241,7 +241,8 @@ pub fn find_history(
         .iter()
         .map(|item| (item.node.path.as_str(), item.node.id.as_str()))
         .collect();
-    let cited = crate::citations::of_removed(root, config, &built.graph, &removed)?;
+    let cited =
+        crate::citations::of_removed(ProjectFiles::working_tree(root), &built.graph, &removed)?;
     for (item, citations) in items.iter_mut().zip(cited) {
         item.citations = citations;
     }
