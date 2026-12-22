@@ -16,8 +16,9 @@ Push to `main` and push the tag only when the person releasing has approved this
    manifest shows: an exit code, a default, an accepted value, flags that combine.
    Otherwise a patch.
 2. **Bump.** Start from the files of the previous `chore: release` commit, then search
-   the tree for the old version. Rebuild, export again, and the gate must answer
-   `"verdict": "pass"`.
+   the tree, `.claude` included, for the old version, and on a minor bump for its
+   `X.Y`, which the version pins in the documents name. Rebuild, export again, and the
+   gate must answer `"verdict": "pass"`.
 3. **Gate.** `./scripts/check.sh` ends on the green banner.
 4. **Publish.** Commit `chore: release X.Y.Z`, create the annotated tag `vX.Y.Z`, push
    `main`, and wait for CI and Lint to pass on that commit: the multi-OS tests run only
