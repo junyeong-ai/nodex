@@ -365,6 +365,7 @@ mod tests {
             since: diff,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         }
     }
 

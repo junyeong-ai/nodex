@@ -21,13 +21,21 @@ pub(crate) fn run_backlinks(
         graph, warnings, ..
     } = builder::read(root, &config)?;
     graph.require_node(node_id)?;
-    let items = nodex_core::query::traverse::find_backlinks(&graph, node_id);
-    emit_read_with(
-        ItemsEnvelope::capped(items, limit),
-        warnings,
-        &config,
-        pretty,
+    let ItemsEnvelope {
+        items,
+        total,
+        returned,
+    } = ItemsEnvelope::capped(
+        nodex_core::query::traverse::find_backlinks(&graph, node_id),
+        limit,
     );
+    let listing = nodex_core::query::traverse::BacklinkListing {
+        items,
+        total,
+        returned,
+        citations: graph.citations_of(node_id).into_iter().cloned().collect(),
+    };
+    emit_read_with(listing, warnings, &config, pretty);
     Ok(())
 }
 

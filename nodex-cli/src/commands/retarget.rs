@@ -311,6 +311,10 @@ pub fn run(
         }
     }
 
+    skipped.extend(nodex_core::citations::left_standing(
+        graph.citations_of(&args.old_id),
+    ));
+
     let data = RetargetResult {
         completion: nodex_core::WriteCompletion::of(!args.dry_run, !skipped.is_empty()),
         failures,

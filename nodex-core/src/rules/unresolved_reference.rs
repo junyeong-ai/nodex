@@ -270,6 +270,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
 
         let rule = UnresolvedReferenceRule::new(
@@ -458,6 +459,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
         let shared = SharedClassification::default();
         let docs_rule = UnresolvedReferenceRule::new(

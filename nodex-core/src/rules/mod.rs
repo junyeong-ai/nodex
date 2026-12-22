@@ -12,6 +12,7 @@ pub mod naming;
 pub mod orphan;
 pub mod parse;
 pub mod reference_protection;
+pub mod removed_citation;
 pub mod schema;
 pub mod status_flow;
 pub mod superseded_reference;
@@ -53,6 +54,12 @@ pub enum Since<'a> {
         changes: &'a GraphDiff,
         since: &'a str,
     },
+    /// The same two diffs, for a report that answers for the range by
+    /// subtracting what its start carried: nothing is narrowed.
+    Introduced {
+        diff: Option<&'a GraphDiff>,
+        changes: &'a GraphDiff,
+    },
 }
 
 impl<'a> Since<'a> {
@@ -61,7 +68,16 @@ impl<'a> Since<'a> {
         match self {
             Since::None => None,
             Since::Baseline(diff) => Some(diff),
-            Since::Narrowed { diff, .. } => diff,
+            Since::Narrowed { diff, .. } | Since::Introduced { diff, .. } => diff,
+        }
+    }
+
+    /// The change the report is asked about: a named range's, else the one
+    /// from the baseline.
+    pub fn changes(self) -> Option<&'a GraphDiff> {
+        match self {
+            Since::Narrowed { changes, .. } | Since::Introduced { changes, .. } => Some(changes),
+            Since::None | Since::Baseline(_) => self.diff(),
         }
     }
 }
@@ -207,6 +223,9 @@ pub struct RuleContext<'a> {
     /// What each external rule's program answered for this pass, asked
     /// before any rule runs ([`external::ExternalAnswers`]).
     pub external: &'a external::ExternalAnswers,
+    /// The citations the change broke, read before any rule runs; `None`
+    /// where there is no change to ask.
+    pub broken_citations: Option<&'a [crate::citations::BrokenCitation]>,
 }
 
 /// Whether a lock block holds a record of `kind` at `status`: its kind
@@ -469,6 +488,7 @@ fn lock_steps(
                     steps: None,
                     today: ctx.today,
                     external: ctx.external,
+                    broken_citations: ctx.broken_citations,
                 };
                 let verdict = rule.evaluate(&reading).violations;
                 permitted |= verdict.is_empty();
@@ -824,6 +844,9 @@ fn rules_with_classification(
     }
     rules.push(Box::new(orphan::OrphanRule));
     rules.push(Box::new(superseded_reference::SupersededReferenceRule));
+    if !config.citations.include.is_empty() {
+        rules.push(Box::new(removed_citation::RemovedCitationRule));
+    }
     // Both halves of the declared flow, or neither: a project that writes
     // no `statuses.flow` has no flow for a record to break.
     if !config.statuses.flow.is_empty() {
@@ -906,6 +929,7 @@ pub(crate) fn test_ctx<'a>(graph: &'a Graph, config: &'a Config) -> RuleContext<
         steps: None,
         today: jiff::ZonedDateTime::now().date(),
         external: &UNASKED,
+        broken_citations: None,
     }
 }
 
@@ -1005,6 +1029,14 @@ pub(crate) fn run_rules(
     let external = external::ExternalAnswers::ask(&rules, graph, config, files)?;
     let probe = crate::builder::file_probe::FileProbe::default();
     let files = files.with_probe(&probe);
+    let asks_citations = rules
+        .iter()
+        .any(|rule| rule.id() == removed_citation::RemovedCitationRule::ID);
+    let broken_citations = since
+        .changes()
+        .filter(|_| asks_citations)
+        .map(|changes| crate::citations::broken(config, graph, changes, files))
+        .transpose()?;
     let ctx = RuleContext {
         graph,
         config,
@@ -1014,10 +1046,11 @@ pub(crate) fn run_rules(
         steps,
         today,
         external: &external,
+        broken_citations: broken_citations.as_deref(),
     };
     let narrowing = match since {
         Since::Narrowed { changes, since, .. } => Some(changes.touched(since)),
-        Since::None | Since::Baseline(_) => None,
+        Since::None | Since::Baseline(_) | Since::Introduced { .. } => None,
     };
 
     let mut violations: Vec<Violation> = Vec::new();
@@ -1231,6 +1264,7 @@ mod tests {
             steps: None,
             today: jiff::civil::date(2026, 1, 1),
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
         assert_eq!(ObservingRule.evaluate(&ctx).subjects, 0);
         assert_eq!(ObservingRule.evaluate(&ctx).subjects, 1);

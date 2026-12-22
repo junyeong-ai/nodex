@@ -8,6 +8,12 @@
 - The first matching id rule wins. Load refuses only a rule that can never match, so a `kind = "*"` rule with a `glob` silently takes the documents it shares with a narrower rule below it.
 - Git-ignore all of `output.dir`; nodex keeps its snapshot, caches and `write.lock` there.
 
+## Citations from code
+
+- `[citations]` finds a name only where it is written out whole. An id that is an ordinary word (`release`) is cited by every file using the word: narrow `include`, or give the document a longer id. An id holding a space or a colon is found by its path only.
+- `removed_citation` judges a change, not the project: without a baseline or `--since` it is skipped. `nodex history` lists what still cites every document ever removed.
+- Under `rules.severity.removed_citation = "error"` a `rename` is refused while a file still cites the old path. Write the new path into the file first, then rename.
+
 ## Links and relations
 
 - `check` judges a link only when its path ends in a `parser.extensions` entry. Links to code, images or a bare id, and `#heading` fragments, are never checked.

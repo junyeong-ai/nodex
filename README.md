@@ -369,6 +369,7 @@ stateDiagram-v2
 | Section | Decides |
 |---|---|
 | `[scope]` | Which files are documents |
+| `[citations]` | Which other files (code, agent instructions) cite documents |
 | `[kinds]` `[statuses]` | Allowed values, and how a status may move |
 | `[identity]` `[scaffold.paths]` | The kind and id a path gives; where new documents go |
 | `[parser]` | Extra relations, link patterns, wikilinks |

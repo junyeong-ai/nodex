@@ -66,6 +66,10 @@ pub struct RemovedDocument {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_added: Option<CommitStamp>,
     pub removal: Removal,
+    /// Where files `[citations]` names still cite it, by an id no document
+    /// carries now or a path none stands at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub citations: Vec<crate::citations::Citation>,
 }
 
 /// How a document left the project.
@@ -164,6 +168,7 @@ pub fn find_history(
                     removal: Removal::Committed {
                         commit: removed.commit.clone(),
                     },
+                    citations: Vec::new(),
                 }),
                 (None, Some(added)) if subject.is_some() => {
                     unread.push((path, &added.blob, first_added, Removal::Unattributed));
@@ -217,6 +222,7 @@ pub fn find_history(
                 blob: blob.to_owned(),
                 first_added: first_added.cloned(),
                 removal,
+                citations: Vec::new(),
             }),
             None => unparsed.push(path.to_owned()),
         }
@@ -231,6 +237,14 @@ pub fn find_history(
     });
     unparsed.sort();
     unparsed.dedup();
+    let removed: Vec<(&str, &str)> = items
+        .iter()
+        .map(|item| (item.node.path.as_str(), item.node.id.as_str()))
+        .collect();
+    let cited = crate::citations::of_removed(root, config, &built.graph, &removed)?;
+    for (item, citations) in items.iter_mut().zip(cited) {
+        item.citations = citations;
+    }
 
     let present = subject.map(|subject| match subject {
         HistorySubject::Id(id) => built.graph.node(id).is_some(),

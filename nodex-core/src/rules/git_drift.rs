@@ -664,6 +664,7 @@ mod tests {
                 since: None,
                 steps: None,
                 external: &crate::rules::UNASKED,
+                broken_citations: None,
             })
             .violations;
         assert!(
@@ -793,6 +794,7 @@ mod tests {
                     since: None,
                     steps: None,
                     external: &crate::rules::UNASKED,
+                    broken_citations: None,
                 },
                 &touched,
                 &violation,
@@ -907,6 +909,7 @@ mod tests {
                 since: None,
                 steps: None,
                 external: &crate::rules::UNASKED,
+                broken_citations: None,
             })
             .violations;
         assert_eq!(
@@ -1012,6 +1015,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         });
         assert_eq!(run.subjects, 2, "the nodes with nothing to measure");
         assert_eq!(run.unjudged, 1, "the node whose measurements all failed");

@@ -41,6 +41,16 @@ exclude = []
 # `aliased_paths` beside the one in use.
 # follow_symlinks = false
 
+# Files that are not documents and cite them: code, agent instructions,
+# workflows. A citation is a document's id, or its path from the project root
+# (`./` and `../` are read from the file itself), standing as a whole word.
+# `query backlinks` and `query node` list them, one keeps a document from being
+# an orphan, and `removed_citation` reports those a removal or a move breaks.
+# nodex never edits these files.
+# [citations]
+# include = ["src/**", "AGENTS.md", ".claude/**/*.md"]
+# exclude = ["**/fixtures/**"]
+
 # Carries every kind the commented examples below illustrate with — the
 # `adr` a project locks and gives a lifecycle, the `runbook` whose history
 # grows but is not rewritten. An example naming a kind this list does not

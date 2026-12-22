@@ -492,11 +492,11 @@ pub fn export_enums(config: &Config) -> EnumsManifest {
 // ─── config manifest ────────────────────────────────────────────────────
 
 /// The resolved document-locating surface: post-default, post-validation
-/// values of the config blocks that answer "which files does nodex
-/// graph, where do artifacts live, how do ids / kinds / statuses
-/// derive" — including the code-level fallbacks (`fallback_kind`,
-/// `fallback_id_template`, the resolved `initial_status`) that exist in
-/// no TOML key. Consumers read this instead of re-parsing `nodex.toml`,
+/// values of the config blocks that answer "which files does nodex graph,
+/// which others does it read for citations, where do artifacts live, how do
+/// ids / kinds / statuses derive" — including the code-level fallbacks
+/// (`fallback_kind`, `fallback_id_template`, the resolved `initial_status`)
+/// that exist in no TOML key. Consumers read this instead of re-parsing `nodex.toml`,
 /// which cannot show them an omitted key's real default.
 ///
 /// The boundary is principled: vocabularies stay in `export enums` and
@@ -507,6 +507,7 @@ pub struct ConfigManifest {
     /// Nodex binary version that produced this manifest.
     pub version: String,
     pub scope: ScopeConfig,
+    pub citations: crate::config::CitationsConfig,
     pub output: OutputConfig,
     pub parser: ParserConfig,
     pub identity: IdentityManifest,
@@ -536,6 +537,7 @@ pub fn export_config(config: &Config) -> ConfigManifest {
     ConfigManifest {
         version: env!("CARGO_PKG_VERSION").to_string(),
         scope: config.scope.clone(),
+        citations: config.citations.clone(),
         output: config.output.clone(),
         parser: config.parser.clone(),
         scaffold: config.scaffold.clone(),
@@ -1646,7 +1648,7 @@ fn per_command_schemas() -> Map<String, Value> {
     use crate::query::search::SearchEntry;
     use crate::query::similar::SimilarityEntry;
     use crate::query::structure::{Component, Neighborhood};
-    use crate::query::traverse::{BacklinkEntry, ChainEntry, CoveredByEntry, NodeEntry};
+    use crate::query::traverse::{BacklinkListing, ChainEntry, CoveredByEntry, NodeEntry};
     use crate::scaffold::ScaffoldResult;
 
     let mut out: Map<String, Value> = Map::new();
@@ -1658,7 +1660,7 @@ fn per_command_schemas() -> Map<String, Value> {
     // non-null.
     out.insert("query.nodes".into(), items_envelope::<NodeListingEntry>());
     out.insert("query.search".into(), items_envelope::<SearchEntry>());
-    out.insert("query.backlinks".into(), items_envelope::<BacklinkEntry>());
+    out.insert("query.backlinks".into(), schema_of::<BacklinkListing>());
     out.insert("query.chain".into(), items_envelope::<ChainEntry>());
     out.insert(
         "query.orphans".into(),

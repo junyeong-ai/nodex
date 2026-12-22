@@ -458,6 +458,7 @@ transitions = { proposed = ["active", "archived"], active = ["superseded", "arch
             since: None,
             steps: Some(steps),
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         })
     }
 

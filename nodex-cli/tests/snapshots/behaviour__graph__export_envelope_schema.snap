@@ -864,6 +864,42 @@ exit: 0
                 "type": "object"
               },
               {
+                "description": "A file outside the graph names a document by an id or a path the\nproject no longer answers to.",
+                "properties": {
+                  "cites": {
+                    "description": "The name as the file writes it.",
+                    "type": "string"
+                  },
+                  "document": {
+                    "description": "The id of the document it named.",
+                    "type": "string"
+                  },
+                  "line": {
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "moved_to": {
+                    "description": "Where that document stands now, if it moved.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "const": "removed_citation",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "line",
+                  "cites",
+                  "document"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "An active document has not been reviewed within the stale threshold.",
                 "properties": {
                   "days": {
@@ -1943,6 +1979,28 @@ exit: 0
       },
       "export.config": {
         "$defs": {
+          "CitationsConfig": {
+            "additionalProperties": false,
+            "description": "Files that are not documents and cite them ([`crate::citations`]). A\nproject that declares none reads none.",
+            "properties": {
+              "exclude": {
+                "default": [],
+                "items": {
+                  "$ref": "#/$defs/ScopePattern"
+                },
+                "type": "array"
+              },
+              "include": {
+                "default": [],
+                "description": "Globs over the project's files. A document one matches is not read\nagain: its references are already edges.",
+                "items": {
+                  "$ref": "#/$defs/ScopePattern"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
           "FrontmatterRelation": {
             "additionalProperties": false,
             "description": "An ID-valued frontmatter field and the directed relation it authors.",
@@ -2211,8 +2269,11 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "The resolved document-locating surface: post-default, post-validation\nvalues of the config blocks that answer \"which files does nodex\ngraph, where do artifacts live, how do ids / kinds / statuses\nderive\" — including the code-level fallbacks (`fallback_kind`,\n`fallback_id_template`, the resolved `initial_status`) that exist in\nno TOML key. Consumers read this instead of re-parsing `nodex.toml`,\nwhich cannot show them an omitted key's real default.\n\nThe boundary is principled: vocabularies stay in `export enums` and\nvalidation rules in `export rules` — this manifest cross-references\nthem, never duplicates them.",
+        "description": "The resolved document-locating surface: post-default, post-validation\nvalues of the config blocks that answer \"which files does nodex graph,\nwhich others does it read for citations, where do artifacts live, how do\nids / kinds / statuses derive\" — including the code-level fallbacks\n(`fallback_kind`, `fallback_id_template`, the resolved `initial_status`)\nthat exist in no TOML key. Consumers read this instead of re-parsing `nodex.toml`,\nwhich cannot show them an omitted key's real default.\n\nThe boundary is principled: vocabularies stay in `export enums` and\nvalidation rules in `export rules` — this manifest cross-references\nthem, never duplicates them.",
         "properties": {
+          "citations": {
+            "$ref": "#/$defs/CitationsConfig"
+          },
           "identity": {
             "$ref": "#/$defs/IdentityManifest"
           },
@@ -2240,6 +2301,7 @@ exit: 0
         "required": [
           "version",
           "scope",
+          "citations",
           "output",
           "parser",
           "identity",
@@ -2511,6 +2573,30 @@ exit: 0
       },
       "history": {
         "$defs": {
+          "Citation": {
+            "description": "One line of a file outside the graph naming a document.",
+            "properties": {
+              "cites": {
+                "description": "The name as written there.",
+                "type": "string"
+              },
+              "line": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "description": "The citing file, from the project root.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "cites"
+            ],
+            "type": "object"
+          },
           "CommitStamp": {
             "description": "A commit, as history names it to a reader.",
             "properties": {
@@ -2588,6 +2674,13 @@ exit: 0
               "blob": {
                 "description": "The revision read; `git cat-file -p <blob>` prints it: the one its\nremoval took away, else `HEAD`'s where `HEAD` holds it, else the one\nthat first added it.",
                 "type": "string"
+              },
+              "citations": {
+                "description": "Where files `[citations]` names still cite it, by an id no document\ncarries now or a path none stands at.",
+                "items": {
+                  "$ref": "#/$defs/Citation"
+                },
+                "type": "array"
               },
               "first_added": {
                 "anyOf": [
@@ -3232,10 +3325,42 @@ exit: 0
               "location"
             ],
             "type": "object"
+          },
+          "Citation": {
+            "description": "One line of a file outside the graph naming a document.",
+            "properties": {
+              "cites": {
+                "description": "The name as written there.",
+                "type": "string"
+              },
+              "line": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "description": "The citing file, from the project root.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "cites"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "Everything naming one document: the documents, and the files outside the\ngraph.",
         "properties": {
+          "citations": {
+            "description": "Where files `[citations]` names cite the document. Never capped.",
+            "items": {
+              "$ref": "#/$defs/Citation"
+            },
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/$defs/BacklinkEntry"
@@ -3251,6 +3376,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Documents; `citations` is not counted here.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -3260,7 +3386,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "BacklinkListing",
         "type": "object"
       },
       "query.chain": {
@@ -4446,6 +4572,42 @@ exit: 0
                 "type": "object"
               },
               {
+                "description": "A file outside the graph names a document by an id or a path the\nproject no longer answers to.",
+                "properties": {
+                  "cites": {
+                    "description": "The name as the file writes it.",
+                    "type": "string"
+                  },
+                  "document": {
+                    "description": "The id of the document it named.",
+                    "type": "string"
+                  },
+                  "line": {
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "moved_to": {
+                    "description": "Where that document stands now, if it moved.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "const": "removed_citation",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "line",
+                  "cites",
+                  "document"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "An active document has not been reviewed within the stale threshold.",
                 "properties": {
                   "days": {
@@ -5162,6 +5324,30 @@ exit: 0
             ],
             "type": "object"
           },
+          "Citation": {
+            "description": "One line of a file outside the graph naming a document.",
+            "properties": {
+              "cites": {
+                "description": "The name as written there.",
+                "type": "string"
+              },
+              "line": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "path": {
+                "description": "The citing file, from the project root.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "cites"
+            ],
+            "type": "object"
+          },
           "FieldParseIssue": {
             "description": "One parser-owned frontmatter field whose authored value failed its type\ncoercion (bad date, bad bool, non-string scalar, malformed list).\nRecorded on the node at parse time — the field reads as absent\neverywhere downstream (absence semantics, nothing fabricated) — so\nthe `field_parse` check rule stays a pure function of\n`(graph, config)`. `found` is the YAML value's type name, plus the\nrendered scalar (truncated) for scalar values.",
             "properties": {
@@ -5456,6 +5642,13 @@ exit: 0
                 "type": "null"
               }
             ]
+          },
+          "citations": {
+            "description": "Where files `[citations]` names cite the document.",
+            "items": {
+              "$ref": "#/$defs/Citation"
+            },
+            "type": "array"
           },
           "incoming": {
             "items": {

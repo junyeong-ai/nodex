@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::config::{Config, ScopeConfig};
+use crate::config::{Config, ScopeConfig, globs};
 use crate::error::{Error, Result};
 
 /// The `[scope]` block projected to what decides membership.
@@ -90,10 +90,16 @@ impl<'a> ScanConfig<'a> {
     /// `output.dir`. `Config::validate_scope` compiles exactly this
     /// list at load, so load-accept implies scan-success.
     pub(crate) fn effective_exclude_patterns(&self) -> Vec<String> {
-        let mut patterns: Vec<String> = self.scope.exclude.iter().map(|g| g.to_string()).collect();
-        patterns.push(format!("{}/**", self.output_dir.trim_end_matches('/')));
-        patterns
+        with_output_dir(
+            self.scope.exclude.iter().map(|g| g.to_string()).collect(),
+            self.output_dir,
+        )
     }
+}
+
+fn with_output_dir(mut exclude: Vec<String>, output_dir: &str) -> Vec<String> {
+    exclude.push(format!("{}/**", output_dir.trim_end_matches('/')));
+    exclude
 }
 
 /// What a proposal says about one path: the bytes it would hold, or that it
@@ -414,11 +420,34 @@ pub struct ScopeSpelling {
 impl ScopeSpelling {
     pub fn new(config: &Config) -> Result<Self> {
         let scan = ScanConfig::new(config);
-        let exclude_patterns = scan.effective_exclude_patterns();
+        Self::of(
+            &config.scope.include_globs(),
+            &scan.effective_exclude_patterns(),
+            scan.scope.prune_dirs,
+            "scope",
+        )
+    }
+
+    /// The files `[citations]` names, under the walk rules of `[scope]`.
+    pub(crate) fn citing(config: &Config) -> Result<Self> {
+        Self::of(
+            &globs(&config.citations.include),
+            &with_output_dir(globs(&config.citations.exclude), &config.output.dir),
+            &config.scope.prune_dirs,
+            "citations",
+        )
+    }
+
+    fn of(
+        include: &[String],
+        exclude: &[String],
+        prune_dirs: &[String],
+        section: &str,
+    ) -> Result<Self> {
         Ok(Self {
-            include: build_globset(&scan.scope.include, "scope.include")?,
-            exclude: build_globset(&exclude_patterns, "scope.exclude")?,
-            excluded_subtrees: build_subtree_excludes(&exclude_patterns)?,
+            include: build_globset(include, &format!("{section}.include"))?,
+            exclude: build_globset(exclude, &format!("{section}.exclude"))?,
+            excluded_subtrees: build_subtree_excludes(exclude)?,
             // Hidden paths (`.draft.md`, `.archive/`, `.claude/`, …) are
             // skipped by default — the ripgrep / fd / git convention, since
             // dot-prefixed entries are overwhelmingly editor state or tooling
@@ -426,8 +455,8 @@ impl ScopeSpelling {
             // the segments it names literally: `.claude/routines/*.md` opts
             // `.claude` in, while a greedy `**/*.md` does not. The include
             // pattern is the opt-in; there is no separate flag to keep in sync.
-            leads: include_leads(&scan.scope.include),
-            prune_dirs: scan.scope.prune_dirs.to_vec(),
+            leads: include_leads(include),
+            prune_dirs: prune_dirs.to_vec(),
         })
     }
 
@@ -498,18 +527,7 @@ fn scan(
             Some(std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf()))
         }
     };
-    // Where the output directory really is, so reaching it under any name is
-    // reaching it. Absent until nodex has written there, which is also when
-    // there is nothing inside to admit.
-    // Kept only where it is strictly inside the project: an output directory
-    // that resolves to the root — or above it, through a link — would decline
-    // every directory in the project and leave nothing scanned. `Config`
-    // refuses the lexical spellings of that; a link is only knowable here.
-    let output = std::fs::canonicalize(root)
-        .ok()
-        .zip(std::fs::canonicalize(root.join(scan.output_dir.trim_end_matches('/'))).ok())
-        .filter(|(real_root, output)| output != real_root && output.starts_with(real_root))
-        .map(|(_, output)| output);
+    let output = output_location(root, scan.output_dir);
     let policy = spelling.policy(
         scan.scope.follow_symlinks,
         confine.as_deref(),
@@ -588,6 +606,50 @@ fn scan(
         excludes_applied: excluded
             .into_iter()
             .filter(|&index| index < scan.scope.exclude.len())
+            .collect(),
+    })
+}
+
+/// Where the output directory really is, so reaching it under any name is
+/// reaching it. Absent until nodex has written there, which is also when
+/// there is nothing inside to admit.
+/// Kept only where it is strictly inside the project: an output directory
+/// that resolves to the root — or above it, through a link — would decline
+/// every directory in the project and leave nothing scanned. `Config`
+/// refuses the lexical spellings of that; a link is only knowable here.
+fn output_location(root: &Path, output_dir: &str) -> Option<PathBuf> {
+    std::fs::canonicalize(root)
+        .ok()
+        .zip(std::fs::canonicalize(root.join(output_dir.trim_end_matches('/'))).ok())
+        .filter(|(real_root, output)| output != real_root && output.starts_with(real_root))
+        .map(|(_, output)| output)
+}
+
+/// The files `[citations]` names, a document among them included.
+pub(crate) struct CitingScan {
+    pub(crate) paths: Vec<PathBuf>,
+    /// The `citations.exclude` patterns, by position, that kept a file out.
+    pub(crate) excludes_applied: BTreeSet<usize>,
+}
+
+/// Scan for the files `[citations]` names, walking as [`scan_scope`] does.
+pub(crate) fn scan_citing(root: &Path, config: &Config) -> Result<CitingScan> {
+    let spelling = ScopeSpelling::citing(config)?;
+    let output = output_location(root, &config.output.dir);
+    let policy = spelling.policy(config.scope.follow_symlinks, None, output.as_deref());
+    let mut found = WalkFindings::default();
+    walk_dir(root, root, &policy, &mut found)?;
+    let mut paths = found.paths;
+    if found.aliased {
+        paths = documents_by_file(root, paths, &mut Vec::new());
+    }
+    paths.sort();
+    Ok(CitingScan {
+        paths,
+        excludes_applied: found
+            .excluded
+            .into_iter()
+            .filter(|&index| index < config.citations.exclude.len())
             .collect(),
     })
 }

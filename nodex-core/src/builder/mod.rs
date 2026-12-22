@@ -807,16 +807,22 @@ fn build_inner(
         parsed: parsed_count,
     };
 
+    let mut graph = Graph::new(
+        node_map,
+        edges,
+        parse_failures,
+        GraphMeta {
+            nodex_version: env!("CARGO_PKG_VERSION").to_string(),
+            config_hash: graph_config_hash(config),
+        },
+    );
+    if !matches!(mode, BuildMode::Ref { .. }) {
+        let judges_config = !answers_only;
+        graph = cite(root, config, graph, judges_config, &mut warnings)?;
+    }
+
     let outcome = BuildOutcome {
-        graph: Graph::new(
-            node_map,
-            edges,
-            parse_failures,
-            GraphMeta {
-                nodex_version: env!("CARGO_PKG_VERSION").to_string(),
-                config_hash: graph_config_hash(config),
-            },
-        ),
+        graph,
         stats,
         warnings,
         dangling_paths: dangling
@@ -844,6 +850,113 @@ fn build_inner(
         *previous = Some((key, outcome.clone()));
     }
     Ok(outcome)
+}
+
+impl BuildOutcome {
+    /// Read what cites a ref's documents outside its graph. A ref is graphed
+    /// to be compared, and only one judged as a project of its own is asked
+    /// who cites it.
+    pub fn with_citations(mut self, root: &Path, config: &Config) -> Result<Self> {
+        self.graph = cite(root, config, self.graph, true, &mut self.warnings)?;
+        Ok(self)
+    }
+}
+
+fn cite(
+    root: &Path,
+    config: &Config,
+    graph: Graph,
+    judges_config: bool,
+    warnings: &mut Vec<Warning>,
+) -> Result<Graph> {
+    if config.citations.include.is_empty() {
+        return Ok(graph);
+    }
+    let read = crate::citations::read(root, config, &graph)?;
+    let mut disclosed = Vec::new();
+    if judges_config {
+        disclosed.extend(idle_includes(
+            "citations",
+            &config.citations.include,
+            &read.scan.paths,
+            |_| String::new(),
+        ));
+        disclosed.extend(idle_excludes(
+            "citations",
+            &config.citations.exclude,
+            &read.scan.excludes_applied,
+        ));
+    }
+    if !read.unread.is_empty() {
+        disclosed.push(format!(
+            "{} file(s) [citations] names could not be read, so what they cite is not known ({})",
+            read.unread.len(),
+            read.unread.join(", ")
+        ));
+    }
+    warnings.extend(
+        disclosed
+            .into_iter()
+            .map(|message| Warning::new(WarningCode::ScopeCoverage, message)),
+    );
+    Ok(graph.with_citations(read.citations))
+}
+
+/// The include patterns that selected nothing, unless the project said one may
+/// be empty: a typo'd glob reads the same as an area with nothing in it.
+fn idle_includes(
+    section: &str,
+    include: &[crate::config::ScopePattern],
+    selected: &[PathBuf],
+    hint: impl Fn(usize) -> String,
+) -> Vec<String> {
+    let rels: Vec<String> = selected
+        .iter()
+        .map(|p| crate::path_guard::forward_string(p))
+        .collect();
+    include
+        .iter()
+        .enumerate()
+        .filter(|(_, pattern)| {
+            let matcher = Glob::new(&pattern.glob)
+                .expect("globs are validated by Config::load")
+                .compile_matcher();
+            !pattern.may_be_empty && !rels.iter().any(|path| matcher.is_match(path))
+        })
+        .map(|(index, pattern)| {
+            format!(
+                "{section}.include pattern {:?} matched no files{}",
+                pattern.glob,
+                hint(index)
+            )
+        })
+        .collect()
+}
+
+/// The exclude patterns that kept out nothing. One that does reads the same as
+/// one doing its job over a corpus with nothing to exclude — and the same as a
+/// gitignore spelling (`docs/drafts`, `!docs/keep.md`) that compiles, matches
+/// no path and keeps the drafts in. What each kept out is the scan's to say:
+/// the walk records every pattern that declined an entry the rest would have
+/// taken, a directory it never had to descend included.
+fn idle_excludes(
+    section: &str,
+    exclude: &[crate::config::ScopePattern],
+    applied: &std::collections::BTreeSet<usize>,
+) -> Vec<String> {
+    exclude
+        .iter()
+        .enumerate()
+        .filter(|(index, pattern)| !pattern.may_be_empty && !applied.contains(index))
+        .map(|(_, pattern)| {
+            format!(
+                "{section}.exclude pattern {:?} excluded nothing the include patterns select; \
+                 remove it, or mark it `may_be_empty = true` if what it guards is not always \
+                 there (generated, git-ignored or still to come)",
+                pattern.glob
+            )
+        })
+        .collect()
 }
 
 /// Diagnose config declarations that matched nothing this build —
@@ -901,49 +1014,23 @@ fn scope_coverage_warnings(
             .cloned()
     };
 
-    // A declaration that selected nothing is reported unless the project said
-    // emptiness is a state it expects. The claim is about the declaration, not
-    // about why it came up empty: the walk can miss a pattern in more ways
-    // than it can name a cause for — pruned out of reach, shadowed by
-    // `scope.exclude`, or a corpus that simply has none yet — and honouring
-    // the distinction would report the one cause there is a detector for and
-    // stay silent on the ones there are not. The hint still rides the message
-    // wherever there is one to give.
-    for (index, pattern) in config.scope.include.iter().enumerate() {
-        let m = matcher(&pattern.glob);
-        if pattern.may_be_empty || rels.iter().any(|r| m.is_match(r)) {
-            continue;
-        }
-        let hint = match pruned_segment(index) {
+    out.extend(idle_includes(
+        "scope",
+        &config.scope.include,
+        selected,
+        |index| match pruned_segment(index) {
             Some(seg) => format!(
                 " — its path lies under {seg:?}, which scope.prune_dirs prunes from the walk; \
                  remove {seg:?} from scope.prune_dirs to scan it"
             ),
             None => String::new(),
-        };
-        out.push(format!(
-            "scope.include pattern {:?} matched no files{hint}",
-            pattern.glob
-        ));
-    }
-
-    // An exclude keeps documents out, so one that kept out nothing reads the
-    // same as one doing its job over a corpus with nothing to exclude — and
-    // the same as a gitignore spelling (`docs/drafts`, `!docs/keep.md`) that
-    // compiles, matches no document path and keeps the drafts in. What it
-    // kept out is the scan's to say: the walk records each pattern that
-    // declined an entry the rest of the scope would have taken, a directory
-    // it never had to descend included.
-    for (index, pattern) in config.scope.exclude.iter().enumerate() {
-        if !pattern.may_be_empty && !excludes_applied.contains(&index) {
-            out.push(format!(
-                "scope.exclude pattern {:?} excluded nothing the include patterns select; remove \
-                 it, or mark it `may_be_empty = true` if what it guards is not always there \
-                 (generated, git-ignored or still to come)",
-                pattern.glob
-            ));
-        }
-    }
+        },
+    ));
+    out.extend(idle_excludes(
+        "scope",
+        &config.scope.exclude,
+        excludes_applied,
+    ));
 
     for rule in &config.identity.kind_rules {
         let m = matcher(&rule.glob);

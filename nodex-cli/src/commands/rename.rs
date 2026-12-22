@@ -496,6 +496,16 @@ pub fn run(
             ),
         ));
     }
+    if let Some(document) = before.graph.node_by_path(old_rel) {
+        let id_changed = matches!(stability, IdStability::Changed { .. });
+        skipped.extend(nodex_core::citations::left_standing(
+            before
+                .graph
+                .citations_of(&document.id)
+                .into_iter()
+                .filter(|citation| id_changed || citation.by_path()),
+        ));
+    }
     let completion = nodex_core::WriteCompletion::of(!args.dry_run, !skipped.is_empty());
     warnings.extend(
         skipped

@@ -270,6 +270,18 @@ pub enum ViolationDetails {
     /// document `node_id` names and carries nothing else: every remedy
     /// is one of the three the message states.
     Orphan,
+    /// A file outside the graph names a document by an id or a path the
+    /// project no longer answers to.
+    RemovedCitation {
+        line: Evidence<usize>,
+        /// The name as the file writes it.
+        cites: String,
+        /// The id of the document it named.
+        document: String,
+        /// Where that document stands now, if it moved.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        moved_to: Option<String>,
+    },
     /// An active document has not been reviewed within the stale threshold.
     StaleReview {
         /// How far past the threshold, which grows every day the document
@@ -521,6 +533,7 @@ impl ViolationDetails {
             | Self::UnknownField { .. }
             | Self::CrossField { .. }
             | Self::Orphan
+            | Self::RemovedCitation { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
             | Self::GitDriftUnmeasurable { .. }
@@ -563,6 +576,7 @@ impl ViolationDetails {
             | Self::UnknownField { .. }
             | Self::CrossField { .. }
             | Self::Orphan
+            | Self::RemovedCitation { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
             | Self::GitDriftUnmeasurable { .. }
@@ -598,6 +612,7 @@ impl ViolationDetails {
             | Self::UnknownField { .. }
             | Self::CrossField { .. }
             | Self::Orphan
+            | Self::RemovedCitation { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
             | Self::GitDriftUnmeasurable { .. }
@@ -675,6 +690,17 @@ impl ViolationDetails {
             Self::Orphan => "no document references this one; link it, set `orphan_ok: true`, \
                  or add its kind to [detection].orphan_ok_kinds"
                 .to_string(),
+            Self::RemovedCitation {
+                line,
+                cites,
+                document,
+                moved_to,
+            } => match moved_to {
+                Some(path) => {
+                    format!("line {line:?} cites {cites:?}, and {document} moved to {path}")
+                }
+                None => format!("line {line:?} cites {cites:?}, a document that was removed"),
+            },
             Self::StaleReview {
                 days,
                 threshold_days,
@@ -1009,6 +1035,12 @@ mod tests {
                 require: "superseded_by".to_string(),
             },
             ViolationDetails::Orphan,
+            ViolationDetails::RemovedCitation {
+                line: Evidence(3),
+                cites: "docs/a.md".to_string(),
+                document: "a".to_string(),
+                moved_to: Some("docs/b.md".to_string()),
+            },
             ViolationDetails::StaleReview {
                 days: Evidence(400),
                 threshold_days: 90,

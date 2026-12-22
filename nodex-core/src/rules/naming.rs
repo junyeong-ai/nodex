@@ -390,6 +390,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
         rule.check(&ctx).violations
     }

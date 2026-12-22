@@ -143,6 +143,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         });
 
         assert_eq!(

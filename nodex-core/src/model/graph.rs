@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use super::edge::Edge;
 use super::node::Node;
+use crate::citations::{Citation, Citations};
 
 /// An in-scope document that failed to parse and has no node —
 /// first-class graph data, so `build` reports it structurally and the
@@ -48,6 +49,8 @@ pub struct Graph {
     meta: GraphMeta,
     incoming: BTreeMap<String, Vec<usize>>,
     outgoing: BTreeMap<String, Vec<usize>>,
+    citations: Citations,
+    cited: BTreeMap<String, Vec<usize>>,
 }
 
 impl Graph {
@@ -66,7 +69,32 @@ impl Graph {
             meta,
             incoming,
             outgoing,
+            citations: Citations::default(),
+            cited: BTreeMap::new(),
         }
+    }
+
+    /// This graph, knowing what files outside it cite its documents.
+    pub(crate) fn with_citations(mut self, citations: Citations) -> Self {
+        self.cited = citations.by_document(&self);
+        self.citations = citations;
+        self
+    }
+
+    /// What files outside the graph cite. Not part of `graph.json`, which
+    /// answers for the documents alone.
+    pub fn citations(&self) -> &Citations {
+        &self.citations
+    }
+
+    /// Where files outside the graph cite `id`, in path and line order.
+    pub fn citations_of(&self, id: &str) -> Vec<&Citation> {
+        self.cited
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(|&position| &self.citations.sites[position])
+            .collect()
     }
 
     pub fn node(&self, id: &str) -> Option<&Node> {

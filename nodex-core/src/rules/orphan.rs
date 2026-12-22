@@ -1,8 +1,8 @@
 //! "Nothing points here" detector.
 //!
-//! A document no other document's record names is unreachable by
-//! navigation and by traversal — the graph carries it without the graph
-//! leading to it. What names a document is
+//! A document no other document's record names, and no file `[citations]`
+//! reads cites, is unreachable by navigation and by traversal — the graph
+//! carries it without anything leading to it. What names a document is
 //! [`crate::query::detect::find_orphans`]'s to say, because the pointer a
 //! predecessor authors at its successor is the one that leaves no edge
 //! behind. Four things say a document is not expected to be reached:
@@ -22,7 +22,8 @@
 //! an edit elsewhere, and reading only the first would drop the finding
 //! exactly when it is new. What the diff did not reach stays out of a
 //! narrowed report, so a corpus of standing orphans is not re-reported
-//! on every pull request.
+//! on every pull request. A diff compares documents, so an edit to code that
+//! drops a document's last citation is reported by a whole check alone.
 //!
 //! Always registered: there is no threshold to omit, and the exemptions
 //! narrow the population rather than switching the rule off. A project
@@ -47,8 +48,8 @@ impl Rule for OrphanRule {
     }
 
     fn description(&self) -> &str {
-        "Live documents no other document's record names — neither an incoming reference \
-         nor a predecessor's `superseded_by` — outside `detection.orphan_ok_kinds`, \
+        "Live documents nothing names — no incoming reference, no predecessor's \
+         `superseded_by`, no file `[citations]` reads — outside `detection.orphan_ok_kinds`, \
          the per-node `orphan_ok` flag, and `detection.orphan_grace_days`"
     }
 
@@ -153,6 +154,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         })
     }
 
@@ -265,6 +267,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
         let narrowed: Vec<&str> = run
             .violations
@@ -326,6 +329,7 @@ mod tests {
                         since: None,
                         steps: None,
                         external: &crate::rules::UNASKED,
+                        broken_citations: None,
                     },
                     &touched,
                     v,

@@ -73,6 +73,7 @@ pub fn find_orphans(graph: &Graph, config: &Config, today: Date) -> DetectionOut
             // still see the self-edge; only this isolation metric
             // filters it out.
             (graph.external_incoming_edges(&node.id).is_empty()
+                && graph.citations_of(&node.id).is_empty()
                 && !named_as_successor.contains(node.id.as_str()))
             .then(|| OrphanEntry {
                 node: NodeRef::from_node(node),

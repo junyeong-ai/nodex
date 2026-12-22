@@ -444,6 +444,7 @@ impl Config {
         self.validate_output()?;
         self.validate_report()?;
         self.validate_scope()?;
+        self.validate_citations()?;
         self.validate_block(
             "schema",
             &self.schema.required,
@@ -1486,6 +1487,17 @@ impl Config {
             }
         }
         Ok(())
+    }
+
+    fn validate_citations(&self) -> Result<()> {
+        if self.citations.include.is_empty() && !self.citations.exclude.is_empty() {
+            return Err(Error::Config(
+                "citations.exclude is set and citations.include is not, so no file is read for \
+                 citations; list the files that cite documents in citations.include"
+                    .to_string(),
+            ));
+        }
+        crate::builder::scanner::ScopeSpelling::citing(self).map(|_| ())
     }
 
     /// `[identity]` and `[[rules.naming]]`: compile every glob/regex the

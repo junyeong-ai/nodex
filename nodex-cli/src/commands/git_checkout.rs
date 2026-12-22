@@ -888,10 +888,11 @@ pub fn violations_at(
     };
     let history = nodex_core::ProjectHistory::at(config, work_tree, at.object())?;
     let checkout = Checkout::acquire(repository)?;
+    let files = repository.locate(checkout.dir());
     let outcome = checkout
         .graph(&tree, config, RefRead::PriorOf(current))
+        .and_then(|outcome| Ok(outcome.with_citations(&files, config)?))
         .with_context(|| format!("the project at {} could not be graphed", at.name))?;
-    let files = repository.locate(checkout.dir());
     let unchanged =
         baselined.then(|| nodex_core::diff::compute_diff(&outcome.graph, &outcome.graph));
     let report = nodex_core::rules::check(

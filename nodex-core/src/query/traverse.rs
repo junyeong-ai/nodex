@@ -3,6 +3,7 @@ use schemars::JsonSchema;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::NodeRef;
+use crate::citations::Citation;
 
 /// The inclusive file lines returned, and the file lines the body spans.
 #[derive(Debug, serde::Serialize, JsonSchema)]
@@ -266,6 +267,20 @@ pub fn find_backlinks(graph: &Graph, target_id: &str) -> Vec<BacklinkEntry> {
         .collect()
 }
 
+/// Everything naming one document: the documents, and the files outside the
+/// graph.
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct BacklinkListing {
+    pub items: Vec<BacklinkEntry>,
+    /// Documents; `citations` is not counted here.
+    pub total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub returned: Option<usize>,
+    /// Where files `[citations]` names cite the document. Never capped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub citations: Vec<Citation>,
+}
+
 #[derive(Debug, serde::Serialize, JsonSchema)]
 pub struct BacklinkEntry {
     #[serde(flatten)]
@@ -437,6 +452,7 @@ pub fn find_node_entry(graph: &Graph, id: &str) -> Option<NodeEntry> {
         node: crate::model::node::NodeMetadata::from(node),
         incoming,
         outgoing,
+        citations: graph.citations_of(id).into_iter().cloned().collect(),
         body: None,
         body_range: None,
     })
@@ -451,6 +467,9 @@ pub struct NodeEntry {
     pub node: crate::model::node::NodeMetadata,
     pub incoming: Vec<IncomingEdgeRef>,
     pub outgoing: Vec<OutgoingEdgeRef>,
+    /// Where files `[citations]` names cite the document.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub citations: Vec<Citation>,
     /// Body text, attached only on request (`query node --with-body`).
     /// The graph stores body *fingerprints*, never text, so the CLI
     /// reads the file through the canonical parse seam and fills this

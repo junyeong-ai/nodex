@@ -273,7 +273,7 @@ struct CheckTarget {
     /// comparison. Absent without a report diff — a `--since` ref that does not carry the project
     /// widens back to the whole project and says so; one git cannot
     /// resolve is refused before this is built.
-    narrowed: Option<(nodex_core::diff::GraphDiff, String)>,
+    range: Option<(nodex_core::diff::GraphDiff, String)>,
     /// One `(normalized forward-slash path, in_scope, change)` per
     /// proposal: the `--content` pairs, then the `--remove` paths, each in
     /// invocation order. `Some` only in proposal mode — drives the
@@ -301,7 +301,11 @@ struct CheckTarget {
 
 impl CheckTarget {
     fn since(&self) -> Since<'_> {
-        match (&self.diff, &self.narrowed) {
+        match (&self.diff, &self.range) {
+            (diff, Some((changes, _))) if self.baseline_violations.is_some() => Since::Introduced {
+                diff: diff.as_ref(),
+                changes,
+            },
             (diff, Some((changes, since))) => Since::Narrowed {
                 diff: diff.as_ref(),
                 changes,
@@ -336,7 +340,7 @@ fn resolve_target(
 
     let outcome = nodex_core::builder::build(root, &config, false).context("graph build failed")?;
     let current = outcome.graph;
-    let (diff, steps, narrowed, carried, baseline_warnings) = resolve_diff(
+    let (diff, steps, range, carried, baseline_warnings) = resolve_diff(
         root,
         args,
         &config,
@@ -361,7 +365,7 @@ fn resolve_target(
             baseline_violations: carried,
             diff,
             steps,
-            narrowed,
+            range,
             proposals: None,
             history,
             warnings,
@@ -403,9 +407,10 @@ fn resolve_staged_target(
         &config,
         nodex_core::builder::RefRead::Project,
     )
+    .and_then(|outcome| outcome.with_citations(&files, &config))
     .context("graph build failed")?;
     let current = outcome.graph;
-    let (diff, steps, narrowed, carried, baseline_warnings) = resolve_diff(
+    let (diff, steps, range, carried, baseline_warnings) = resolve_diff(
         root,
         args,
         &config,
@@ -434,7 +439,7 @@ fn resolve_staged_target(
             baseline_violations: carried,
             diff,
             steps,
-            narrowed,
+            range,
             proposals: None,
             history,
             warnings,
@@ -573,7 +578,7 @@ fn resolve_content_target(
         baseline_violations: Some(baseline),
         diff,
         steps,
-        narrowed: None,
+        range: None,
         proposals: Some(proposals),
         history,
         warnings,
@@ -735,12 +740,10 @@ fn resolve_diff(
             None,
         ),
     };
-    // Under `--introduced` the report is the delta from what the ref carried,
-    // which already answers for every finding a diff could narrow to.
-    let narrowed = match changes {
+    let range = match changes {
         Some((BaselineResolution::Resolved(baseline), source)) => {
             prior.unread.extend(baseline.warnings);
-            (!args.introduced).then_some((baseline.diff, source))
+            Some((baseline.diff, source))
         }
         Some((BaselineResolution::Inert { warning }, _)) => {
             prior.unread.push(warning);
@@ -751,7 +754,7 @@ fn resolve_diff(
         Some((BaselineResolution::NotApplicable, _)) => None,
         None => match (&prior.baseline, since) {
             (BaselineResolution::Resolved(baseline), Some(source)) => {
-                (!args.introduced).then(|| (baseline.diff.clone(), source))
+                Some((baseline.diff.clone(), source))
             }
             (BaselineResolution::Inert { .. }, Some(_)) => {
                 prior.unread.push(nodex_core::Warning::new(nodex_core::WarningCode::GateSuppression,
@@ -790,5 +793,5 @@ fn resolve_diff(
         )?),
         _ => None,
     };
-    Ok((diff, steps, narrowed, carried, unread))
+    Ok((diff, steps, range, carried, unread))
 }

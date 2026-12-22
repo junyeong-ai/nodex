@@ -369,6 +369,7 @@ stateDiagram-v2
 | 섹션 | 정하는 것 |
 |---|---|
 | `[scope]` | 어떤 파일이 문서인지 |
+| `[citations]` | 문서를 인용하는 다른 파일(코드, 에이전트 지침) |
 | `[kinds]` `[statuses]` | 허용 값과 상태가 이동하는 방법 |
 | `[identity]` `[scaffold.paths]` | 경로에서 정하는 kind와 id, 새 문서를 둘 위치 |
 | `[parser]` | 추가 관계, 링크 패턴, 위키 링크 |

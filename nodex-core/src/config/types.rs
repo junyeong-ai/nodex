@@ -44,6 +44,8 @@ pub struct Config {
     #[serde(default)]
     pub scope: ScopeConfig,
     #[serde(default)]
+    pub citations: CitationsConfig,
+    #[serde(default)]
     pub kinds: KindsConfig,
     #[serde(default)]
     pub statuses: StatusesConfig,
@@ -151,14 +153,29 @@ impl ScopeConfig {
     /// claim is about being reported, and a scope that behaved one way and
     /// disclosed another is the defect the attribute exists to avoid.
     pub fn include_globs(&self) -> Vec<String> {
-        self.include.iter().map(|p| p.glob.clone()).collect()
+        globs(&self.include)
     }
 
     /// The exclude globs in declaration order, under the same discipline as
     /// [`Self::include_globs`].
     pub fn exclude_globs(&self) -> Vec<String> {
-        self.exclude.iter().map(|p| p.glob.clone()).collect()
+        globs(&self.exclude)
     }
+}
+
+pub(crate) fn globs(patterns: &[ScopePattern]) -> Vec<String> {
+    patterns.iter().map(|p| p.glob.clone()).collect()
+}
+
+/// Files that are not documents and cite them ([`crate::citations`]). A
+/// project that declares none reads none.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CitationsConfig {
+    /// Globs over the project's files. A document one matches is not read
+    /// again: its references are already edges.
+    pub include: Vec<ScopePattern>,
+    pub exclude: Vec<ScopePattern>,
 }
 
 fn default_scope_include() -> Vec<ScopePattern> {

@@ -503,6 +503,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
 
         let violations = rule.check(&ctx).violations;
@@ -550,6 +551,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
         rule.check(&ctx).violations
     }
@@ -598,6 +600,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
 
         let violations = rule.check(&ctx).violations;
@@ -627,6 +630,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
 
         let violations = rule.check(&ctx).violations;
@@ -671,6 +675,7 @@ mod tests {
             since: None,
             steps: None,
             external: &crate::rules::UNASKED,
+            broken_citations: None,
         };
 
         let violations = rule.check(&ctx).violations;

@@ -5,6 +5,10 @@ expression: observed
 exit: 0
 {
   "data": {
+    "citations": {
+      "exclude": [],
+      "include": []
+    },
     "identity": {
       "fallback_id_template": "{kind}-{path_slug}",
       "fallback_kind": "generic",

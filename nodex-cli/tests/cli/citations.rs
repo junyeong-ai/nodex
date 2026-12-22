@@ -1,0 +1,197 @@
+//! What files outside the graph cite: the reading, and every command that
+//! owes the caller those places.
+
+use crate::support::{error_code, git_runner, nodex, run_envelope, run_json, scratch, write_doc};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const CONFIG: &str = "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+    [citations]\ninclude = [\"src/**\", \"AGENTS.md\"]\n\
+    [detection]\norphan_grace_days = 0\n\
+    [rules]\nimmutable_baseline = \"HEAD\"\n";
+
+/// `a` is cited from code by path and by id, `b` by the instructions, and
+/// nothing names `c`.
+fn project(root: &Path) {
+    write_doc(root, "nodex.toml", CONFIG);
+    for id in ["a", "b", "c"] {
+        write_doc(
+            root,
+            &format!("docs/{id}.md"),
+            &format!("---\nid: adr-{id}\n---\n# {id}\n"),
+        );
+    }
+    write_doc(
+        root,
+        "src/main.rs",
+        "// docs/a.md says why.\nfn main() {}\n// adr-a, again\n",
+    );
+    write_doc(root, "AGENTS.md", "Read [b](./docs/b.md) first.\n");
+}
+
+fn commit_all(root: &Path) {
+    let git = git_runner(root);
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    assert!(git(&["commit", "-qm", "x"]).status.success());
+}
+
+fn sites(list: &Value) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .map(|site| format!("{}:{}", site["path"].as_str().unwrap(), site["line"]))
+        .collect()
+}
+
+fn broken(check: &Value) -> Vec<String> {
+    check["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["rule_id"] == "removed_citation")
+        .map(|v| {
+            format!(
+                "{}:{} {}",
+                v["path"].as_str().unwrap(),
+                v["details"]["line"],
+                v["details"]["cites"].as_str().unwrap()
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_document_cited_only_outside_the_graph_is_found_and_is_no_orphan() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    let backlinks = run_json(nodex(root).args(["query", "backlinks", "adr-a"]));
+    assert_eq!(backlinks["total"], 0);
+    assert_eq!(
+        backlinks["citations"],
+        json!([
+            { "path": "src/main.rs", "line": 1, "cites": "docs/a.md" },
+            { "path": "src/main.rs", "line": 3, "cites": "adr-a" },
+        ])
+    );
+    let node = run_json(nodex(root).args(["query", "node", "adr-b"]));
+    assert_eq!(sites(&node["citations"]), ["AGENTS.md:1"]);
+    let orphans = run_json(nodex(root).args(["query", "orphans"]));
+    assert_eq!(orphans["total"], 1);
+    assert_eq!(orphans["items"][0]["id"], "adr-c");
+
+    commit_all(root);
+    let staged = run_json(nodex(root).args(["check", "--staged"]));
+    let orphans: Vec<&Value> = staged["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["rule_id"] == "orphan")
+        .map(|v| &v["node_id"])
+        .collect();
+    assert_eq!(orphans, ["adr-c"], "the index is read for citations too");
+}
+
+#[test]
+fn removing_or_moving_a_document_names_the_places_left_citing_it() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    commit_all(root);
+    assert!(broken(&run_json(nodex(root).arg("check"))).is_empty());
+
+    let removal = run_json(nodex(root).args(["check", "--remove", "docs/a.md"]));
+    let both = ["src/main.rs:1 docs/a.md", "src/main.rs:3 adr-a"];
+    assert_eq!(broken(&removal), both);
+
+    let moved = run_envelope(nodex(root).args(["rename", "docs/b.md", "docs/deep/b.md"]));
+    let warning = &moved["warnings"][0];
+    assert_eq!(warning["code"], "file_skipped");
+    let message = warning["message"].as_str().unwrap();
+    assert!(
+        message.contains("AGENTS.md") && message.contains("line 1"),
+        "{message}"
+    );
+    let check = run_json(nodex(root).arg("check"));
+    assert_eq!(broken(&check), ["AGENTS.md:1 ./docs/b.md"]);
+
+    write_doc(root, "AGENTS.md", "Read [b](./docs/deep/b.md) first.\n");
+    std::fs::remove_file(root.join("docs/a.md")).unwrap();
+    assert_eq!(broken(&run_json(nodex(root).arg("check"))), both);
+
+    let git = git_runner(root);
+    git(&["add", "-A"]);
+    assert!(git(&["commit", "-qm", "gone"]).status.success());
+    assert!(broken(&run_json(nodex(root).arg("check"))).is_empty());
+    for range in [
+        &["check", "--since", "HEAD~1"][..],
+        &["check", "--since", "HEAD~1", "--introduced"],
+    ] {
+        assert_eq!(
+            broken(&run_json(nodex(root).args(range))),
+            both,
+            "{range:?}"
+        );
+    }
+    let history = run_json(nodex(root).args(["history", "adr-a"]));
+    assert_eq!(
+        sites(&history["items"][0]["citations"]),
+        ["src/main.rs:1", "src/main.rs:3"]
+    );
+}
+
+/// The id stays, so only a citation the repoint cannot reach is left to name.
+#[test]
+fn a_retarget_names_the_citations_it_cannot_rewrite() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    commit_all(root);
+    let answer = run_envelope(nodex(root).args(["retarget", "adr-a", "adr-c"]));
+    let messages: Vec<&str> = answer["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(messages.iter().all(|m| m.contains("src/main.rs")));
+}
+
+/// A name that stopped being a document's and still means something is not
+/// broken: the file is there, or another document answers to it.
+#[test]
+fn a_name_that_still_stands_is_not_broken() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    commit_all(root);
+    write_doc(root, "docs/a.md", "---\nid: adr-new\n---\n# A\n");
+    let check = run_json(nodex(root).arg("check"));
+    assert_eq!(broken(&check), ["src/main.rs:3 adr-a"]);
+    write_doc(root, "docs/a.md", "---\nid: [\n---\n");
+    let output = nodex(root).arg("check").output().unwrap();
+    let check: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(broken(&check["data"]).is_empty(), "it did not parse");
+}
+
+#[test]
+fn a_citations_section_that_reads_nothing_is_said_or_refused() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    write_doc(root, "nodex.toml", &CONFIG.replace("src/**", "lib/**"));
+    let check = run_envelope(nodex(root).arg("check"));
+    assert!(
+        check["warnings"].as_array().unwrap().iter().any(|w| {
+            w["message"]
+                .as_str()
+                .unwrap()
+                .contains("citations.include pattern \"lib/**\"")
+        }),
+        "{check}"
+    );
+    write_doc(root, "nodex.toml", "[citations]\nexclude = [\"src/**\"]\n");
+    assert_eq!(error_code(nodex(root).arg("check")), "CONFIG_ERROR");
+}

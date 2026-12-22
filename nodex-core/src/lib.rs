@@ -1,6 +1,7 @@
 pub mod ancestry;
 pub mod builder;
 mod calendar;
+pub mod citations;
 pub mod classify;
 pub mod command_result;
 pub mod config;
