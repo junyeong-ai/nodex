@@ -19,7 +19,7 @@ pub(crate) fn run_backlinks(
     }
     let BuildOutcome {
         graph, warnings, ..
-    } = builder::read(root, &config)?;
+    } = builder::read_with_citations(root, &config)?;
     graph.require_node(node_id)?;
     let ItemsEnvelope {
         items,
@@ -74,7 +74,7 @@ pub(crate) fn run_node(
     let config = nodex_core::load_project(root)?;
     let BuildOutcome {
         graph, warnings, ..
-    } = builder::read(root, &config)?;
+    } = builder::read_with_citations(root, &config)?;
 
     let node = match (id, path) {
         (Some(id), None) => graph.require_node(id)?,

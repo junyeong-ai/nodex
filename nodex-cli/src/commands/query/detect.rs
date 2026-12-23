@@ -20,7 +20,7 @@ pub(crate) fn run_orphans(
     }
     let BuildOutcome {
         graph, warnings, ..
-    } = builder::read(root, &config)?;
+    } = builder::read_with_citations(root, &config)?;
     let outcome = nodex_core::query::detect::find_orphans(&graph, &config, today);
     emit_read_with(
         ItemsEnvelope::capped(outcome.entries, limit)
@@ -81,7 +81,7 @@ pub(crate) fn run_issues(
         graph,
         mut warnings,
         ..
-    } = builder::read(root, &config)?;
+    } = builder::read_with_citations(root, &config)?;
 
     // The same diff context a default `check` runs under — the
     // configured `rules.immutable_baseline`, resolved through the one

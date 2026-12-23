@@ -174,8 +174,9 @@ enum BuildMode<'a> {
     Overlay(&'a [(PathBuf, Proposed)]),
     /// Read-only: graph the working tree to answer a question about its
     /// documents. States what the answer cannot hold and leaves the config's
-    /// fit to the commands that judge the project.
-    Read,
+    /// fit to the commands that judge the project. `cited` says whether the
+    /// answer depends on what cites them.
+    Read { cited: bool },
     /// Read-only: graph a materialised git ref, whose checkout root bounds
     /// what the ref recorded. The cache stays invocation-local and the scan
     /// keeps to the checkout, because a path
@@ -226,11 +227,17 @@ pub fn build(root: &Path, config: &Config, full_rebuild: bool) -> Result<BuildOu
     build_inner(root, config, BuildMode::WorkingTree { full_rebuild }, None)
 }
 
-/// Graph the working tree as it stands, for a command that answers from it.
-/// Writes nothing: the parse cache the last build left is read, and the
-/// documents changed since are parsed again.
+/// Graph the working tree as it stands, for a command that answers from its
+/// documents alone. Writes nothing: the parse cache the last build left is
+/// read, and the documents changed since are parsed again.
 pub fn read(root: &Path, config: &Config) -> Result<BuildOutcome> {
-    build_inner(root, config, BuildMode::Read, None)
+    build_inner(root, config, BuildMode::Read { cited: false }, None)
+}
+
+/// [`read`], and every file `[citations]` names, for an answer that says or
+/// depends on what cites a document.
+pub fn read_with_citations(root: &Path, config: &Config) -> Result<BuildOutcome> {
+    build_inner(root, config, BuildMode::Read { cited: true }, None)
 }
 
 /// Graph what a materialised git ref recorded under `root` — and nothing
@@ -304,7 +311,7 @@ fn build_inner(
     let full_rebuild = matches!(mode, BuildMode::WorkingTree { full_rebuild: true });
     let overlay: &[(PathBuf, Proposed)] = match mode {
         BuildMode::Overlay(overlay) => overlay,
-        BuildMode::WorkingTree { .. } | BuildMode::Read | BuildMode::Ref { .. } => &[],
+        BuildMode::WorkingTree { .. } | BuildMode::Read { .. } | BuildMode::Ref { .. } => &[],
     };
     let persist_cache = matches!(mode, BuildMode::WorkingTree { .. });
     let prior_of = match mode {
@@ -754,7 +761,7 @@ fn build_inner(
     //
     // A prior read states its reach and does not judge the config against
     // the tree ([`RefRead`]).
-    let answers_only = matches!(mode, BuildMode::Read);
+    let answers_only = matches!(mode, BuildMode::Read { .. });
     let config_fit = if prior || answers_only {
         Vec::new()
     } else {
@@ -816,7 +823,10 @@ fn build_inner(
             config_hash: graph_config_hash(config),
         },
     );
-    if !matches!(mode, BuildMode::Ref { .. }) {
+    if !matches!(
+        mode,
+        BuildMode::Ref { .. } | BuildMode::Read { cited: false }
+    ) {
         let judges_config = !answers_only;
         let files = ProjectFiles::proposed(root, overlay);
         graph = cite(files, None, config, graph, judges_config, &mut warnings)?;

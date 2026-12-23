@@ -311,6 +311,8 @@ fn a_citing_file_is_read_once_whatever_links_lead_to_it() {
     );
     let warnings = c["warnings"].to_string();
     assert!(warnings.contains("(.claude/outside)"), "{warnings}");
+    let nodes = run_envelope(nodex(root).args(["query", "nodes"]));
+    assert_eq!(nodes["warnings"], Value::Null, "it lists documents alone");
 
     // What a proposal says of a file, it says of every link to it.
     write_doc(root, "docs/b.md", "---\nid: adr-b\n---\ndocs/b.md\n");
