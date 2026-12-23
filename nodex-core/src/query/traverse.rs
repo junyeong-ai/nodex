@@ -272,7 +272,7 @@ pub fn find_backlinks(graph: &Graph, target_id: &str) -> Vec<BacklinkEntry> {
 #[derive(Debug, serde::Serialize, JsonSchema)]
 pub struct BacklinkListing {
     pub items: Vec<BacklinkEntry>,
-    /// Documents; `citations` is not counted here.
+    /// References by documents; `citations` is not counted here.
     pub total: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub returned: Option<usize>,

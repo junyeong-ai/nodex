@@ -45,6 +45,7 @@ exclude = []
 # workflows. A citation is a document's id, or its path from the project root
 # or, opening `./` or `../`, from the file itself, standing as a whole word. A
 # bare file name is none: name a document at the root `./NAME.md`.
+# As in [scope], `**` passes over dot-prefixed paths, so name them: `.github/**`.
 # A file git ignores is not read.
 # `query backlinks` and `query node` list them, one keeps a document from being
 # an orphan, and `removed_citation` reports those a removal or a move breaks.

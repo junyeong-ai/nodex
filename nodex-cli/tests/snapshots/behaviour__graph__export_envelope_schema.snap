@@ -3376,7 +3376,7 @@ exit: 0
             ]
           },
           "total": {
-            "description": "Documents; `citations` is not counted here.",
+            "description": "References by documents; `citations` is not counted here.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
