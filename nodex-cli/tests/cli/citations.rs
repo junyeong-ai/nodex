@@ -93,6 +93,42 @@ fn a_document_cited_only_outside_the_graph_is_found_and_is_no_orphan() {
     assert_eq!(orphans, ["adr-c"], "the index is read for citations too");
 }
 
+/// A build's output is no part of the project. A file git tracks, or would
+/// add, is.
+#[test]
+fn a_file_git_ignores_cites_nothing() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    write_doc(root, ".gitignore", "src/out/\n*.log\n");
+    write_doc(root, "src/out/bundle.js", "// docs/c.md\n");
+    write_doc(root, "src/run.log", "docs/c.md\n");
+    commit_all(root);
+    let cited = || {
+        let backlinks = run_json(nodex(root).args(["query", "backlinks", "adr-c"]));
+        sites(&backlinks["citations"])
+    };
+    assert!(cited().is_empty());
+    write_doc(root, "src/new.rs", "// docs/c.md\n");
+    assert!(
+        git_runner(root)(&["add", "-f", "src/run.log"])
+            .status
+            .success()
+    );
+    assert_eq!(cited(), ["src/new.rs:1", "src/run.log:1"]);
+
+    // A project in a directory another repository ignores is read whole.
+    let outer = scratch();
+    git_runner(outer.path())(&["init", "-q"]);
+    write_doc(outer.path(), ".gitignore", "tmp/\n");
+    let inner = outer.path().join("tmp/deep/project");
+    std::fs::create_dir_all(&inner).unwrap();
+    project(&inner);
+    let backlinks = run_envelope(nodex(&inner).args(["query", "backlinks", "adr-b"]));
+    assert_eq!(sites(&backlinks["data"]["citations"]), ["AGENTS.md:1"]);
+    assert_eq!(backlinks["warnings"], Value::Null);
+}
+
 #[test]
 fn removing_or_moving_a_document_names_the_places_left_citing_it() {
     let tmp = scratch();

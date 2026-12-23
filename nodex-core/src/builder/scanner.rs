@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ScopeConfig, globs};
 use crate::error::{Error, Result};
+use crate::git::Ignored;
 
 /// The `[scope]` block projected to what decides membership.
 ///
@@ -544,12 +545,12 @@ fn scan_documents(
         aliased,
         unreadable,
     } = scan(
-        root,
+        ProjectFiles::proposed(root, overlay),
         &ScopeSpelling::new(config)?,
         config.scope.exclude.len(),
         &config.output.dir,
         config.scope.follow_symlinks,
-        overlay,
+        &Ignored::default(),
         confinement,
     );
     if let Some((path, source)) = unreadable.into_iter().next() {
@@ -567,16 +568,18 @@ fn scan_documents(
 }
 
 /// Walk `root` for what `spelling` admits. `excludes` counts the exclude
-/// patterns the project declared, which come before nodex's own.
+/// patterns the project declared, which come before nodex's own, and `ignored`
+/// is what the walk passes over as though it were not there.
 fn scan(
-    root: &Path,
+    files: ProjectFiles<'_>,
     spelling: &ScopeSpelling,
     excludes: usize,
     output_dir: &str,
     follow_symlinks: bool,
-    overlay: &[(PathBuf, Proposed)],
+    ignored: &Ignored,
     confinement: Confinement<'_>,
 ) -> Scanned {
+    let ProjectFiles { root, overlay, .. } = files;
     // A confined scan compares against the boundary's *real* location, so a
     // checkout reached through a symlink does not read as an escape from
     // itself.
@@ -591,7 +594,7 @@ fn scan(
     };
     let policy = spelling.policy(follow_symlinks, confine, output.as_deref());
     let mut found = WalkFindings::default();
-    walk_dir(root, root, &policy, &mut found);
+    walk_dir(root, root, &policy, ignored, &mut found);
     let WalkFindings {
         mut paths,
         mut dangling,
@@ -683,6 +686,10 @@ fn output_location(root: &Path, output_dir: &str) -> Option<PathBuf> {
 /// the directories below which none could be read. `checkout` is the ref's,
 /// where the files are one's.
 ///
+/// What git `ignored` is on one machine and not in the project: a build's
+/// output repeats the names its sources hold, and would answer for documents
+/// differently in every checkout of one commit.
+///
 /// Links are followed whatever `scope.follow_symlinks` says, since that keeps
 /// one path per document and a citing file is only read: one reached under
 /// several names is listed under each. A linked directory outside the project
@@ -691,17 +698,18 @@ fn output_location(root: &Path, output_dir: &str) -> Option<PathBuf> {
 pub(crate) fn scan_citing(
     files: ProjectFiles<'_>,
     checkout: Option<&Path>,
+    ignored: &Ignored,
     config: &Config,
 ) -> Result<(ScopeScan, Vec<PathBuf>)> {
     let Scanned {
         scan, unreadable, ..
     } = scan(
-        files.root,
+        files,
         &ScopeSpelling::citing(config)?,
         config.citations.exclude.len(),
         &config.output.dir,
         true,
-        files.overlay,
+        ignored,
         Confinement {
             directories: Some(files.root),
             files: checkout,
@@ -1146,7 +1154,13 @@ struct WalkDirectory {
     ancestors: Vec<PathBuf>,
 }
 
-fn walk_dir(base: &Path, root: &Path, policy: &WalkPolicy<'_>, found: &mut WalkFindings) {
+fn walk_dir(
+    base: &Path,
+    root: &Path,
+    policy: &WalkPolicy<'_>,
+    ignored: &Ignored,
+    found: &mut WalkFindings,
+) {
     // Iterative DFS over an explicit stack: the scanner follows symlinks on
     // read (filesystem metadata resolves them), so a symlinked directory that
     // points back into the tree — or a pathologically deep one — must not
@@ -1237,6 +1251,9 @@ fn walk_dir(base: &Path, root: &Path, policy: &WalkPolicy<'_>, found: &mut WalkF
 
             let rel = path.trim_prefix(base);
             let rel_str = crate::path_guard::forward_string(rel);
+            if ignored.holds(&rel_str) {
+                continue;
+            }
             let segments: Vec<&str> = rel_str.split('/').collect();
             let entry_type = entry.file_type();
             let linked = entry_type.as_ref().is_ok_and(|kind| kind.is_symlink());
@@ -1772,7 +1789,13 @@ mod tests {
                 output: None,
             };
             let mut found = WalkFindings::default();
-            walk_dir(dir.path(), dir.path(), &policy, &mut found);
+            walk_dir(
+                dir.path(),
+                dir.path(),
+                &policy,
+                &Ignored::default(),
+                &mut found,
+            );
             assert_eq!(found.dir_names.len(), expected);
             paths.push(found.paths);
         }

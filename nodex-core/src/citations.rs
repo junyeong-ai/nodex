@@ -23,6 +23,7 @@ use crate::builder::scanner::{ProjectFiles, Proposed, ScopeScan, entry_of, scan_
 use crate::config::Config;
 use crate::diff::GraphDiff;
 use crate::error::{Error, Result};
+use crate::git::Ignored;
 use crate::model::Graph;
 
 /// One line of a file outside the graph naming a document.
@@ -327,6 +328,8 @@ pub(crate) struct Reading {
     pub(crate) citations: Citations,
     /// Files and directories the scan admits that could not be read.
     pub(crate) unread: Vec<String>,
+    /// Why git could not say which of the files it ignores.
+    pub(crate) unasked: Option<std::io::Error>,
     /// Every file `[citations]` names, the documents among them included.
     pub(crate) scan: ScopeScan,
 }
@@ -339,7 +342,18 @@ pub(crate) fn read(
     config: &Config,
     graph: &Graph,
 ) -> Result<Reading> {
-    let (scan, unreadable) = scan_citing(files, checkout, config)?;
+    // A ref's checkout holds only what the ref records.
+    let ignored = match checkout {
+        Some(_) => Ok(Ignored::default()),
+        None => Ignored::under(files.root()),
+    };
+    let (ignored, unasked) = match ignored {
+        // Of a project it ignores whole, git says nothing about any one file.
+        Ok(ignored) if ignored.all() => (Ignored::default(), None),
+        Ok(ignored) => (ignored, None),
+        Err(error) => (Ignored::default(), Some(error)),
+    };
+    let (scan, unreadable) = scan_citing(files, checkout, &ignored, config)?;
     let proposal = Proposal::of(files);
     let citing = beside_the_documents(files.root(), &proposal, graph, &scan.paths);
     let (sites, mut unread) = cite(&proposal, &citing, Names::of_graph(graph))?;
@@ -354,6 +368,7 @@ pub(crate) fn read(
             sites,
         },
         unread,
+        unasked,
         scan,
     })
 }

@@ -550,7 +550,7 @@ pub struct Ancestry {
     /// What git ignores under the project ([`crate::git::Repository::ignored`]):
     /// a document there is never part of the change a commit records, so it
     /// takes no step at all.
-    ignored: Vec<String>,
+    ignored: crate::git::Ignored,
 }
 
 impl Ancestry {
@@ -558,7 +558,7 @@ impl Ancestry {
         committed: Vec<Step>,
         heads: Vec<Arc<Positions>>,
         head_lines: Lines,
-        ignored: Vec<String>,
+        ignored: crate::git::Ignored,
         warnings: Vec<crate::Warning>,
     ) -> Self {
         Self {
@@ -613,16 +613,6 @@ impl Ancestry {
 
     /// Whether git ignores the document at `path`, so no commit can hold it.
     pub fn ignores(&self, path: &str) -> bool {
-        self.ignored
-            .iter()
-            .any(|entry| match entry.strip_suffix('/') {
-                Some(directory) => {
-                    directory.is_empty()
-                        || path
-                            .strip_prefix(directory)
-                            .is_some_and(|rest| rest.starts_with('/'))
-                }
-                None => entry == path,
-            })
+        self.ignored.holds(path)
     }
 }

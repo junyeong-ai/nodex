@@ -910,6 +910,12 @@ fn cite(
             paths.join(", ")
         ));
     }
+    if let Some(error) = &read.unasked {
+        disclosed.push(format!(
+            "git did not say which files it ignores ({error}), so those [citations] names were \
+             read as part of the project"
+        ));
+    }
     if !read.unread.is_empty() {
         disclosed.push(format!(
             "{} path(s) [citations] names could not be read, so what they cite is not known ({})",

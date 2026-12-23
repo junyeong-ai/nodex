@@ -25,6 +25,7 @@
 
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -779,49 +780,9 @@ impl Repository {
         Ok(MergeBase::Unique(base))
     }
 
-    /// Every path under the project that git ignores and does not track, as
-    /// a project-relative forward-slash name; a directory ignored whole ends
-    /// in `/`. None of it can reach a commit, because `git add` passes it
-    /// over.
-    pub fn ignored(&self) -> io::Result<Vec<String>> {
-        let mut git = self.command();
-        git.args([
-            "ls-files",
-            "-z",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "--directory",
-            "--",
-        ]);
-        match self.prefix.as_os_str().is_empty() {
-            true => git.arg("."),
-            false => git.arg(&self.prefix),
-        };
-        let output = git.output()?;
-        if !output.status.success() {
-            return Err(io::Error::other(format!(
-                "git could not list the paths it ignores: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )));
-        }
-        output
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|name| !name.is_empty())
-            .map(|name| {
-                let directory = name.ends_with(b"/");
-                let path = os_path(name.to_vec())?;
-                Ok(project_relative(&path, &self.prefix).map(|relative| {
-                    let relative = crate::path_guard::forward_string(Path::new(&relative));
-                    match directory {
-                        true => format!("{}/", relative.trim_end_matches('/')),
-                        false => relative,
-                    }
-                }))
-            })
-            .filter_map(io::Result::transpose)
-            .collect()
+    /// What git ignores under the project.
+    pub fn ignored(&self) -> io::Result<Ignored> {
+        Ignored::under(&self.locate(&self.work_tree))
     }
 
     /// The commits holding `path` as it was before the change that left it as
@@ -1659,6 +1620,68 @@ fn local_day(seconds: i64) -> Option<Date> {
             .to_zoned_datetime(jiff::tz::TimeZone::system())
             .date(),
     )
+}
+
+/// What git ignores under a project and does not track, a directory ignored
+/// whole standing for all it holds. None of it can reach a commit, because
+/// `git add` passes it over.
+#[derive(Debug, Clone, Default)]
+pub struct Ignored(HashSet<PathBuf>);
+
+impl Ignored {
+    /// What git ignores under `root`, a project's directory: nothing where no
+    /// work tree holds it. One invocation where one does, since every command
+    /// that reads citations asks.
+    pub fn under(root: &Path) -> io::Result<Self> {
+        let output = command(root)?
+            .args([
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+                "--",
+                ".",
+            ])
+            .output()?;
+        if !output.status.success() {
+            let Some(repository) = Repository::discover(root)? else {
+                return Ok(Self::default());
+            };
+            // git cannot list from below a directory it ignores.
+            let prefix = crate::path_guard::forward_string(&repository.prefix);
+            if !prefix.is_empty() && Self::under(&repository.work_tree)?.holds(&prefix) {
+                return Ok(Self(HashSet::from([PathBuf::new()])));
+            }
+            return Err(io::Error::other(format!(
+                "git could not list the paths it ignores: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+            // `./` is the project itself, in a repository that ignores it.
+            .map(|name| {
+                let path = os_path(name.to_vec())?;
+                let path = path.strip_prefix(".").unwrap_or(&path);
+                Ok(crate::path_guard::forward_string(path).into())
+            })
+            .collect::<io::Result<_>>()
+            .map(Self)
+    }
+
+    /// Whether the project itself is, by lying in a directory git ignores.
+    pub fn all(&self) -> bool {
+        self.0.contains(Path::new(""))
+    }
+
+    /// Whether `path`, a project-relative forward-slash name, is among them.
+    pub fn holds(&self, path: &str) -> bool {
+        !self.0.is_empty() && Path::new(path).ancestors().any(|at| self.0.contains(at))
+    }
 }
 
 /// A path the walk reported, spelled as the project spells it — `None`
