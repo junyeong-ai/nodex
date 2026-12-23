@@ -274,9 +274,27 @@ fn stands_alone(text: &str, at: Range<usize>) -> bool {
 fn joined_before(text: &str, start: usize) -> bool {
     let edge = text[start..].chars().next();
     let before = text[..start].chars().next_back();
-    before
+    let joined = before
         .zip(edge)
-        .is_some_and(|(c, edge)| c == '.' || joins(c, edge))
+        .is_some_and(|(c, edge)| c == '.' || joins(c, edge));
+    joined || pinned_to_a_commit(&text[..start])
+}
+
+/// Whether `before` ends by naming a commit as `git show` takes one before a
+/// path: `0123abc:`, `0123abc~2:`, `0123abc^:`. The path is then the file that
+/// commit holds, which no change takes away. A branch or a tag reads as any
+/// word before a colon does, so only an object name says it.
+fn pinned_to_a_commit(before: &str) -> bool {
+    let Some(mut revision) = before.strip_suffix(':') else {
+        return false;
+    };
+    let digits = |c: char| c.is_ascii_digit();
+    while let Some(child) = revision.trim_end_matches(digits).strip_suffix(['~', '^']) {
+        revision = child;
+    }
+    let outside = revision.trim_end_matches(|c: char| c.is_ascii_hexdigit());
+    (7..=64).contains(&(revision.len() - outside.len()))
+        && !outside.ends_with(|c: char| c.is_alphanumeric() || c == '_')
 }
 
 /// A sentence's full stop ends the word before it.
@@ -685,6 +703,27 @@ mod tests {
             [(1, "docs/결정.md".into())]
         );
         assert!(cited("a.rs", "새docs/결정.mdx").is_empty());
+    }
+
+    #[test]
+    fn a_path_pinned_to_a_commit_names_the_file_that_commit_holds() {
+        for revision in [
+            "0123abc",
+            "0123abc~2",
+            "0123abc^",
+            "0123abc^2~1",
+            "01234567",
+        ] {
+            for path in ["docs/plan.md", "./docs/plan.md"] {
+                let text = format!("git show {revision}:{path}");
+                assert!(cited("a.rs", &text).is_empty(), "{text}");
+            }
+        }
+        for before in ["main", "v1.2", "see", "HEAD~1", "0123ab", "x0123abc", ""] {
+            let text = format!("{before}:docs/plan.md");
+            assert_eq!(cited("a.rs", &text).len(), 1, "{text}");
+        }
+        assert_eq!(cited("a.rs", "0123abc: docs/plan.md").len(), 1);
     }
 
     #[test]

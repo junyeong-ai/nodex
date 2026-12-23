@@ -12,6 +12,7 @@
 
 - `[citations]` finds a name only where it is written out whole. An id that is an ordinary word (`release`) is cited by every file using the word: narrow `include`, or give the document a longer id.
 - A name touching a letter, `_`, `-` or `/` is part of a longer word: `//docs/a.md`, `$DIR/../docs/a.md` and `_docs/a.md_` cite nothing. Write the path clear of them.
+- To keep pointing at a removed document, pin the path to a commit: `0123abc:docs/a.md`, as `git show` takes it, cites nothing. A branch or a tag in its place does not pin it.
 - Links are followed here whatever `scope.follow_symlinks` says, but not to a directory outside the project, which a warning names; `exclude` it to settle the warning.
 - A binary file cites nothing, by git's test: a NUL byte near its start, which UTF-16 text holds too.
 - `removed_citation` judges a change, not the project: a plain `check` without a baseline or `--since` skips it. `nodex history` lists what still cites every document ever removed.
