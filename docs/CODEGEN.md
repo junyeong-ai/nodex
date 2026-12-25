@@ -8,7 +8,7 @@ commands by the same names.
 Every release publishes both as `nodex-envelope-schema-v<version>.json` and
 `nodex-commands-v<version>.json`. A release that changes either raises at least the minor
 version, and its CI fails otherwise. So pin the version a client was generated from
-(`nodex --check-version ">=0.70, <0.71" …`), and generate it again when you move the pin.
+(`nodex --check-version ">=0.71, <0.72" …`), and generate it again when you move the pin.
 
 Give a generator the schema of one command, never the whole file.
 

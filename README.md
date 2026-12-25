@@ -401,7 +401,7 @@ iwr -useb https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/insta
 | **Skill location** | `--skill user`, `project` or `none` (Windows: `-Skill`) |
 | **Platforms** | macOS, Linux and Windows, each on x86_64 and arm64 |
 | **From source** | `cargo install --path nodex-cli` |
-| **Pin in CI** | `nodex --check-version ">=0.70, <0.71" build` |
+| **Pin in CI** | `nodex --check-version ">=0.71, <0.72" build` |
 | **Uninstall** | `scripts/uninstall.sh` (Windows: `uninstall.ps1`) |
 
 ## Upgrading
