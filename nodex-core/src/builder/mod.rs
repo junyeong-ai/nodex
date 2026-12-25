@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::model::{Graph, GraphMeta, Node, ParseFailure, RawEdge};
 use crate::parser::{self, ParsedDocument};
-use crate::warning::{Warning, WarningCode};
+use crate::warning::{Warning, WarningCode, WarningDetails};
 use scanner::{ProjectFiles, Proposed};
 
 use cache::BuildCache;
@@ -782,16 +782,16 @@ fn build_inner(
     // longer holds them, with nothing on the validation surface to say so.
     warnings.extend(scanner::boundary_warning(&unfollowed_in_scope, "graph"));
     if answers_only && !parse_failures.is_empty() {
-        let paths: Vec<&str> = parse_failures.iter().map(|f| f.path.as_str()).collect();
-        warnings.push(Warning::new(
-            WarningCode::ScopeCoverage,
-            format!(
-                "{} document(s) did not parse, so no answer holds them ({}); `nodex check` \
-                 says why",
-                paths.len(),
-                paths.join(", ")
-            ),
-        ));
+        let paths: Vec<String> = parse_failures.iter().map(|f| f.path.clone()).collect();
+        let message = format!(
+            "{} document(s) did not parse, so no answer holds them ({}); `nodex check` says why",
+            paths.len(),
+            paths.join(", ")
+        );
+        warnings.push(
+            Warning::new(WarningCode::ScopeCoverage, message)
+                .with_details(WarningDetails::UnparsedDocuments { paths }),
+        );
     }
     if let Some(msg) = cache_warning {
         warnings.push(Warning::new(WarningCode::Cache, msg));

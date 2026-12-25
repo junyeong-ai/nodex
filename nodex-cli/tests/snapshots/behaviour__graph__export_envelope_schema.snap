@@ -65,6 +65,26 @@ exit: 0
                           "reason"
                         ],
                         "type": "object"
+                      },
+                      {
+                        "description": "The documents an answer leaves out because they did not parse.",
+                        "properties": {
+                          "paths": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "type": {
+                            "const": "unparsed_documents",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "paths"
+                        ],
+                        "type": "object"
                       }
                     ],
                     "title": "WarningDetails"

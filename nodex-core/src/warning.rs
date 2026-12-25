@@ -196,6 +196,8 @@ pub enum WarningDetails {
         count: usize,
         reason: RankingExclusion,
     },
+    /// The documents an answer leaves out because they did not parse.
+    UnparsedDocuments { paths: Vec<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -2,6 +2,7 @@
 //! of the `graph.json` a build wrote.
 
 use crate::support::{error_code, init_project, nodex, run_envelope, run_json, scratch, write_doc};
+use serde_json::json;
 use std::fs;
 
 #[test]
@@ -51,11 +52,9 @@ fn a_query_names_what_its_answer_cannot_hold() {
     let answer = run_envelope(nodex(root).args(["query", "nodes"]));
     assert_eq!(answer["data"]["total"], 1);
     assert_eq!(answer["warnings"][0]["code"], "scope_coverage");
-    assert!(
-        answer["warnings"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("docs/bad.md")
+    assert_eq!(
+        answer["warnings"][0]["details"],
+        json!({"type": "unparsed_documents", "paths": ["docs/bad.md"]})
     );
 
     write_doc(root, "docs/bad.md", "---\nid: a\n---\n");
