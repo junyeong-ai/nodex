@@ -18,6 +18,7 @@ use crate::builder::scanner::{ProjectFiles, ScopeSpelling};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::git::{CommitStamp, FileEvent, FileEventKind, Repository};
+use crate::parser::frontmatter::{canonicalize, split_frontmatter};
 use crate::parser::{ParseConfig, parse_document};
 use crate::query::NodeRef;
 use crate::rules::git_drift::DriftHistory;
@@ -70,6 +71,10 @@ pub struct RemovedDocument {
     /// carries now or a path none stands at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub citations: Vec<crate::citations::Citation>,
+    /// What that revision says below its frontmatter; absent when asked about
+    /// neither an id nor a path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
 }
 
 /// How a document left the project.
@@ -169,6 +174,7 @@ pub fn find_history(
                         commit: removed.commit.clone(),
                     },
                     citations: Vec::new(),
+                    body: None,
                 }),
                 (None, Some(added)) if subject.is_some() => {
                     unread.push((path, &added.blob, first_added, Removal::Unattributed));
@@ -223,6 +229,7 @@ pub fn find_history(
                 first_added: first_added.cloned(),
                 removal,
                 citations: Vec::new(),
+                body: None,
             }),
             None => unparsed.push(path.to_owned()),
         }
@@ -235,6 +242,9 @@ pub fn find_history(
         };
         (rank, when, item.node.path.clone(), item.node.id.clone())
     });
+    if subject.is_some() {
+        read_bodies(repository, &mut items)?;
+    }
     unparsed.sort();
     unparsed.dedup();
     let removed: Vec<(&str, &str)> = items
@@ -262,6 +272,24 @@ pub fn find_history(
         },
         warnings,
     })
+}
+
+/// Give each of `items` the body its revision holds.
+fn read_bodies(repository: &Repository, items: &mut [RemovedDocument]) -> Result<()> {
+    let blobs: Vec<String> = items.iter().map(|item| item.blob.clone()).collect();
+    let contents = repository
+        .blobs(&blobs)
+        .map_err(|e| git_error("reading the removed documents' bodies", e))?;
+    for (item, content) in items.iter_mut().zip(contents) {
+        let content = String::from_utf8_lossy(&content);
+        let text = canonicalize(&content);
+        let (_, body) = split_frontmatter(&text).map_err(|source| Error::Parse {
+            path: item.node.path.clone().into(),
+            source,
+        })?;
+        item.body = Some(body.to_string());
+    }
+    Ok(())
 }
 
 /// What git says about the project for one command, read once however many

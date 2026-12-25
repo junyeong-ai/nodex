@@ -70,7 +70,7 @@ enum Command {
     Diff(DiffArgs),
     /// What depends on what a diff changed: removed, moved and modified nodes paired with their dependents
     Impact(ImpactArgs),
-    /// The documents history held that the project no longer holds: under an id, at a path, or all
+    /// List the documents git history holds and the project no longer does, or read one by id or path
     History(HistoryArgs),
     /// Search and explore the graph
     #[command(subcommand)]

@@ -211,7 +211,7 @@ flowchart LR
 | **시점 비교** | |
 | `nodex diff <a> <b>` | 두 git 시점 사이에 바뀐 것 |
 | `nodex impact <a> <b>` | 바뀐 것과 그것에 의존하는 문서 |
-| `nodex history [<id>]` | 지운 문서의 마지막 내용 |
+| `nodex history [<id>]` | 지운 문서 목록, 또는 한 문서의 마지막 내용 |
 | **문서 변경** | |
 | `nodex scaffold` | 올바른 frontmatter를 갖춘 새 문서 생성 |
 | `nodex rename <old> <new>` | 파일을 옮기고 그 파일로 가는 링크 수정 |

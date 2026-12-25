@@ -211,7 +211,7 @@ flowchart LR
 | **Compare over time** | |
 | `nodex diff <a> <b>` | What changed between two git refs |
 | `nodex impact <a> <b>` | The diff, plus what depends on it |
-| `nodex history [<id>]` | Deleted documents, as they last read |
+| `nodex history [<id>]` | List deleted documents, or read one as it last stood |
 | **Change documents** | |
 | `nodex scaffold` | Create a document with valid frontmatter |
 | `nodex rename <old> <new>` | Move a file and fix the links to it |

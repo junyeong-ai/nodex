@@ -2,11 +2,11 @@
 name: nodex
 description: >-
   Queries, validates and edits Markdown documents governed by nodex.toml:
-  finds documents and what links to them, checks proposed frontmatter and
-  body content before writing, scaffolds, renames, supersedes and retargets
-  documents, and gates commits and CI ranges. Use when the project holds a
-  nodex.toml or the user mentions nodex, document frontmatter validation,
-  ADR supersession or broken document links.
+  finds documents and what links to them, reads deleted ones back from git,
+  checks proposed frontmatter and body content before writing, scaffolds,
+  renames, supersedes and retargets documents, and gates commits and CI
+  ranges. Use when the project holds a nodex.toml or the user mentions nodex,
+  document frontmatter validation, ADR supersession or broken document links.
 allowed-tools: Bash(nodex *)
 metadata:
   version: 0.70.1

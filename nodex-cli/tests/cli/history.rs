@@ -83,6 +83,8 @@ fn history_names_what_the_project_no_longer_holds_and_how_it_left() {
     let blob = by_id["items"][0]["blob"].as_str().expect("blob");
     let printed = git(&["cat-file", "-p", blob]);
     assert_eq!(String::from_utf8_lossy(&printed.stdout), gone);
+    assert_eq!(by_id["items"][0]["body"], "# T\n");
+    assert_eq!(departed["items"][1].get("body"), None, "a listing names");
 
     let reused = run_json(nodex(root).args(["history", "--path", "docs/plan.md"]));
     assert_eq!(reused["present"], true);

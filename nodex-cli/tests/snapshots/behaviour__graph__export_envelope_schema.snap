@@ -2675,6 +2675,13 @@ exit: 0
                 "description": "The revision read; `git cat-file -p <blob>` prints it: the one its\nremoval took away, else `HEAD`'s where `HEAD` holds it, else the one\nthat first added it.",
                 "type": "string"
               },
+              "body": {
+                "description": "What that revision says below its frontmatter; absent when asked about\nneither an id nor a path.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "citations": {
                 "description": "Where files `[citations]` names still cite it, by an id no document\ncarries now or a path none stands at.",
                 "items": {

@@ -8,8 +8,8 @@ use super::git_checkout::ensure_repository;
 
 #[derive(Args)]
 pub struct HistoryArgs {
-    /// Node identifier; omitted with `--path` too, every document a commit or
-    /// the working tree removed whose id the working tree no longer holds
+    /// Node identifier. Without it and `--path`, every document a commit or the
+    /// working tree removed whose id is gone is listed, without its body
     #[arg(value_name = "ID", conflicts_with = "path")]
     pub id: Option<String>,
     /// Project-relative file path (mutually exclusive with `<id>`)
