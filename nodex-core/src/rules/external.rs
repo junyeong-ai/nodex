@@ -12,7 +12,9 @@
 //!                                 "id": "b"}],
 //!                 "change": "changed",
 //!                 "before": {"path": "docs/a.md", "kind": "…", "status": "…",
-//!                            "title": "…", "content": "…", "frontmatter": {}}}]}
+//!                            "title": "…", "content": "…", "frontmatter": {}}}],
+//!  "removed": [{"id": "…", "path": "docs/c.md", "kind": "…", "status": "…",
+//!               "title": "…", "content": "…", "frontmatter": {}}]}
 //! ```
 //!
 //! `documents` are the graphed documents of the block's `kinds`, and
@@ -31,9 +33,10 @@
 //! document one resolved to, and `cause` why one resolved to none. `change` is how the document stands against the
 //! project the pass is compared with, the one the locks judge against:
 //! `added`, `changed` (its text or its path differs, and `before` is what that
-//! project holds) or `unchanged`. Without a project to compare with there is
-//! no `change`, and a program that judges changes counts the document
-//! `unjudged`.
+//! project holds) or `unchanged`. `removed` are the documents of those kinds
+//! that project holds and this one does not. Without a project to compare with
+//! there is no `change` and no `removed`, and a program that judges changes
+//! counts the document `unjudged`.
 //!
 //! ```json
 //! {"protocol": 1, "unjudged": 0,
@@ -165,8 +168,9 @@ impl ExternalAnswers {
 
     /// Ask the program of every external rule among `rules` about the
     /// documents of its kinds `graph` holds, as `files` reads them, beside
-    /// what `prior` holds of each. A rule whose kinds select no document
-    /// guards nothing, and its program is not run.
+    /// what `prior` holds of each, and those `prior` holds and `graph` does
+    /// not. A rule whose kinds select no document of either guards nothing, and
+    /// its program is not run.
     pub(crate) fn ask(
         rules: &[Box<dyn Rule>],
         graph: &Graph,
@@ -186,7 +190,8 @@ impl ExternalAnswers {
                 .values()
                 .filter(|node| node.matches_kinds(&block.kinds))
                 .collect();
-            let answered = if documents.is_empty() {
+            let removed = prior.map(|prior| prior.removed_from(graph, &block.kinds));
+            let answered = if documents.is_empty() && removed.as_ref().is_none_or(Vec::is_empty) {
                 Answered {
                     subjects: 0,
                     unjudged: 0,
@@ -220,7 +225,7 @@ impl ExternalAnswers {
                         }
                     })
                     .collect();
-                ask(block, &id, &documents, sent, files)?
+                ask(block, &id, sent, removed, files)?
             };
             answers.insert(id, answered);
         }
@@ -246,6 +251,8 @@ struct Request<'a> {
     rule: &'a str,
     tree: String,
     documents: Vec<Document<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    removed: Option<Vec<Removed<'a>>>,
 }
 
 #[derive(Serialize)]
@@ -258,6 +265,15 @@ struct Document<'a> {
     change: Option<Change>,
     #[serde(skip_serializing_if = "Option::is_none")]
     before: Option<&'a Reading>,
+}
+
+/// A document the project a pass is compared with holds and the judged one
+/// does not.
+#[derive(Serialize)]
+struct Removed<'a> {
+    id: &'a str,
+    #[serde(flatten)]
+    read: &'a Reading,
 }
 
 /// A document as one project holds it.
@@ -382,6 +398,20 @@ impl PriorDocuments {
         ))
     }
 
+    /// The documents of `kinds` this holds and `graph` does not. One whose file
+    /// no longer parses is still there, and is reported as that.
+    fn removed_from(&self, graph: &Graph, kinds: &[String]) -> Vec<Removed<'_>> {
+        let unparsed = |path: &str| graph.parse_failures().iter().any(|f| f.path == path);
+        (self.0.iter())
+            .filter(|(id, read)| {
+                crate::model::kind_allowed(kinds, &read.kind)
+                    && graph.node(id).is_none()
+                    && !unparsed(&read.path)
+            })
+            .map(|(id, read)| Removed { id, read })
+            .collect()
+    }
+
     /// How the document `id`, now `read`, stands against what this holds of it,
     /// and that where the two differ. Compared as a program is handed them, so a
     /// checkout that converts line endings changes nothing.
@@ -419,19 +449,25 @@ struct Finding {
 fn ask(
     block: &ExternalRuleConfig,
     id: &str,
-    documents: &[&Node],
-    sent: Vec<Document<'_>>,
+    documents: Vec<Document<'_>>,
+    removed: Option<Vec<Removed<'_>>>,
     files: ProjectFiles<'_>,
 ) -> Result<Answered> {
     let tree = std::path::absolute(files.root()).map_err(|source| Error::Io {
         path: files.root().to_path_buf(),
         source,
     })?;
+    let given: BTreeMap<String, String> = (documents.iter())
+        .map(|document| (document.id, &document.read))
+        .chain((removed.iter().flatten()).map(|removed| (removed.id, removed.read)))
+        .map(|(id, read)| (id.to_string(), read.path.clone()))
+        .collect();
     let request = serde_json::to_vec(&Request {
         protocol: PROTOCOL,
         rule: id,
         tree: tree.to_string_lossy().into_owned(),
-        documents: sent,
+        documents,
+        removed,
     })
     .map_err(|e| Error::Internal(format!("external rule request did not encode: {e}")))?;
     let failed = |reason: String| Error::ExternalRule {
@@ -442,7 +478,7 @@ fn ask(
     let refused = |reason: String| failed(format!("{reason}{}", stderr_note(&output.stderr)));
     let answer: Answer = serde_json::from_slice(&output.stdout)
         .map_err(|e| refused(format!("its answer is not protocol {PROTOCOL}: {e}")))?;
-    judge(answer, id, block.severity, documents).map_err(refused)
+    judge(answer, id, block.severity, &given).map_err(refused)
 }
 
 /// Run `command` in `work_tree` with `request` on its stdin, returning what
@@ -518,13 +554,13 @@ fn stderr_note(stderr: &[u8]) -> String {
     format!("; stderr: {}", &text[start..])
 }
 
-/// Read `answer` as findings on `documents`, refusing anything the protocol
-/// does not let a program say.
+/// Read `answer` as findings on the documents `given`, each id with its path,
+/// refusing anything the protocol does not let a program say.
 fn judge(
     answer: Answer,
     id: &str,
     severity: Severity,
-    documents: &[&Node],
+    given: &BTreeMap<String, String>,
 ) -> std::result::Result<Answered, String> {
     if answer.protocol != PROTOCOL {
         return Err(format!(
@@ -532,14 +568,14 @@ fn judge(
             answer.protocol
         ));
     }
-    if answer.unjudged > documents.len() {
+    if answer.unjudged > given.len() {
         return Err(format!(
             "it counted {} documents unjudged of the {} it was given",
             answer.unjudged,
-            documents.len()
+            given.len()
         ));
     }
-    let subjects = documents.len() - answer.unjudged;
+    let subjects = given.len() - answer.unjudged;
     if subjects == 0 && !answer.findings.is_empty() {
         return Err(
             "it reported findings while counting every document it was given unjudged".to_string(),
@@ -550,21 +586,16 @@ fn judge(
         if finding.message.trim().is_empty() {
             return Err("it reported a finding with no message".to_string());
         }
-        let node = match &finding.id {
-            Some(subject) => Some(
-                documents
-                    .iter()
-                    .find(|node| node.id == *subject)
-                    .ok_or_else(|| {
-                        format!(
-                            "it reported a finding on {subject:?}, which is not among the \
-                             documents it was given"
-                        )
-                    })?,
-            ),
+        let path = match &finding.id {
+            Some(subject) => Some(given.get(subject).ok_or_else(|| {
+                format!(
+                    "it reported a finding on {subject:?}, which is not among the documents it \
+                     was given"
+                )
+            })?),
             None => None,
         };
-        match (finding.line, node) {
+        match (finding.line, path) {
             (Some(0), _) => {
                 return Err("it reported a finding at line 0; lines are one-based".to_string());
             }
@@ -576,8 +607,8 @@ fn judge(
         violations.push(Violation::new(
             id,
             severity,
-            node.map(|node| node.id.clone()),
-            node.map(|node| crate::path_guard::forward_string(&node.path)),
+            finding.id,
+            path.cloned(),
             ViolationDetails::External {
                 message: Evidence(finding.message),
                 line: Evidence(finding.line),
@@ -596,33 +627,10 @@ fn judge(
 mod tests {
     use super::*;
 
-    fn node(id: &str) -> Node {
-        Node {
-            id: id.into(),
-            path: format!("docs/{id}.md").into(),
-            title: id.into(),
-            kind: crate::model::Kind::new("generic"),
-            status: crate::model::Status::new("active"),
-            created: None,
-            updated: None,
-            reviewed: None,
-            owner: None,
-            supersedes: vec![],
-            superseded_by: None,
-            implements: vec![],
-            related: vec![],
-            tags: vec![],
-            covers: vec![],
-            orphan_ok: false,
-            attrs: BTreeMap::new(),
-            frontmatter_relations: Default::default(),
-            body_hash: String::new(),
-            body_lines_hash: Vec::new(),
-            body_start_line: 1,
-            content_hash: String::new(),
-            parse_issues: vec![],
-            inferred_fields: vec![],
-        }
+    fn given(ids: &[&str]) -> BTreeMap<String, String> {
+        (ids.iter())
+            .map(|id| (id.to_string(), format!("docs/{id}.md")))
+            .collect()
     }
 
     fn answer(json: &str) -> Answer {
@@ -631,8 +639,7 @@ mod tests {
 
     #[test]
     fn a_finding_is_identified_by_its_document_and_data_not_its_wording() {
-        let a = node("a");
-        let documents = [&a];
+        let documents = given(&["a"]);
         let read = |json: &str| {
             judge(answer(json), "external/x", Severity::Error, &documents)
                 .unwrap()
@@ -658,12 +665,11 @@ mod tests {
 
     #[test]
     fn the_subjects_are_the_documents_the_program_judged() {
-        let (a, b) = (node("a"), node("b"));
         let answered = judge(
             answer(r#"{"protocol": 1, "unjudged": 1}"#),
             "external/x",
             Severity::Error,
-            &[&a, &b],
+            &given(&["a", "b"]),
         )
         .unwrap();
         assert_eq!((answered.subjects, answered.unjudged), (1, 1));
@@ -671,8 +677,7 @@ mod tests {
 
     #[test]
     fn an_answer_outside_the_protocol_is_refused_naming_what_it_said() {
-        let a = node("a");
-        let documents = [&a];
+        let documents = given(&["a"]);
         for (json, refusal) in [
             (r#"{"protocol": 2}"#, "protocol 2"),
             (

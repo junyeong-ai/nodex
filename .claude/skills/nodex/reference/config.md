@@ -125,7 +125,9 @@ The program gets one request on stdin and prints one answer:
                                 "location": {"type": "body", "start_line": 12, "end_line": 12}}],
                 "change": "changed",
                 "before": {"path": "docs/adr/0001.md", "kind": "adr", "status": "proposed",
-                           "title": "…", "content": "…", "frontmatter": {}}}]}
+                           "title": "…", "content": "…", "frontmatter": {}}}],
+ "removed": [{"id": "adr-0003", "path": "docs/adr/0003.md", "kind": "adr", "status": "active",
+              "title": "…", "content": "…", "frontmatter": {}}]}
 ```
 
 ```json
@@ -137,5 +139,6 @@ The program gets one request on stdin and prints one answer:
 - Judge `content`, not the file on disk: a proposal is not written yet, and `tree` does not hold it.
 - `frontmatter` is what nodex read (`tags: x` arrives as a list), without empty values and the fields the document already carries beside it. A reference that resolved has `id`; one that did not has `cause`.
 - `change` is `added`, `changed` or `unchanged` against what the locks compare with: `immutable_baseline`, or without one the `--since` ref or, for a proposal, the working tree. `before` comes with `changed` alone.
-- A run with nothing to compare with sends no `change`. A program that judges changes counts those documents in `unjudged`, or an unarmed check reads as a pass.
+- `removed` holds the documents that project had and this one does not, as they last read. They are no part of `documents`: a check of what a document says would fail one that is leaving.
+- A run with nothing to compare with sends no `change` and no `removed`. A program that judges changes counts those documents in `unjudged`, or an unarmed check reads as a pass.
 - Put what the finding is about in `data`, never its line or path. Gates match old and new findings by rule, document and `data`: without `data`, a write that swaps one problem for another passes; with a location in it, an unrelated edit is refused.

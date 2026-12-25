@@ -350,3 +350,53 @@ fn a_change_is_told_by_what_the_program_is_handed() {
     assert_eq!(document(&asked, "a")["before"]["kind"], "generic");
     assert_eq!(document(&asked, "b")["change"], "unchanged");
 }
+
+/// A program is handed what a change removes, so a project can refuse one, and
+/// is asked even where the removed document was the last of its kinds.
+#[test]
+fn a_program_judges_the_documents_a_change_removes() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let program = WORDS.replace("FORBIDDEN", r#"'"removed":\[{'"#);
+    project(root, &program, &json!({"protocol": 1}));
+    let config = format!("{CONFIG}kinds = [\"adr\"]\n[kinds]\nallowed = [\"generic\", \"adr\"]\n");
+    fs::write(root.join("nodex.toml"), &config).unwrap();
+    let adr = B.replace("id: b", "id: b\nkind: adr");
+    write_doc(root, "docs/b.md", &adr);
+    nodex(root).arg("check").assert().success();
+    assert_eq!(
+        request(root).get("removed"),
+        None,
+        "nothing to compare with"
+    );
+
+    let refusal = json!({"protocol": 1, "findings": [
+        {"id": "b", "message": "nobody accepted its removal"}
+    ]});
+    fs::write(root.join("forbidden.json"), refusal.to_string()).unwrap();
+    let removal = judged(nodex(root).args(["check", "--remove", "docs/b.md"]));
+    let asked = request(root);
+    assert_eq!(asked["documents"], json!([]));
+    assert_eq!(asked["removed"][0]["id"], "b");
+    assert_eq!(asked["removed"][0]["content"], adr);
+    assert_eq!(removal["violations"][0]["rule_id"], "external/words");
+    assert_eq!(removal["violations"][0]["path"], "docs/b.md");
+
+    let git = git_runner(root);
+    git(&["init", "-q"]);
+    git(&["add", "nodex.toml", "docs"]);
+    git(&["commit", "-q", "-m", "init"]);
+    let armed = format!("{config}[rules]\nimmutable_baseline = \"HEAD\"\n");
+    fs::write(root.join("nodex.toml"), armed).unwrap();
+    write_doc(root, "docs/b.md", "---\nid: [\n---\n");
+    fs::remove_file(root.join("docs/a.md")).unwrap();
+    fs::remove_file(root.join("request.json")).unwrap();
+    judged(nodex(root).arg("check"));
+    assert!(
+        !root.join("request.json").exists(),
+        "a file that stopped parsing is still there, and `a` is no adr"
+    );
+    fs::remove_file(root.join("docs/b.md")).unwrap();
+    judged(nodex(root).arg("check"));
+    assert_eq!(request(root)["removed"][0]["path"], "docs/b.md");
+}
