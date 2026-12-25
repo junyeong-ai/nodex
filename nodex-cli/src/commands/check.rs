@@ -37,49 +37,32 @@ impl From<CheckSeverity> for Severity {
 /// Args for `nodex check`.
 #[derive(Args)]
 pub struct CheckArgs {
-    /// Validate proposed content before it is written, as `PATH=SOURCE`
-    /// pairs. Repeatable: every pair is overlaid into ONE graph build so
-    /// cross-proposal references resolve (a `supersede` that rewrites N
-    /// referrers gates as one atomic edit). `PATH` is the in-project
-    /// document the bytes would become; `SOURCE` is `-` for stdin or a
-    /// file path resolved against the invoking directory (not `-C DIR`;
-    /// the proposed bytes may legitimately live outside the project). The
-    /// same immutability / schema / cross-field rules gate the edit at
-    /// its source instead of every agent reimplementing them. At most one
-    /// `SOURCE` may be `-` (stdin is one stream); a target path may appear
-    /// once. Mutually exclusive with `--since`.
+    /// Validate proposed content before it is written. `PATH` is the file it
+    /// would become; `SOURCE` is a file read from the invoking directory (not
+    /// `-C DIR`), or `-` for stdin, which one pair may take. Repeatable: every
+    /// pair is judged as one change
     #[arg(long, value_name = "PATH=SOURCE", conflicts_with = "since")]
     pub content: Vec<String>,
-    /// Validate removing the file at `PATH` before it is removed, judged
-    /// with every `--content` pair as one change, so a removal and the edits
-    /// that repoint what cites it gate together. Repeatable; a path may
-    /// appear once across `--content` and `--remove`. Mutually exclusive
-    /// with `--since`.
+    /// Validate removing the file at `PATH` before it is removed, as one change
+    /// with every `--content` pair. Repeatable
     #[arg(long, value_name = "PATH", conflicts_with = "since")]
     pub remove: Vec<String>,
-    /// Narrow the `violations` list to one severity. Presentation only:
-    /// `has_errors`, the per-proposal verdicts and the exit code answer for
-    /// every violation checked, and anything the envelope stops carrying
-    /// rides a `gate_suppression` warning.
+    /// List only violations of one severity. `has_errors`, the per-proposal
+    /// verdicts and the exit code still answer for every one
     #[arg(long, value_enum)]
     pub severity: Option<CheckSeverity>,
     /// Narrow the report to the violations the change since the given
-    /// git ref answers for, as each rule decides. Activates diff-aware
-    /// rules (e.g. `frontmatter_immutable`).
+    /// git ref answers for, as each rule decides, and activate the diff-aware
+    /// rules
     #[arg(long, value_name = "REF")]
     pub since: Option<String>,
-    /// Report only what the project did not carry at the `--since` ref,
-    /// judged under this project's config with the history that commit had,
-    /// so a stricter rule holds a change to what it adds without failing it
-    /// on what came before. Lock and step findings are always reported.
+    /// Report only what the project did not carry at the `--since` ref, judged
+    /// under today's config, so a stricter rule holds a change to what it adds.
+    /// Lock and step findings are always reported
     #[arg(long, requires = "since")]
     pub introduced: bool,
-    /// Judge the project as the next commit records it — the index git is
-    /// committing — instead of the working tree, so an unstaged edit or a
-    /// file never added is not judged, as it is not committed. Under the hook
-    /// of a `git commit -a` or `git commit <path>` that index is the one git
-    /// names in `GIT_INDEX_FILE`. The index's own `nodex.toml` is the config.
-    /// Mutually exclusive with `--content` and `--remove`.
+    /// Judge the project as the next commit records it, the index and its
+    /// `nodex.toml`, instead of the working tree
     #[arg(long, conflicts_with_all = ["content", "remove"])]
     pub staged: bool,
     #[command(flatten)]

@@ -10,13 +10,9 @@ use clap::Args;
 
 #[derive(Args, Clone, Debug, Default)]
 pub struct BaselineArg {
-    /// Judge the immutability locks against REF for this run, in place of
-    /// `rules.immutable_baseline`, exactly as if `nodex.toml` named it there:
-    /// `immutable_baseline_mode` still selects the commit from it. CI passes
-    /// the commit its event is measured from — a merge group's base, the first
-    /// parent of a pull request's merge, the commit a push replaced — so the
-    /// verdict is a function of the commits judged rather than of where a
-    /// fetched branch stood when the run read it
+    /// Judge the locks against REF for this run, as if `rules.immutable_baseline`
+    /// named it; `immutable_baseline_mode` still applies. CI passes the commit its
+    /// event is measured from
     #[arg(long, value_name = "REF")]
     pub baseline: Option<String>,
 }

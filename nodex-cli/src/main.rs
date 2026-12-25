@@ -30,22 +30,15 @@ pub(crate) struct Cli {
     #[arg(long, global = true)]
     pretty: bool,
 
-    /// Limit parallel workers per process. Without this flag Rayon uses RAYON_NUM_THREADS or the available CPUs.
+    /// Use at most N parallel workers [default: RAYON_NUM_THREADS, or one per CPU]
     #[arg(long, global = true, value_name = "N")]
     jobs: Option<std::num::NonZeroUsize>,
 
-    /// Refuse to run unless the binary version satisfies the SemVer
-    /// requirement (e.g. `0.5`, `>=0.5,<0.6`). CI sets this to pin
-    /// the installed binary.
+    /// Refuse to run unless this nodex is in the SemVer range, as `>=1.2, <1.3`
     #[arg(long, global = true, value_name = "REQ")]
     check_version: Option<String>,
 
-    /// Evaluate date-relative rules and queries as if today were DATE
-    /// (`YYYY-MM-DD`), instead of reading the system clock. Staleness,
-    /// orphan grace, recency windows, and the dates
-    /// written into scaffolded documents are all measured from it, so
-    /// pinning it makes a run reproducible: the same graph and the same
-    /// date give the same answer on any machine, on any day.
+    /// Take DATE (`YYYY-MM-DD`) for today, in what is judged and in what is written
     #[arg(long, global = true, value_name = "DATE", value_parser = nodex_core::parse_day)]
     today: Option<Date>,
 
