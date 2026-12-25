@@ -3,7 +3,7 @@
 **English** | [한국어](README.ko.md)
 
 [![Release](https://img.shields.io/github/v/release/junyeong-ai/nodex)](https://github.com/junyeong-ai/nodex/releases)
-[![Rust](https://img.shields.io/badge/rust-1.100.1-orange?logo=rust)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.101.0-orange?logo=rust)](https://www.rust-lang.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **Your Markdown documents as a graph you can query and validate — for agents, CI and people.**

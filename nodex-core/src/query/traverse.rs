@@ -14,240 +14,6 @@ pub struct BodyRange {
     pub body_end: usize,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::{Edge, Kind, Node, ResolvedTarget, Status};
-    use indexmap::IndexMap;
-    use std::collections::BTreeMap;
-    use std::path::PathBuf;
-
-    fn node(id: &str) -> Node {
-        Node {
-            id: id.into(),
-            path: PathBuf::from(format!("{id}.md")),
-            title: id.into(),
-            kind: Kind::new("generic"),
-            status: Status::new("active"),
-            created: None,
-            updated: None,
-            reviewed: None,
-            owner: None,
-            supersedes: vec![],
-            superseded_by: None,
-            implements: vec![],
-            related: vec![],
-            tags: vec![],
-            covers: vec![],
-            orphan_ok: false,
-            attrs: BTreeMap::new(),
-            frontmatter_relations: Default::default(),
-            body_hash: String::new(),
-            body_lines_hash: Vec::new(),
-            body_start_line: 1,
-            content_hash: String::new(),
-            parse_issues: vec![],
-            inferred_fields: vec![],
-        }
-    }
-
-    #[test]
-    fn node_entry_names_each_edge_end_honestly() {
-        // Z → X (incoming on X), X → Y (outgoing on X). Each summary
-        // names the *other* end of the edge — `source` for incoming,
-        // `target` for outgoing — instead of overloading one field.
-        let mut nodes = IndexMap::new();
-        for id in ["x", "y", "z"] {
-            nodes.insert(id.to_string(), node(id));
-        }
-        let edges = vec![
-            Edge {
-                references: Vec::new(),
-                source: "z".into(),
-                target: ResolvedTarget::resolved("x"),
-                relation: "references".into(),
-                location: "L1".into(),
-            },
-            Edge {
-                references: Vec::new(),
-                source: "x".into(),
-                target: ResolvedTarget::resolved("y"),
-                relation: "references".into(),
-                location: "L2".into(),
-            },
-        ];
-        let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
-        let detail = find_node_entry(&graph, "x").unwrap();
-        let json = serde_json::to_value(&detail).unwrap();
-        assert_eq!(json["incoming"][0]["source"], "z");
-        assert!(json["incoming"][0].get("target").is_none());
-        assert_eq!(json["outgoing"][0]["target"], "y");
-        assert!(json["outgoing"][0].get("source").is_none());
-    }
-
-    /// `supersedes`-authored chains must traverse identically to
-    /// `superseded_by`-authored ones: the builder materialises both into
-    /// `supersedes` edges, and `find_chain` reads only those edges.
-    /// v1 ← v2 ← v3 authored purely as `v3.supersedes=[v2]`,
-    /// `v2.supersedes=[v1]`. Two contracts: the result is chronological
-    /// (oldest → newest), and it is anchor-agnostic — naming *any* member
-    /// returns the whole line, so anchoring on the current head no longer
-    /// truncates it.
-    #[test]
-    fn chain_is_full_lineage_chronological_from_any_anchor() {
-        let mut nodes = IndexMap::new();
-        for id in ["v1", "v2", "v3"] {
-            nodes.insert(id.to_string(), node(id));
-        }
-        let edges = vec![
-            Edge {
-                references: Vec::new(),
-                source: "v2".into(),
-                target: ResolvedTarget::resolved("v1"),
-                relation: "supersedes".into(),
-                location: "frontmatter:supersedes".into(),
-            },
-            Edge {
-                references: Vec::new(),
-                source: "v3".into(),
-                target: ResolvedTarget::resolved("v2"),
-                relation: "supersedes".into(),
-                location: "frontmatter:supersedes".into(),
-            },
-        ];
-        let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
-        let chain_ids = |start: &str| -> Vec<String> {
-            find_chain(&graph, start)
-                .iter()
-                .map(|e| {
-                    serde_json::to_value(&e.node).unwrap()["id"]
-                        .as_str()
-                        .unwrap()
-                        .to_string()
-                })
-                .collect()
-        };
-        // oldest → newest, and identical from every anchor.
-        assert_eq!(chain_ids("v1"), vec!["v1", "v2", "v3"], "from oldest");
-        assert_eq!(chain_ids("v2"), vec!["v1", "v2", "v3"], "from middle");
-        assert_eq!(chain_ids("v3"), vec!["v1", "v2", "v3"], "from current head");
-        // the live head is the last entry, whatever member you anchor on.
-        assert_eq!(chain_ids("v1").last().map(String::as_str), Some("v3"));
-        assert!(chain_ids("nonexistent").is_empty());
-    }
-
-    /// `supersedes` is a DAG, not a list: a fork (one document superseded
-    /// by several) and a consolidation (one document superseding several)
-    /// must both return the *whole* lineage, never a single branch. The
-    /// previous lex-min walk collapsed forks and silently dropped the
-    /// other branches — this is the regression guard for that data loss.
-    #[test]
-    fn chain_includes_every_branch_of_a_fork_or_consolidation() {
-        // Helper: build a graph from `(newer, older)` supersedes pairs.
-        let chain_of = |ids: &[&str], pairs: &[(&str, &str)], anchor: &str| -> Vec<String> {
-            let mut nodes = IndexMap::new();
-            for id in ids {
-                nodes.insert(id.to_string(), node(id));
-            }
-            let edges = pairs
-                .iter()
-                .map(|(newer, older)| Edge {
-                    references: Vec::new(),
-                    source: (*newer).into(),
-                    target: ResolvedTarget::resolved(*older),
-                    relation: "supersedes".into(),
-                    location: "frontmatter:supersedes".into(),
-                })
-                .collect();
-            let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
-            find_chain(&graph, anchor)
-                .iter()
-                .map(|e| {
-                    serde_json::to_value(&e.node).unwrap()["id"]
-                        .as_str()
-                        .unwrap()
-                        .to_string()
-                })
-                .collect()
-        };
-
-        // Consolidation: `x` supersedes both `a` and `b`. The lineage is
-        // {a, b, x}; oldest-first with the lex tie-break puts the two
-        // roots before the tip. Neither branch may be dropped.
-        let consolidation = chain_of(&["a", "b", "x"], &[("x", "a"), ("x", "b")], "x");
-        assert_eq!(
-            consolidation,
-            vec!["a", "b", "x"],
-            "consolidation keeps both roots"
-        );
-        // Anchor-agnostic: naming a root returns the whole component too.
-        assert_eq!(
-            chain_of(&["a", "b", "x"], &[("x", "a"), ("x", "b")], "a"),
-            consolidation
-        );
-
-        // Fork: `a` is superseded by both `x` and `y`. The lineage is
-        // {a, x, y}; `a` is the lone root, the two tips follow in id order.
-        let fork = chain_of(&["a", "x", "y"], &[("x", "a"), ("y", "a")], "a");
-        assert_eq!(fork, vec!["a", "x", "y"], "fork keeps both tips");
-    }
-
-    /// Documents under `docs/`, each declaring the `covers` values beside it.
-    fn covering(declared: &[(&str, &[&str])]) -> Graph {
-        let mut nodes = IndexMap::new();
-        let mut edges = Vec::new();
-        for (id, covers) in declared {
-            let mut doc = node(id);
-            doc.path = PathBuf::from(format!("docs/{id}.md"));
-            nodes.insert(id.to_string(), doc);
-            edges.extend(covers.iter().map(|raw| Edge {
-                references: Vec::new(),
-                source: id.to_string(),
-                target: ResolvedTarget::unresolved(*raw, crate::model::UnresolvedCause::Missing),
-                relation: "covers".into(),
-                location: "frontmatter".into(),
-            }));
-        }
-        Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default())
-    }
-
-    #[test]
-    fn a_directory_covers_the_paths_beneath_it_by_whole_components() {
-        let graph = covering(&[("doc", &["src/auth/", "lib/one.rs"])]);
-        let covered = |needle: &str| !find_covered_by(&graph, &[needle], &[]).is_empty();
-
-        assert!(covered("src/auth"), "the directory itself");
-        assert!(covered("src/auth/login.rs"), "a file beneath it");
-        assert!(covered("src/auth/oauth/token.rs"), "any depth beneath it");
-        assert!(covered("lib/one.rs"), "a covered file");
-        assert!(!covered("src/authz.rs"), "a sibling sharing the prefix");
-        assert!(!covered("src"), "the directory holding the covered one");
-    }
-
-    /// A document is listed once per relation however many of its entries
-    /// reach the asked paths, naming each path it covers once, in the order
-    /// asked.
-    #[test]
-    fn each_covering_document_is_listed_once_with_the_paths_it_covers() {
-        let graph = covering(&[("a", &["src/", "src/a.rs"]), ("b", &["lib/"])]);
-        let found = find_covered_by(
-            &graph,
-            &["lib/x.rs", "src/a.rs", "./src/a.rs", "docs/none.md"],
-            &[],
-        );
-        let listed: Vec<(&str, Vec<&str>)> = found
-            .iter()
-            .map(|entry| {
-                (
-                    entry.node.id.as_str(),
-                    entry.paths.iter().map(String::as_str).collect(),
-                )
-            })
-            .collect();
-        assert_eq!(listed, [("a", vec!["src/a.rs"]), ("b", vec!["lib/x.rs"])]);
-    }
-}
-
 /// Find all nodes that link TO the given node — "backlinks" in the
 /// "what attends to this from elsewhere" sense, so self-references
 /// (a→a) are filtered out. Use [`crate::model::Graph::incoming_edges`]
@@ -631,4 +397,238 @@ pub struct CoveredByEntry {
     pub relation: String,
     /// The asked paths the document covers, normalized, in the order asked.
     pub paths: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Edge, Kind, Node, ResolvedTarget, Status};
+    use indexmap::IndexMap;
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    fn node(id: &str) -> Node {
+        Node {
+            id: id.into(),
+            path: PathBuf::from(format!("{id}.md")),
+            title: id.into(),
+            kind: Kind::new("generic"),
+            status: Status::new("active"),
+            created: None,
+            updated: None,
+            reviewed: None,
+            owner: None,
+            supersedes: vec![],
+            superseded_by: None,
+            implements: vec![],
+            related: vec![],
+            tags: vec![],
+            covers: vec![],
+            orphan_ok: false,
+            attrs: BTreeMap::new(),
+            frontmatter_relations: Default::default(),
+            body_hash: String::new(),
+            body_lines_hash: Vec::new(),
+            body_start_line: 1,
+            content_hash: String::new(),
+            parse_issues: vec![],
+            inferred_fields: vec![],
+        }
+    }
+
+    #[test]
+    fn node_entry_names_each_edge_end_honestly() {
+        // Z → X (incoming on X), X → Y (outgoing on X). Each summary
+        // names the *other* end of the edge — `source` for incoming,
+        // `target` for outgoing — instead of overloading one field.
+        let mut nodes = IndexMap::new();
+        for id in ["x", "y", "z"] {
+            nodes.insert(id.to_string(), node(id));
+        }
+        let edges = vec![
+            Edge {
+                references: Vec::new(),
+                source: "z".into(),
+                target: ResolvedTarget::resolved("x"),
+                relation: "references".into(),
+                location: "L1".into(),
+            },
+            Edge {
+                references: Vec::new(),
+                source: "x".into(),
+                target: ResolvedTarget::resolved("y"),
+                relation: "references".into(),
+                location: "L2".into(),
+            },
+        ];
+        let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
+        let detail = find_node_entry(&graph, "x").unwrap();
+        let json = serde_json::to_value(&detail).unwrap();
+        assert_eq!(json["incoming"][0]["source"], "z");
+        assert!(json["incoming"][0].get("target").is_none());
+        assert_eq!(json["outgoing"][0]["target"], "y");
+        assert!(json["outgoing"][0].get("source").is_none());
+    }
+
+    /// `supersedes`-authored chains must traverse identically to
+    /// `superseded_by`-authored ones: the builder materialises both into
+    /// `supersedes` edges, and `find_chain` reads only those edges.
+    /// v1 ← v2 ← v3 authored purely as `v3.supersedes=[v2]`,
+    /// `v2.supersedes=[v1]`. Two contracts: the result is chronological
+    /// (oldest → newest), and it is anchor-agnostic — naming *any* member
+    /// returns the whole line, so anchoring on the current head no longer
+    /// truncates it.
+    #[test]
+    fn chain_is_full_lineage_chronological_from_any_anchor() {
+        let mut nodes = IndexMap::new();
+        for id in ["v1", "v2", "v3"] {
+            nodes.insert(id.to_string(), node(id));
+        }
+        let edges = vec![
+            Edge {
+                references: Vec::new(),
+                source: "v2".into(),
+                target: ResolvedTarget::resolved("v1"),
+                relation: "supersedes".into(),
+                location: "frontmatter:supersedes".into(),
+            },
+            Edge {
+                references: Vec::new(),
+                source: "v3".into(),
+                target: ResolvedTarget::resolved("v2"),
+                relation: "supersedes".into(),
+                location: "frontmatter:supersedes".into(),
+            },
+        ];
+        let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
+        let chain_ids = |start: &str| -> Vec<String> {
+            find_chain(&graph, start)
+                .iter()
+                .map(|e| {
+                    serde_json::to_value(&e.node).unwrap()["id"]
+                        .as_str()
+                        .unwrap()
+                        .to_string()
+                })
+                .collect()
+        };
+        // oldest → newest, and identical from every anchor.
+        assert_eq!(chain_ids("v1"), vec!["v1", "v2", "v3"], "from oldest");
+        assert_eq!(chain_ids("v2"), vec!["v1", "v2", "v3"], "from middle");
+        assert_eq!(chain_ids("v3"), vec!["v1", "v2", "v3"], "from current head");
+        // the live head is the last entry, whatever member you anchor on.
+        assert_eq!(chain_ids("v1").last().map(String::as_str), Some("v3"));
+        assert!(chain_ids("nonexistent").is_empty());
+    }
+
+    /// `supersedes` is a DAG, not a list: a fork (one document superseded
+    /// by several) and a consolidation (one document superseding several)
+    /// must both return the *whole* lineage, never a single branch. The
+    /// previous lex-min walk collapsed forks and silently dropped the
+    /// other branches — this is the regression guard for that data loss.
+    #[test]
+    fn chain_includes_every_branch_of_a_fork_or_consolidation() {
+        // Helper: build a graph from `(newer, older)` supersedes pairs.
+        let chain_of = |ids: &[&str], pairs: &[(&str, &str)], anchor: &str| -> Vec<String> {
+            let mut nodes = IndexMap::new();
+            for id in ids {
+                nodes.insert(id.to_string(), node(id));
+            }
+            let edges = pairs
+                .iter()
+                .map(|(newer, older)| Edge {
+                    references: Vec::new(),
+                    source: (*newer).into(),
+                    target: ResolvedTarget::resolved(*older),
+                    relation: "supersedes".into(),
+                    location: "frontmatter:supersedes".into(),
+                })
+                .collect();
+            let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
+            find_chain(&graph, anchor)
+                .iter()
+                .map(|e| {
+                    serde_json::to_value(&e.node).unwrap()["id"]
+                        .as_str()
+                        .unwrap()
+                        .to_string()
+                })
+                .collect()
+        };
+
+        // Consolidation: `x` supersedes both `a` and `b`. The lineage is
+        // {a, b, x}; oldest-first with the lex tie-break puts the two
+        // roots before the tip. Neither branch may be dropped.
+        let consolidation = chain_of(&["a", "b", "x"], &[("x", "a"), ("x", "b")], "x");
+        assert_eq!(
+            consolidation,
+            vec!["a", "b", "x"],
+            "consolidation keeps both roots"
+        );
+        // Anchor-agnostic: naming a root returns the whole component too.
+        assert_eq!(
+            chain_of(&["a", "b", "x"], &[("x", "a"), ("x", "b")], "a"),
+            consolidation
+        );
+
+        // Fork: `a` is superseded by both `x` and `y`. The lineage is
+        // {a, x, y}; `a` is the lone root, the two tips follow in id order.
+        let fork = chain_of(&["a", "x", "y"], &[("x", "a"), ("y", "a")], "a");
+        assert_eq!(fork, vec!["a", "x", "y"], "fork keeps both tips");
+    }
+
+    /// Documents under `docs/`, each declaring the `covers` values beside it.
+    fn covering(declared: &[(&str, &[&str])]) -> Graph {
+        let mut nodes = IndexMap::new();
+        let mut edges = Vec::new();
+        for (id, covers) in declared {
+            let mut doc = node(id);
+            doc.path = PathBuf::from(format!("docs/{id}.md"));
+            nodes.insert(id.to_string(), doc);
+            edges.extend(covers.iter().map(|raw| Edge {
+                references: Vec::new(),
+                source: id.to_string(),
+                target: ResolvedTarget::unresolved(*raw, crate::model::UnresolvedCause::Missing),
+                relation: "covers".into(),
+                location: "frontmatter".into(),
+            }));
+        }
+        Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default())
+    }
+
+    #[test]
+    fn a_directory_covers_the_paths_beneath_it_by_whole_components() {
+        let graph = covering(&[("doc", &["src/auth/", "lib/one.rs"])]);
+        let covered = |needle: &str| !find_covered_by(&graph, &[needle], &[]).is_empty();
+
+        assert!(covered("src/auth"), "the directory itself");
+        assert!(covered("src/auth/login.rs"), "a file beneath it");
+        assert!(covered("src/auth/oauth/token.rs"), "any depth beneath it");
+        assert!(covered("lib/one.rs"), "a covered file");
+        assert!(!covered("src/authz.rs"), "a sibling sharing the prefix");
+        assert!(!covered("src"), "the directory holding the covered one");
+    }
+
+    /// A document is listed once per relation however many of its entries
+    /// reach the asked paths, naming each path it covers once, in the order
+    /// asked.
+    #[test]
+    fn each_covering_document_is_listed_once_with_the_paths_it_covers() {
+        let graph = covering(&[("a", &["src/", "src/a.rs"]), ("b", &["lib/"])]);
+        let found = find_covered_by(
+            &graph,
+            &["lib/x.rs", "src/a.rs", "./src/a.rs", "docs/none.md"],
+            &[],
+        );
+        let listed: Vec<(&str, Vec<&str>)> = found
+            .iter()
+            .map(|entry| {
+                (
+                    entry.node.id.as_str(),
+                    entry.paths.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(listed, [("a", vec!["src/a.rs"]), ("b", vec!["lib/x.rs"])]);
+    }
 }

@@ -3,7 +3,7 @@
 [English](README.md) | **한국어**
 
 [![Release](https://img.shields.io/github/v/release/junyeong-ai/nodex)](https://github.com/junyeong-ai/nodex/releases)
-[![Rust](https://img.shields.io/badge/rust-1.100.1-orange?logo=rust)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.101.0-orange?logo=rust)](https://www.rust-lang.org)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 **Markdown 문서를 조회하고 검증할 수 있는 그래프로 만듭니다. 에이전트, CI, 사람이 함께 씁니다.**

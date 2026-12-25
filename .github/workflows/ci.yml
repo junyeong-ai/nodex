@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: $/.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-nextest@0.9.154
       - run: cargo nextest run --all-features --workspace
@@ -65,7 +65,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/rust-toolchain
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-audit@0.23.0
       - run: cargo audit
@@ -81,7 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        rust: ["1.100.1"]
+        rust: ["1.101.0"]
     # `rust-toolchain.toml` pins a newer toolchain and rustup honours it over
     # whatever this job installs, so without the override the job checks the
     # pin and reports it as the MSRV — a pass that says nothing the moment the

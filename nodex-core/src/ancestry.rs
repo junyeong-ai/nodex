@@ -98,57 +98,6 @@ impl DocumentPool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn document_interning_respects_configuration_and_known_revisions() {
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir(root.join("docs")).unwrap();
-        std::fs::write(root.join("docs/a.md"), "---\nid: record\n---\nBody\n").unwrap();
-        let mut config = crate::Config::default();
-        config.kinds.allowed = vec!["generic".into(), "guide".into()];
-        config.identity.kind_rules = vec![crate::config::KindRule {
-            glob: "docs/**/*.md".into(),
-            kind: "generic".into(),
-            may_be_empty: false,
-        }];
-        let first =
-            crate::builder::build_of_ref(root, root, &config, crate::builder::RefRead::Project)
-                .unwrap();
-        let mut pool = DocumentPool::default();
-        let held = pool.snapshot(&first.graph);
-        config.identity.kind_rules[0].kind = "guide".into();
-        let next =
-            crate::builder::build_of_ref(root, root, &config, crate::builder::RefRead::Project)
-                .unwrap();
-        let updated = pool.snapshot(&next.graph);
-        assert_eq!(held.document("record")[0].kind.as_str(), "generic");
-        assert_eq!(updated.document("record")[0].kind.as_str(), "guide");
-        assert_eq!(updated.at("record")[0].kind, "guide");
-
-        let mut node = next.graph.node("record").unwrap().clone();
-        node.content_hash.clear();
-        let graph = |node: Node| {
-            Graph::new(
-                indexmap::IndexMap::from([(node.id.clone(), node)]),
-                Vec::new(),
-                Vec::new(),
-                next.graph.meta().clone(),
-            )
-        };
-        let first_unknown = pool.snapshot(&graph(node.clone()));
-        node.title = "Changed".into();
-        let next_unknown = pool.snapshot(&graph(node));
-        assert_ne!(
-            first_unknown.document("record")[0].title,
-            next_unknown.document("record")[0].title
-        );
-    }
-}
-
 impl Positions {
     /// A commit whose tree could not be graphed: it stands for records this
     /// walk cannot name, so a step made on it knows none of its priors.
@@ -614,5 +563,56 @@ impl Ancestry {
     /// Whether git ignores the document at `path`, so no commit can hold it.
     pub fn ignores(&self, path: &str) -> bool {
         self.ignored.holds(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_interning_respects_configuration_and_known_revisions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        std::fs::write(root.join("docs/a.md"), "---\nid: record\n---\nBody\n").unwrap();
+        let mut config = crate::Config::default();
+        config.kinds.allowed = vec!["generic".into(), "guide".into()];
+        config.identity.kind_rules = vec![crate::config::KindRule {
+            glob: "docs/**/*.md".into(),
+            kind: "generic".into(),
+            may_be_empty: false,
+        }];
+        let first =
+            crate::builder::build_of_ref(root, root, &config, crate::builder::RefRead::Project)
+                .unwrap();
+        let mut pool = DocumentPool::default();
+        let held = pool.snapshot(&first.graph);
+        config.identity.kind_rules[0].kind = "guide".into();
+        let next =
+            crate::builder::build_of_ref(root, root, &config, crate::builder::RefRead::Project)
+                .unwrap();
+        let updated = pool.snapshot(&next.graph);
+        assert_eq!(held.document("record")[0].kind.as_str(), "generic");
+        assert_eq!(updated.document("record")[0].kind.as_str(), "guide");
+        assert_eq!(updated.at("record")[0].kind, "guide");
+
+        let mut node = next.graph.node("record").unwrap().clone();
+        node.content_hash.clear();
+        let graph = |node: Node| {
+            Graph::new(
+                indexmap::IndexMap::from([(node.id.clone(), node)]),
+                Vec::new(),
+                Vec::new(),
+                next.graph.meta().clone(),
+            )
+        };
+        let first_unknown = pool.snapshot(&graph(node.clone()));
+        node.title = "Changed".into();
+        let next_unknown = pool.snapshot(&graph(node));
+        assert_ne!(
+            first_unknown.document("record")[0].title,
+            next_unknown.document("record")[0].title
+        );
     }
 }

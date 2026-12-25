@@ -569,6 +569,18 @@ pub(crate) fn reference_resolves_to(
         .is_some_and(|rel| matches(&rel))
 }
 
+/// The project a rewrite reads references against: as it stands, and as
+/// the mutation it is part of would leave it.
+///
+/// A pair, because every question the seam asks is really two — what a
+/// reference named, and what it names once the mutation lands — and the
+/// two are only ever meaningful together.
+#[derive(Debug, Clone, Copy)]
+pub struct Worlds<'a> {
+    pub before: &'a Bindings,
+    pub after: &'a Bindings,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1086,16 +1098,4 @@ mod tests {
         let t = resolve_one("docs/guide", "covers", "x.md", &nodes);
         assert!(matches!(t, ResolvedTarget::Unresolved { .. }));
     }
-}
-
-/// The project a rewrite reads references against: as it stands, and as
-/// the mutation it is part of would leave it.
-///
-/// A pair, because every question the seam asks is really two — what a
-/// reference named, and what it names once the mutation lands — and the
-/// two are only ever meaningful together.
-#[derive(Debug, Clone, Copy)]
-pub struct Worlds<'a> {
-    pub before: &'a Bindings,
-    pub after: &'a Bindings,
 }

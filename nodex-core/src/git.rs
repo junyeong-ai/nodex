@@ -447,12 +447,11 @@ impl Repository {
         // one opening `100`, and git converts nothing else.
         let mut files = Vec::new();
         for entry in listed.stdout.split(|b| *b == 0).filter(|e| !e.is_empty()) {
-            let tab = entry
-                .iter()
-                .position(|b| *b == b'\t')
+            let (meta, path) = entry
+                .split_once(|b| *b == b'\t')
                 .ok_or_else(|| io::Error::other("git listed an index entry with no path"))?;
-            if entry.starts_with(b"100") {
-                files.extend_from_slice(&entry[tab + 1..]);
+            if meta.starts_with(b"100") {
+                files.extend_from_slice(path);
                 files.push(0);
             }
         }
@@ -1037,11 +1036,10 @@ impl Repository {
             .split(|byte| *byte == 0)
             .filter(|e| !e.is_empty())
         {
-            let tab = entry
-                .iter()
-                .position(|byte| *byte == b'\t')
+            let (meta, path) = entry
+                .split_once(|byte| *byte == b'\t')
                 .ok_or_else(|| io::Error::other("git listed a tree entry with no path"))?;
-            let meta: Vec<&[u8]> = entry[..tab].split(|byte| *byte == b' ').collect();
+            let meta: Vec<&[u8]> = meta.split(|byte| *byte == b' ').collect();
             let [mode, _, blob] = meta.as_slice() else {
                 return Err(io::Error::other(
                     "git listed a tree entry of an unexpected shape",
@@ -1050,8 +1048,7 @@ impl Repository {
             if !mode.starts_with(b"100") {
                 continue;
             }
-            if let Some(path) = project_relative(&os_path(entry[tab + 1..].to_vec())?, &self.prefix)
-            {
+            if let Some(path) = project_relative(&os_path(path.to_vec())?, &self.prefix) {
                 held.push((
                     PathBuf::from(path),
                     String::from_utf8_lossy(blob).into_owned(),
@@ -1149,11 +1146,10 @@ impl Repository {
         let mut contents = Vec::with_capacity(ids.len());
         let mut rest = output.stdout.as_slice();
         for id in ids {
-            let line_end = rest
-                .iter()
-                .position(|byte| *byte == b'\n')
+            let (header, answer) = rest
+                .split_once(|byte| *byte == b'\n')
                 .ok_or_else(|| io::Error::other(format!("git answered nothing for blob {id}")))?;
-            let header = String::from_utf8_lossy(&rest[..line_end]).into_owned();
+            let header = String::from_utf8_lossy(header).into_owned();
             let size: usize = match header.split(' ').collect::<Vec<_>>().as_slice() {
                 [_, "blob", size] => size
                     .parse()
@@ -1164,11 +1160,11 @@ impl Repository {
                     )));
                 }
             };
-            let body = rest
-                .get(line_end + 1..line_end + 1 + size)
+            let body = answer
+                .get(..size)
                 .ok_or_else(|| io::Error::other(format!("git cut blob {id} short")))?;
             contents.push(body.to_vec());
-            rest = rest.get(line_end + 2 + size..).unwrap_or_default();
+            rest = answer.get(size + 1..).unwrap_or_default();
         }
         Ok(contents)
     }

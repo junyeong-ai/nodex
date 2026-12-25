@@ -5,7 +5,7 @@ resolver = "3"
 [workspace.package]
 version = "0.70.1"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 license = "MIT"
 repository = "https://github.com/junyeong-ai/nodex"
 
@@ -21,7 +21,7 @@ indexmap = { version = "2.15.0", features = ["serde"] }
 sha2 = "0.11.3"
 
 # Errors
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 anyhow = "1.0.105"
 
 # Parsing
