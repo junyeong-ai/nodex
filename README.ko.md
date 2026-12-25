@@ -214,7 +214,7 @@ flowchart LR
 | `nodex history [<id>]` | 지운 문서 목록, 또는 한 문서의 마지막 내용 |
 | **문서 변경** | |
 | `nodex scaffold` | 올바른 frontmatter를 갖춘 새 문서 생성 |
-| `nodex rename <old> <new>` | 파일을 옮기고 그 파일로 가는 링크 수정 |
+| `nodex rename <old> <new>` | 파일을 옮기고, 코드를 포함해 그 파일로 가는 링크 수정 |
 | `nodex retarget <old> <new>` | 참조를 다른 문서로 변경, `--supersede`는 옛 문서도 대체 처리 |
 | `nodex lifecycle supersede <id>` | `--to`로 지정한 문서로 대체됐다고 표시 |
 | `nodex lifecycle set <id>` | `--status`로 상태 변경 |
@@ -369,7 +369,7 @@ stateDiagram-v2
 | 섹션 | 정하는 것 |
 |---|---|
 | `[scope]` | 어떤 파일이 문서인지 |
-| `[citations]` | 문서를 인용하는 다른 파일(코드, 에이전트 지침) |
+| `[citations]` | 문서를 인용하는 다른 파일(코드, 에이전트 지침). 문서를 옮기면 함께 고침 |
 | `[kinds]` `[statuses]` | 허용 값과 상태가 이동하는 방법 |
 | `[identity]` `[scaffold.paths]` | 경로에서 정하는 kind와 id, 새 문서를 둘 위치 |
 | `[parser]` | 추가 관계, 링크 패턴, 위키 링크 |

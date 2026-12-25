@@ -86,7 +86,7 @@ enum Command {
     Report,
     /// Inject missing frontmatter into legacy docs
     Migrate(MigrateArgs),
-    /// Move file and update references
+    /// Move a document and rewrite what names its path: links, and the files `[citations]` reads
     Rename(RenameArgs),
     /// Repoint references from one node id to another (e.g. after a supersession)
     Retarget(RetargetArgs),

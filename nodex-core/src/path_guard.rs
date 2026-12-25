@@ -501,7 +501,7 @@ fn stage_atomic(target: &Path, content: &str) -> Result<Staged> {
     tmp_os.push(format!(".{}.{nonce}.tmp", std::process::id()));
     let tmp = std::path::PathBuf::from(tmp_os);
 
-    if let Err(e) = std::fs::write(&tmp, content) {
+    if let Err(e) = std::fs::write(&tmp, content).and_then(|()| keep_mode(target, &tmp)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(Error::Io {
             path: tmp,
@@ -514,6 +514,19 @@ fn stage_atomic(target: &Path, content: &str) -> Result<Staged> {
         committed: false,
         expectation: None,
     })
+}
+
+/// Give `tmp` the mode of the file it replaces, so a script stays executable.
+fn keep_mode(target: &Path, tmp: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    match std::fs::metadata(target) {
+        Ok(standing) => std::fs::set_permissions(tmp, standing.permissions())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    #[cfg(not(unix))]
+    let _ = (target, tmp);
+    Ok(())
 }
 
 /// The single public write primitive: an atomic staged write preceded

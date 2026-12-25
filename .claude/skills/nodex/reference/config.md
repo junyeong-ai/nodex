@@ -16,16 +16,22 @@
 - Links are followed here whatever `scope.follow_symlinks` says, but not to a directory outside the project, which a warning names; `exclude` it to settle the warning.
 - A binary file cites nothing, by git's test: a NUL byte near its start, which UTF-16 text holds too.
 - `removed_citation` judges a change, not the project: a plain `check` without a baseline or `--since` skips it. `nodex history` lists what still cites every document ever removed.
-- Under `rules.severity.removed_citation = "error"` a `rename` is refused while a file still cites the old path. Write the new path into the file first, then rename.
+- `rename` rewrites the moved document's path in these files, but not in `nodex.toml`, in text that is not UTF-8, or where the new path brings in a space or a character that may need escaping. Under `rules.severity.removed_citation = "error"` it is refused while one of those is left: write the new path there first, then rename.
 
 ## Links and relations
 
 - `check` judges a link only when its path ends in a `parser.extensions` entry. Links to code, images or a bare id, and `#heading` fragments, are never checked.
 - An unresolved reference is a warning, so `check` exits 0 on a broken link, until `rules.severity.unresolved_reference = "error"`.
+- A document's path written as text or in a code span is no reference there: no rule reports it when it breaks, and `rename` names it without editing it. Declared as below, it is an edge like a link.
 - A `covers:` path is read from the project root; a leading `./` makes it relative to the document.
 - A reference to an existing file outside the scope is `info`: `query issues` lists it, `check` does not.
 
 ```toml
+[[parser.link_patterns]]     # `docs/guides/a.md` and `docs/guides/a.md § Setup`
+pattern = '^(docs/[^\s`]+\.md)(?: § .+)?$'
+relation = "references"
+code_spans = true            # the whole span has to match
+
 [[parser.frontmatter_relations]]
 field = "sources"            # values are node ids, never paths
 relation = "derived_from"    # omitted = the field name

@@ -141,14 +141,8 @@ fn removing_or_moving_a_document_names_the_places_left_citing_it() {
     let both = ["src/main.rs:1 docs/a.md", "src/main.rs:3 adr-a"];
     assert_eq!(broken(&removal), both);
 
-    let moved = run_envelope(nodex(root).args(["rename", "docs/b.md", "docs/deep/b.md"]));
-    let warning = &moved["warnings"][0];
-    assert_eq!(warning["code"], "file_skipped");
-    let message = warning["message"].as_str().unwrap();
-    assert!(
-        message.contains("AGENTS.md") && message.contains("line 1"),
-        "{message}"
-    );
+    std::fs::create_dir(root.join("docs/deep")).unwrap();
+    std::fs::rename(root.join("docs/b.md"), root.join("docs/deep/b.md")).unwrap();
     let check = run_json(nodex(root).arg("check"));
     assert_eq!(broken(&check), ["AGENTS.md:1 ./docs/b.md"]);
 
@@ -174,6 +168,108 @@ fn removing_or_moving_a_document_names_the_places_left_citing_it() {
     assert_eq!(
         sites(&history["items"][0]["citations"]),
         ["src/main.rs:1", "src/main.rs:3"]
+    );
+}
+
+/// Every way a file writes the path of the document that moved, and what a
+/// rewrite of code may not disturb: line endings, the mode, an id, the text a
+/// commit pins and the configuration the move is judged by.
+#[cfg(unix)]
+#[test]
+fn a_rename_repoints_the_files_that_cite_the_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    let config = CONFIG.replace("\"AGENTS.md\"", "\"AGENTS.md\", \"nodex.toml\"")
+        + "severity = { removed_citation = \"error\" }\n";
+    write_doc(root, "nodex.toml", &config);
+    let script = root.join("src/run.sh");
+    write_doc(
+        root,
+        "src/run.sh",
+        "cat docs/a.md docs/a.md#why\r\n# ../docs/a.md, 0123abc:docs/a.md, adr-a\r\n",
+    );
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    commit_all(root);
+    let rename = |args: &[&str]| {
+        let mut command = nodex(root);
+        run_envelope(
+            command
+                .args(["rename", "docs/a.md", "docs/deep/new.md"])
+                .args(args),
+        )
+    };
+
+    let updated = json!(["src/main.rs", "src/run.sh"]);
+    let planned = rename(&["--dry-run"]);
+    assert_eq!(planned["data"]["references_updated"], updated, "{planned}");
+    assert!(
+        std::fs::read_to_string(&script)
+            .unwrap()
+            .contains("cat docs/a.md")
+    );
+
+    let moved = rename(&[]);
+    assert_eq!(moved["data"]["references_updated"], updated, "{moved}");
+    assert_eq!(moved["data"]["completion"], "complete");
+    assert_eq!(
+        std::fs::read_to_string(&script).unwrap(),
+        "cat docs/deep/new.md docs/deep/new.md#why\r\n\
+         # ../docs/deep/new.md, 0123abc:docs/a.md, adr-a\r\n"
+    );
+    let mode = std::fs::metadata(&script).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o755);
+    assert!(broken(&run_json(nodex(root).arg("check"))).is_empty());
+
+    // A path a document writes outside a link is no reference: it is named where
+    // `[citations]` reads the document, and stays.
+    let mention = "---\nid: adr-c\n---\n[b](b.md), `docs/b.md § Why`\n";
+    write_doc(root, "docs/c.md", mention);
+    write_doc(
+        root,
+        "docs/old/record.md",
+        mention.replace("adr-c", "adr-d").as_str(),
+    );
+    let reading = config.replace(
+        "\"AGENTS.md\", \"nodex.toml\"]",
+        "\"AGENTS.md\", \"docs/**\"]\nexclude = [\"docs/old/**\"]",
+    );
+    write_doc(root, "nodex.toml", &reading);
+    let named = run_envelope(nodex(root).args(["rename", "docs/b.md", "docs/b2.md"]));
+    assert_eq!(named["data"]["completion"], "partial");
+    assert_eq!(named["warnings"].as_array().unwrap().len(), 1, "{named}");
+    let message = named["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("docs/c.md") && message.contains("line 4"),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("docs/c.md")).unwrap(),
+        mention.replace("(b.md)", "(b2.md)")
+    );
+    assert_eq!(
+        run_envelope(nodex(root).args(["rename", "docs/b2.md", "docs/b.md"]))["data"]["completion"],
+        "complete"
+    );
+
+    // What it may not write it names, and refuses the move where that is an error.
+    write_doc(root, "nodex.toml", &format!("# docs/b.md\n{config}"));
+    let mut b = nodex(root);
+    let b = b.args(["rename", "docs/b.md", "docs/deep/b.md"]);
+    assert_eq!(error_code(b), "CONTENT_VIOLATIONS");
+    let lenient = config.replace("\"error\"", "\"warning\"");
+    write_doc(root, "nodex.toml", &format!("# docs/b.md\n{lenient}"));
+    let left = run_envelope(b);
+    assert_eq!(left["data"]["completion"], "partial");
+    let message = left["warnings"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("nodex.toml") && message.contains("line 1"),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("AGENTS.md")).unwrap(),
+        "Read [b](./docs/deep/b.md) first.\n"
     );
 }
 

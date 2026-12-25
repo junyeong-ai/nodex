@@ -1037,7 +1037,7 @@ fn strip_configured_extension(target: &str, extensions: &[String]) -> String {
 
 /// `target` expressed relative to `from_dir` (both project-root-relative),
 /// emitting `..` segments where needed and `.` when they coincide.
-fn relative_from(from_dir: &Path, target: &Path) -> String {
+pub(crate) fn relative_from(from_dir: &Path, target: &Path) -> String {
     let from: Vec<_> = from_dir.components().collect();
     let to: Vec<_> = target.components().collect();
     let common = from

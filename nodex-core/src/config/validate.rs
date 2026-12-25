@@ -360,7 +360,7 @@ impl Config {
     /// so downstream code can assume that `enums` / `cross_field` references
     /// are well-formed.
     pub fn load(root: &Path) -> Result<Self> {
-        let path = root.join("nodex.toml");
+        let path = root.join(crate::CONFIG_FILE);
         if !path.exists() {
             return Ok(Self::default());
         }

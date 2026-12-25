@@ -34,8 +34,8 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 - Move a document with `nodex rename`, never `mv` or `git mv`. A path-derived id changes
   with the path, so citations break and a lock lets go: an edited frozen record moved this
   way passes `check`.
-- After `rename`, `git add` both paths. `git commit -am` records the deletion and leaves
-  the new file out.
+- After `rename`, `git add` both paths and each file in `references_updated`, which may be
+  code. `git commit -am` records the deletion and leaves the new file out.
 - On `LOCKED`, revert the drift the message names; for a changed decision, write a
   successor and supersede. `--baseline`, a `nodex.toml` edit and a move each make the
   refusal go away and hide the change.
@@ -67,8 +67,8 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 Exit 2 with `ok: true` is half applied: `failures` did not land, the rest did. Do not
 rerun it. Finish `retarget --supersede` with `nodex retarget <old> <new>`, and a `rename`
 by editing the links `failures` names. With exit 0, `completion: partial` means some
-citations still name the old path or id, and `warnings` says where: a lock holds them, or
-they stand in code, which no command edits.
+citations still name the old path or id, and `warnings` says where. `retarget` edits
+documents alone: code that names the old one is yours to read and repoint.
 
 ## Answers that are not proof
 

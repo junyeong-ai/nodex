@@ -102,6 +102,9 @@ pub use warning::{Warning, WarningCode};
 
 use std::path::Path;
 
+/// The project's configuration, at its root.
+pub const CONFIG_FILE: &str = "nodex.toml";
+
 /// The `nodex-core` crate version, sourced from `Cargo.toml`. Public so
 /// library consumers can compare it directly when they need a value
 /// outside [`verify_version`]'s SemVer-requirement model.

@@ -49,7 +49,8 @@ exclude = []
 # A file git ignores is not read.
 # `query backlinks` and `query node` list them, one keeps a document from being
 # an orphan, and `removed_citation` reports those a removal or a move breaks.
-# nodex never edits these files.
+# `rename` rewrites the path of the document it moves in them, so exclude text
+# that has to keep the path of its day: a changelog, an applied migration.
 # [citations]
 # include = ["src/**", "AGENTS.md", ".claude/**/*.md"]
 # exclude = ["**/fixtures/**"]
@@ -371,7 +372,7 @@ fn compatible_version_pin(version: &str) -> String {
 }
 
 pub fn run(root: &Path, pretty: bool) -> Result<()> {
-    let config_path = root.join("nodex.toml");
+    let config_path = root.join(nodex_core::CONFIG_FILE);
     if config_path.exists() {
         return Err(CoreError::Exists(config_path).into());
     }

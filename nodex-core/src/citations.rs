@@ -25,6 +25,7 @@ use crate::diff::GraphDiff;
 use crate::error::{Error, Result};
 use crate::git::Ignored;
 use crate::model::Graph;
+use crate::mutate::Planned;
 
 /// One line of a file outside the graph naming a document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
@@ -56,6 +57,9 @@ impl Citation {
 pub struct Citations {
     pub files: Vec<CitingFile>,
     pub sites: Vec<Citation>,
+    /// The documents `[citations]` names. What they refer to is their edges,
+    /// so their text makes no citation.
+    pub documents: Vec<PathBuf>,
 }
 
 /// A file read for citations.
@@ -145,8 +149,8 @@ impl Finder {
         })
     }
 
-    /// The citations one file's text makes, one per line and name.
-    fn cited_in(&self, path: &str, text: &str) -> Vec<Citation> {
+    /// The places the text of the file at `path` writes a name, in order.
+    fn standing_in(&self, path: &str, text: &str) -> Vec<Standing> {
         let mut standing: Vec<Standing> = self
             .spellings
             .find_overlapping_iter(text)
@@ -166,10 +170,14 @@ impl Finder {
             end = end.max(found.at.end);
             outermost
         });
+        standing
+    }
 
+    /// The citations one file's text makes, one per line and name.
+    fn cited_in(&self, path: &str, text: &str) -> Vec<Citation> {
         let mut found: Vec<Citation> = Vec::new();
         let (mut line, mut counted) = (1, 0);
-        for Standing { at, name } in standing {
+        for Standing { at, name } in self.standing_in(path, text) {
             line += text[counted..at.start].matches('\n').count();
             counted = at.start;
             let mut on_line = found.iter().rev().take_while(|c| c.line == line);
@@ -362,10 +370,15 @@ pub(crate) fn read(
             .iter()
             .map(|path| crate::path_guard::forward_string(path)),
     );
+    let documents = (scan.paths.iter())
+        .filter(|path| graph.node_by_path(path).is_some())
+        .cloned()
+        .collect();
     Ok(Reading {
         citations: Citations {
             files: citing,
             sites,
+            documents,
         },
         unread,
         unasked,
@@ -599,8 +612,108 @@ pub(crate) fn broken(
     Ok(broken)
 }
 
-/// Each file citing a document a command renamed or retargeted, with the lines
-/// to edit: nodex rewrites documents, and code only its author can.
+/// A citing file, and its text once every path of a moved document in it is the
+/// one the document has now.
+pub struct Repointed {
+    /// The file, as its citations name it.
+    pub citing: String,
+    pub plan: Planned,
+}
+
+/// The files outside `graph` that cite the document at `from` by its path, each
+/// repointed to `to`: a move changes where the document stands and not which
+/// one is meant. A path written from the citing file's directory stays written
+/// so. An id is left alone, since the document keeps it or no longer has it.
+///
+/// Left out, and so left standing, is a file whose text cannot be given back
+/// byte for byte or that lies outside the project, `nodex.toml`, by which the
+/// move is judged, and every file where `to` holds a character `from` did not
+/// and a string or a link may have to escape.
+pub fn repoint(root: &Path, graph: &Graph, from: &str, to: &str) -> Result<Vec<Repointed>> {
+    let moved = Name::Path(from.to_string());
+    let citing: HashSet<&str> = (graph.citations().sites.iter())
+        .filter(|site| site.name == moved)
+        .map(|site| site.path.as_str())
+        .collect();
+    let plain = |c: char| c.is_alphanumeric() || "/._-".contains(c);
+    if citing.is_empty() || !to.chars().all(|c| plain(c) || from.contains(c)) {
+        return Ok(Vec::new());
+    }
+    let finder = Finder::new(Names::of_graph(graph))?;
+    let real_root = std::fs::canonicalize(root).map_err(|source| Error::Io {
+        path: root.to_path_buf(),
+        source,
+    })?;
+    let mut repointed = Vec::new();
+    for CitingFile { path, file } in &graph.citations().files {
+        let path = crate::path_guard::forward_string(path);
+        if !citing.contains(path.as_str()) {
+            continue;
+        }
+        let Ok(inside) = file.strip_prefix(&real_root) else {
+            continue;
+        };
+        let read = std::fs::read(file).map(String::from_utf8);
+        let (false, Ok(Ok(text))) = (inside == Path::new(crate::CONFIG_FILE), read) else {
+            continue;
+        };
+        let directory = Path::new(&path).parent().unwrap_or(Path::new(""));
+        let mut content = text.clone();
+        for Standing { at, name } in finder.standing_in(&path, &text).into_iter().rev() {
+            if name == moved {
+                let written = respelled(&text[at.clone()], directory, to);
+                content.replace_range(at, &written);
+            }
+        }
+        if content != text {
+            repointed.push(Repointed {
+                citing: path,
+                plan: Planned::replacing(
+                    inside.to_path_buf(),
+                    content,
+                    crate::hash::sha256_hex(&text),
+                ),
+            });
+        }
+    }
+    Ok(repointed)
+}
+
+/// `to`, written the way `written` writes a path in a file in `directory`.
+fn respelled(written: &str, directory: &Path, to: &str) -> String {
+    let path = if written.starts_with("./") || written.starts_with("../") {
+        let relative = crate::reference_rewrite::relative_from(directory, Path::new(to));
+        match relative.starts_with("../") {
+            true => relative,
+            false => format!("./{relative}"),
+        }
+    } else {
+        to.to_string()
+    };
+    match written.contains("%20") {
+        true => path.replace(' ', "%20"),
+        false => path,
+    }
+}
+
+/// Where `documents`, each a path and the text a move leaves there, still write
+/// the path `from` the moved document had: in words no link and no
+/// `[[parser.link_patterns]]` makes a reference, which a move can name and not
+/// rewrite, since a record keeps the path of its day.
+pub fn left_in_documents(
+    graph: &Graph,
+    from: &str,
+    documents: impl IntoIterator<Item = (String, String)>,
+) -> Result<Vec<Citation>> {
+    let finder = Finder::new(Names::of_graph(graph))?;
+    Ok((documents.into_iter())
+        .flat_map(|(path, text)| finder.cited_in(&path, &text))
+        .filter(|citation| matches!(&citation.name, Name::Path(path) if path == from))
+        .collect())
+}
+
+/// Each citation a rename or a retarget left as it was, by file, with the
+/// lines to edit.
 pub fn left_standing<'a>(citations: impl IntoIterator<Item = &'a Citation>) -> Vec<String> {
     let mut files: BTreeMap<(&str, &str), Vec<String>> = BTreeMap::new();
     for citation in citations {
@@ -613,8 +726,7 @@ pub fn left_standing<'a>(citations: impl IntoIterator<Item = &'a Citation>) -> V
         .into_iter()
         .map(|((path, cites), lines)| {
             format!(
-                "{path} is not a document, so {cites:?} was left standing there at line {}: \
-                 edit it by hand",
+                "{path} still cites {cites:?} at line {}: edit it by hand",
                 lines.join(", ")
             )
         })

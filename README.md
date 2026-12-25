@@ -214,7 +214,7 @@ flowchart LR
 | `nodex history [<id>]` | List deleted documents, or read one as it last stood |
 | **Change documents** | |
 | `nodex scaffold` | Create a document with valid frontmatter |
-| `nodex rename <old> <new>` | Move a file and fix the links to it |
+| `nodex rename <old> <new>` | Move a file and fix the links to it, in code too |
 | `nodex retarget <old> <new>` | Point references at another document; `--supersede` also retires the old one |
 | `nodex lifecycle supersede <id>` | Mark it replaced, `--to` its successor |
 | `nodex lifecycle set <id>` | Change its `--status` |
@@ -369,7 +369,7 @@ stateDiagram-v2
 | Section | Decides |
 |---|---|
 | `[scope]` | Which files are documents |
-| `[citations]` | Which other files (code, agent instructions) cite documents |
+| `[citations]` | Which other files (code, agent instructions) cite documents, and follow one that moves |
 | `[kinds]` `[statuses]` | Allowed values, and how a status may move |
 | `[identity]` `[scaffold.paths]` | The kind and id a path gives; where new documents go |
 | `[parser]` | Extra relations, link patterns, wikilinks |

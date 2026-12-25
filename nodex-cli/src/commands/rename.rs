@@ -350,6 +350,8 @@ pub fn run(
         today,
     )
     .context("the immutability locks could not be evaluated")?;
+    let held_back: BTreeSet<std::path::PathBuf> =
+        (narrowing.held.iter().map(|held| held.rel_path.clone())).collect();
     for held in narrowing.held {
         let shown = nodex_core::path_guard::forward_string(&held.rel_path);
         let inbound = matches!(kinds[&held.rel_path], PlanKind::Inbound);
@@ -371,12 +373,21 @@ pub fn run(
             ),
         });
     }
-    let writable = narrowing.writable;
+    let mut writable = narrowing.writable;
+
+    // No lock holds a file that is no document, so what cites the moved one by
+    // its path is repointed beside the narrowed batch.
+    let repointed = match source_tracked {
+        true => nodex_core::citations::repoint(root, &before.graph, old_path, new_path)?,
+        false => Vec::new(),
+    };
+    let cited_anew: BTreeSet<String> = repointed.iter().map(|r| r.citing.clone()).collect();
 
     // The project this rename really produces — the move, plus exactly the
     // rewrites that will land. A reference the seam could not repoint is in
     // it as the stale reference it will be, so the gate answers for the
     // rename as performed rather than as intended.
+    writable.extend(repointed.into_iter().map(|repointed| repointed.plan));
     let mut final_proposal = move_overlay.clone();
     for plan in &writable {
         overlay_with(&mut final_proposal, plan);
@@ -396,6 +407,23 @@ pub fn run(
     }
 
     let destination_plan = writable.iter().find(|plan| plan.rel_path == new_rel);
+    // A document a lock held back has said so already.
+    let left_in_documents = nodex_core::citations::left_in_documents(
+        &before.graph,
+        old_path,
+        (before.graph.citations().documents.iter()).filter_map(|path| {
+            let stands = if path == old_rel { new_rel } else { path };
+            if held_back.contains(stands) {
+                return None;
+            }
+            let text = match writable.iter().find(|plan| plan.rel_path == stands) {
+                Some(plan) => plan.content.clone(),
+                None if stands == new_rel => destination.clone()?,
+                None => std::fs::read_to_string(root.join(path)).ok()?,
+            };
+            Some((nodex_core::path_guard::forward_string(stands), text))
+        }),
+    )?;
     let mut stability = moved.as_ref().map_or(IdStability::Unchanged, |document| {
         document.stability.clone()
     });
@@ -500,7 +528,11 @@ pub fn run(
                 .graph
                 .citations_of(&document.id)
                 .into_iter()
-                .filter(|citation| id_changed || citation.by_path()),
+                .filter(|citation| match citation.by_path() {
+                    true => !cited_anew.contains(&citation.path),
+                    false => id_changed,
+                })
+                .chain(&left_in_documents),
         ));
     }
     let completion = nodex_core::WriteCompletion::of(!args.dry_run, !skipped.is_empty());
