@@ -811,14 +811,6 @@ exit: 0
         "schema": "export.rules"
       },
       {
-        "flags": [
-          {
-            "long": "inline-refs",
-            "repeatable": false,
-            "required": false,
-            "takes_value": false
-          }
-        ],
         "path": [
           "export",
           "envelope-schema"

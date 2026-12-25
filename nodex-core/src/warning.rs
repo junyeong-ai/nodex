@@ -202,6 +202,7 @@ pub enum WarningDetails {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 pub enum RankingExclusion {
     TargetWithoutSignals,
 }

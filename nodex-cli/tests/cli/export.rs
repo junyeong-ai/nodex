@@ -1,6 +1,6 @@
 //! `export` manifests.
 
-use crate::support::{init_project, nodex, run_envelope, run_json, scratch};
+use crate::support::{init_project, nodex, run_json, scratch};
 use serde_json::Value;
 use std::fs;
 
@@ -229,18 +229,5 @@ fn export_diagnostics_emits_code_vocabularies_without_a_project() {
     assert!(
         warn_codes.contains(&"gate_suppression") && warn_codes.contains(&"binary_compat"),
         "{warn_codes:?}"
-    );
-}
-
-#[test]
-fn export_envelope_schema_inline_refs_is_self_contained() {
-    let tmp = scratch();
-    let envelope =
-        run_envelope(nodex(tmp.path()).args(["export", "envelope-schema", "--inline-refs"]));
-    let raw = serde_json::to_string(&envelope["data"]["per_command"]).unwrap();
-    assert!(!raw.contains("\"$ref\""), "inlined form must carry no $ref");
-    assert!(
-        !raw.contains("\"$defs\""),
-        "inlined form must carry no $defs"
     );
 }

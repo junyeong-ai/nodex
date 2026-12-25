@@ -17,14 +17,7 @@ pub enum ExportCommand {
     /// Emit the active-rules manifest (built-in + config-driven rules)
     Rules,
     /// Emit the JSON Schema of every CLI envelope shape (for codegen)
-    EnvelopeSchema {
-        /// Emit each per-command schema fully self-contained: every
-        /// `#/$defs/...` reference resolved in place, for `$ref`-naive
-        /// generators. The default `$defs`-bundled form is the right
-        /// input for named-model codegen.
-        #[arg(long)]
-        inline_refs: bool,
-    },
+    EnvelopeSchema,
     /// Emit the resolved document-locating surface (scope, output, parser, identity, initial status)
     Config,
     /// Emit the authoritative CLI invocation grammar (leaf paths, positionals, flags, payload-schema keys)
@@ -40,8 +33,8 @@ pub fn run(root: &Path, cmd: ExportCommand, pretty: bool) -> Result<()> {
     // project), so they skip the `load_project` round-trip the
     // config-derived manifests need.
     match cmd {
-        ExportCommand::EnvelopeSchema { inline_refs } => {
-            let manifest = nodex_core::export::export_envelope_schema(inline_refs)?;
+        ExportCommand::EnvelopeSchema => {
+            let manifest = nodex_core::export::export_envelope_schema();
             print_json(&Envelope::success(manifest), pretty);
         }
         ExportCommand::Commands => {

@@ -18,7 +18,6 @@ use crate::config::{
     BUILTIN_FRONTMATTER_FIELDS, Config, FieldType, IdRule, KindRule, OutputConfig, ParserConfig,
     ScopeConfig,
 };
-use crate::error::{Error, Result};
 use crate::rules::Severity;
 
 /// JSON Schema (draft 2020-12) for the project's frontmatter, composed
@@ -729,134 +728,13 @@ pub struct EnvelopeSchemaManifest {
 /// I/O, no `Config` dependency (envelope shape is fixed by the
 /// project, not the project's content).
 ///
-/// Two emission forms of one canonical model: with `inline_refs`
-/// `false`, each per-command entry bundles its nested types under a
-/// per-entry `$defs` (the names drive named-model codegen in
-/// spec-following toolchains); with `true`, every entry is fully
-/// self-contained — `inline_schema_refs` resolves each `#/$defs/...`
-/// reference in place, fail-closed, for `$ref`-naive generators.
-pub fn export_envelope_schema(inline_refs: bool) -> Result<EnvelopeSchemaManifest> {
-    let mut per_command = per_command_schemas();
-    if inline_refs {
-        for (_, schema) in per_command.iter_mut() {
-            *schema = inline_schema_refs(schema)?;
-        }
-    }
-    Ok(EnvelopeSchemaManifest {
+/// Each per-command entry bundles its nested types under its own `$defs`,
+/// whose names drive named-model codegen.
+pub fn export_envelope_schema() -> EnvelopeSchemaManifest {
+    EnvelopeSchemaManifest {
         version: env!("CARGO_PKG_VERSION").to_string(),
         envelope: envelope_shape(),
-        per_command,
-    })
-}
-
-/// Resolve every `#/$defs/...` reference of one per-command entry in
-/// place, producing a self-contained schema with no `$ref` / `$defs`
-/// anywhere. Fail-closed and exact:
-///
-/// - an unresolvable reference (external URI, pointer outside the
-///   entry's `$defs`, missing definition) is [`Error::Internal`] — never
-///   truncation or silent retention;
-/// - a definition ring is detected by the active reference path (no
-///   depth cap) and is [`Error::Internal`] naming the ring.
-///
-/// Each is a defect in the shipped types rather than in any request: the
-/// schemas are derived from them, so every one is the same for every caller.
-///
-/// Keywords beside a `$ref` apply conjunctively in draft 2020-12, so
-/// they are preserved around the inlined target via `allOf`. The walk
-/// treats every `$ref` / `$defs` key as the JSON Schema keyword: the
-/// per-command schemas are derived from the shipped Rust types via
-/// schemars, whose serialised field names never collide with
-/// `$`-prefixed keywords.
-fn inline_schema_refs(entry: &Value) -> Result<Value> {
-    let defs: Map<String, Value> = entry
-        .get("$defs")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let mut active: Vec<String> = Vec::new();
-    inline_value(entry, &defs, &mut active)
-}
-
-fn inline_value(
-    value: &Value,
-    defs: &Map<String, Value>,
-    active: &mut Vec<String>,
-) -> Result<Value> {
-    match value {
-        Value::Object(obj) => {
-            if let Some(reference) = obj.get("$ref") {
-                let Some(name) = reference.as_str().and_then(|r| r.strip_prefix("#/$defs/")) else {
-                    return Err(Error::Internal(format!(
-                        "envelope-schema: unresolvable $ref {reference} — only \
-                         `#/$defs/<name>` references are inlineable"
-                    )));
-                };
-                let Some(target) = defs.get(name) else {
-                    return Err(Error::Internal(format!(
-                        "envelope-schema: unresolvable $ref \"#/$defs/{name}\" — \
-                         no such definition in the entry's $defs"
-                    )));
-                };
-                if active.iter().any(|n| n == name) {
-                    let mut chain = active.clone();
-                    chain.push(name.to_string());
-                    return Err(Error::Internal(format!(
-                        "envelope-schema: definitions form a ring {} that cannot be inlined",
-                        chain.join(" → ")
-                    )));
-                }
-                active.push(name.to_string());
-                let resolved = inline_value(target, defs, active)?;
-                active.pop();
-
-                let siblings: Vec<(&String, &Value)> =
-                    obj.iter().filter(|(k, _)| k.as_str() != "$ref").collect();
-                if siblings.is_empty() {
-                    return Ok(resolved);
-                }
-                let mut merged = Map::new();
-                for (key, sibling) in siblings {
-                    merged.insert(key.clone(), inline_value(sibling, defs, active)?);
-                }
-                // The resolved target joins the conjunction. When the
-                // node already carries an `allOf` sibling, the target
-                // joins *that* array — overwriting or dropping either
-                // side would silently discard validation constraints,
-                // and a non-array `allOf` is malformed input the
-                // inliner refuses rather than papers over.
-                match merged.get_mut("allOf") {
-                    None => {
-                        merged.insert("allOf".into(), Value::Array(vec![resolved]));
-                    }
-                    Some(Value::Array(branches)) => branches.insert(0, resolved),
-                    Some(other) => {
-                        return Err(Error::Internal(format!(
-                            "envelope-schema: `allOf` beside $ref \"#/$defs/{name}\" is not \
-                             an array (got {other}) — the schema is malformed"
-                        )));
-                    }
-                }
-                return Ok(Value::Object(merged));
-            }
-            let mut out = Map::new();
-            for (key, nested) in obj {
-                // Definitions are inlined at their use sites; the
-                // hoisted map itself does not survive.
-                if key == "$defs" {
-                    continue;
-                }
-                out.insert(key.clone(), inline_value(nested, defs, active)?);
-            }
-            Ok(Value::Object(out))
-        }
-        Value::Array(items) => Ok(Value::Array(
-            items
-                .iter()
-                .map(|item| inline_value(item, defs, active))
-                .collect::<Result<Vec<_>>>()?,
-        )),
-        scalar => Ok(scalar.clone()),
+        per_command: per_command_schemas(),
     }
 }
 
@@ -1596,7 +1474,7 @@ fn envelope_shape() -> Value {
                                 // string.
                                 "code": { "type": "string", "enum": warning_code_strings() },
                                 "message": { "type": "string" },
-                                "details": inline_schema_refs(&schema_of::<crate::warning::WarningDetails>()).expect("warning details schema references resolve")
+                                "details": schema_of::<crate::warning::WarningDetails>()
                             },
                             "additionalProperties": false
                         }
@@ -1742,10 +1620,8 @@ fn schema_of<T: schemars::JsonSchema>() -> Value {
 /// the two shapes must stay in lockstep or a capped response fails
 /// schema validation). Built via `schema_for!` over a generic helper
 /// so `$defs` for nested types (e.g. `UnresolvedEdge` inside
-/// `IssueReport`) propagate to the outer schema root — the default
-/// emission form, whose `$defs` names drive named-model codegen;
-/// `export_envelope_schema(true)` re-emits the same model with every
-/// reference inlined for `$ref`-naive generators.
+/// `IssueReport`) propagate to the outer schema root, where their names
+/// drive named-model codegen.
 fn items_envelope<T: schemars::JsonSchema>() -> Value {
     #[derive(serde::Serialize, schemars::JsonSchema)]
     #[allow(dead_code)] // serde never runs here — schema_for is type-driven
@@ -2410,21 +2286,15 @@ mod tests {
 
     // ─── export_envelope_schema ────────────────────────────────────────
 
-    /// The default ($defs-bundled) emission form — infallible by
-    /// construction, since no reference inlining runs.
-    fn envelope_manifest() -> EnvelopeSchemaManifest {
-        export_envelope_schema(false).expect("the default emission form performs no inlining")
-    }
-
     #[test]
     fn envelope_schema_carries_binary_version() {
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         assert_eq!(m.version, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]
     fn envelope_schema_includes_success_and_error_branches() {
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         // Generic envelope is a oneOf of {ok:true,data,...} and
         // {ok:false,error,...}. Two branches must exist regardless of
         // which command's data shape sits inside.
@@ -2434,7 +2304,7 @@ mod tests {
 
     #[test]
     fn envelope_schema_per_command_covers_lifecycle_actions() {
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         for action in ["review", "set", "supersede"] {
             let key = format!("lifecycle.{action}");
             assert!(
@@ -2446,7 +2316,7 @@ mod tests {
 
     #[test]
     fn envelope_schema_per_command_covers_export_subcommands() {
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         for name in [
             "export.schema",
             "export.enums",
@@ -2575,7 +2445,7 @@ mod tests {
         // entry must compile cleanly under a real validator. Regression
         // gate: if a future response type emits an invalid schema
         // shape (mis-spelt keyword, malformed oneOf), this test fires.
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         for (name, schema) in &m.per_command {
             let _ = jsonschema::draft202012::new(schema)
                 .unwrap_or_else(|e| panic!("schema for {name:?} is not valid draft 2020-12: {e}"));
@@ -2612,7 +2482,7 @@ mod tests {
             IdStability, InitResult, LifecycleResult, MigrateResult, MigrationChange, RenameResult,
             ReportResult,
         };
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
 
         let cases: Vec<(&str, serde_json::Value)> = vec![
             (
@@ -2701,7 +2571,7 @@ mod tests {
         // schema must accept exactly this real payload.
         let mut plain = cfg();
         plain.schema.overrides.clear(); // override-free → per_kind omitted
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         let cases: Vec<(&str, serde_json::Value)> = vec![
             (
                 "export.enums",
@@ -2750,7 +2620,7 @@ mod tests {
         // whose items omit the dropped fields. A desync here means a
         // typed-codegen client rejects a real response.
         use crate::query::{NODE_REF_FIELDS, NodeListingEntry, NodeRef, NodeRefProjection};
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         let schema = m.per_command.get("query.nodes").expect("query.nodes entry");
         let validator =
             jsonschema::draft202012::new(schema).expect("query.nodes schema must compile");
@@ -2846,7 +2716,7 @@ mod tests {
         // future hand-rolled regression in `commands/build.rs` is
         // caught here.
         use crate::command_result::BuildResult;
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         let schema = m.per_command.get("build").expect("build entry");
         let validator = jsonschema::draft202012::new(schema).expect("build schema must compile");
         let instance = serde_json::to_value(BuildResult {
@@ -2888,7 +2758,7 @@ mod tests {
         // hand-rolled regression in `commands/check.rs` is caught
         // here before reaching consumers.
         use crate::command_result::CheckResult;
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         let schema = m.per_command.get("check").expect("check entry");
         let validator = jsonschema::draft202012::new(schema).expect("check schema must compile");
         let instance = serde_json::to_value(CheckResult {
@@ -2917,7 +2787,7 @@ mod tests {
         // through serde, must validate against the schema the
         // envelope-schema manifest emits for `query.issues`. This is
         // the load-bearing promise for downstream codegen.
-        let m = envelope_manifest();
+        let m = export_envelope_schema();
         let schema = m
             .per_command
             .get("query.issues")
@@ -2977,112 +2847,13 @@ mod tests {
         assert_eq!(export_config(&c).initial_status, "superseded");
     }
 
-    // ─── inline_schema_refs ────────────────────────────────────────────
-
-    fn assert_no_refs(value: &Value, context: &str) {
-        match value {
-            Value::Object(map) => {
-                for (key, nested) in map {
-                    assert!(
-                        key != "$ref" && key != "$defs",
-                        "{context} still carries `{key}`: {nested}"
-                    );
-                    assert_no_refs(nested, context);
-                }
-            }
-            Value::Array(items) => items.iter().for_each(|item| assert_no_refs(item, context)),
-            _ => {}
-        }
-    }
-
+    /// The envelope is written by hand around a derived schema, whose `$defs`
+    /// would sit where no `#/$defs/…` pointer reaches.
     #[test]
-    fn inlined_envelope_schema_entries_are_self_contained() {
-        // The `--inline-refs` promise: every per_command entry and the
-        // envelope carry no `$ref` / `$defs` at any depth AND still
-        // compile under a real draft 2020-12 validator.
-        let m = export_envelope_schema(true).expect("shipped types inline cleanly");
-        for (name, schema) in &m.per_command {
-            assert_no_refs(schema, name);
-            let _ = jsonschema::draft202012::new(schema).unwrap_or_else(|e| {
-                panic!("inlined schema for {name:?} is not valid draft 2020-12: {e}")
-            });
-        }
-        assert_no_refs(&m.envelope, "envelope");
-        let _ = jsonschema::draft202012::new(&m.envelope)
-            .expect("inlined envelope schema must validate as draft 2020-12");
-    }
-
-    #[test]
-    fn inlined_and_default_forms_validate_identical_instances() {
-        // Two emission forms of ONE canonical model: a real instance a
-        // command emits must validate identically under both.
-        let issue_instance = serde_json::json!({
-            "orphans": [],
-            "stale": [],
-            "unresolved_edges": [],
-            "violations": [],
-            "skipped_rules": [],
-            "rule_coverage": [],
-            "summary": { "total": 0, "by_category": {} }
-        });
-        for inline in [false, true] {
-            let m = export_envelope_schema(inline).expect("emission succeeds");
-            let schema = m
-                .per_command
-                .get("query.issues")
-                .expect("query.issues entry");
-            let validator = jsonschema::draft202012::new(schema)
-                .unwrap_or_else(|e| panic!("query.issues (inline={inline}) must compile: {e}"));
-            assert!(
-                validator.is_valid(&issue_instance),
-                "query.issues (inline={inline}) rejected a real instance: {:?}",
-                validator
-                    .iter_errors(&issue_instance)
-                    .map(|e| e.to_string())
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
-
-    #[test]
-    fn inline_schema_refs_fails_closed_on_cycle() {
-        // A definition ring is refused with a typed error naming the
-        // ring — never truncated, never silently retained.
-        let entry = serde_json::json!({
-            "type": "object",
-            "properties": { "a": { "$ref": "#/$defs/A" } },
-            "$defs": {
-                "A": { "properties": { "b": { "$ref": "#/$defs/B" } } },
-                "B": { "$ref": "#/$defs/A" }
-            }
-        });
-        let err = inline_schema_refs(&entry).unwrap_err();
-        assert!(
-            matches!(&err, Error::Internal(msg) if msg.contains("A → B → A")),
-            "the error names the ring: {err:?}"
-        );
-    }
-
-    #[test]
-    fn inline_schema_refs_fails_closed_on_unresolvable_ref() {
-        let missing = serde_json::json!({
-            "properties": { "a": { "$ref": "#/$defs/Ghost" } },
-            "$defs": {}
-        });
-        let err = inline_schema_refs(&missing).unwrap_err();
-        assert!(
-            matches!(&err, Error::Internal(msg) if msg.contains("unresolvable")),
-            "missing definition must refuse: {err:?}"
-        );
-
-        let external = serde_json::json!({
-            "properties": { "a": { "$ref": "https://example.com/schema.json" } }
-        });
-        let err = inline_schema_refs(&external).unwrap_err();
-        assert!(
-            matches!(&err, Error::Internal(msg) if msg.contains("unresolvable")),
-            "non-$defs reference must refuse: {err:?}"
-        );
+    fn the_envelope_schema_refers_to_nothing_outside_itself() {
+        let envelope = export_envelope_schema().envelope;
+        assert!(!envelope.to_string().contains("\"$ref\""), "{envelope}");
+        jsonschema::draft202012::new(&envelope).expect("a draft 2020-12 schema");
     }
 
     // ─── compute_envelope_schema_diff ──────────────────────────────────
@@ -3604,55 +3375,5 @@ mod tests {
                 "{head}"
             );
         }
-    }
-
-    #[test]
-    fn inline_value_merges_ref_target_into_sibling_all_of() {
-        // A `$ref` node that also carries an `allOf` sibling keeps every
-        // constraint: the resolved target joins the existing conjunction
-        // alongside the authored branches and the other siblings.
-        let entry = serde_json::json!({
-            "properties": {
-                "a": {
-                    "$ref": "#/$defs/A",
-                    "allOf": [ { "minLength": 1 } ],
-                    "description": "doc"
-                }
-            },
-            "$defs": { "A": { "type": "string" } }
-        });
-        let inlined = inline_schema_refs(&entry).expect("inlines");
-        let merged = inlined
-            .pointer("/properties/a/allOf")
-            .and_then(Value::as_array)
-            .expect("allOf survives as an array");
-        assert_eq!(merged.len(), 2, "target + authored branch: {merged:?}");
-        assert!(
-            merged.contains(&serde_json::json!({ "type": "string" })),
-            "the resolved target is in the conjunction: {merged:?}"
-        );
-        assert!(
-            merged.contains(&serde_json::json!({ "minLength": 1 })),
-            "the authored branch is preserved: {merged:?}"
-        );
-        assert_eq!(
-            inlined.pointer("/properties/a/description"),
-            Some(&serde_json::json!("doc")),
-            "other siblings survive: {inlined}"
-        );
-
-        // A non-array `allOf` sibling is malformed input — refused, never
-        // silently replaced.
-        let malformed = serde_json::json!({
-            "properties": {
-                "a": { "$ref": "#/$defs/A", "allOf": { "minLength": 1 } }
-            },
-            "$defs": { "A": { "type": "string" } }
-        });
-        let err = inline_schema_refs(&malformed).unwrap_err();
-        assert!(
-            matches!(&err, Error::Internal(msg) if msg.contains("allOf")),
-            "non-array allOf must refuse: {err:?}"
-        );
     }
 }

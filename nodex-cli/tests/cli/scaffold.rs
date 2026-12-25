@@ -453,7 +453,7 @@ fn scaffold_returns_comparison_candidates_without_a_replacement_warning() {
         "--dry-run",
     ]));
     assert!(overwrite["data"].get("candidates").is_none());
-    let manifest = nodex_core::export::export_envelope_schema(false).unwrap();
+    let manifest = nodex_core::export::export_envelope_schema();
     let schema = &manifest.per_command["scaffold"];
     let validator = jsonschema::draft202012::new(schema).unwrap();
     for result in [envelope, overwrite] {

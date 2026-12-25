@@ -647,8 +647,7 @@ mod tests {
             .iter()
             .map(|entry| entry.schema.clone())
             .collect();
-        let envelope = nodex_core::export_envelope_schema(false)
-            .expect("the default emission form performs no inlining");
+        let envelope = nodex_core::export_envelope_schema();
         let registered: BTreeSet<String> = envelope.per_command.keys().cloned().collect();
         assert_eq!(
             declared, registered,
