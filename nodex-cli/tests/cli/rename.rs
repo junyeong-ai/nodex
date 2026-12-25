@@ -266,7 +266,7 @@ fn rename_repoints_the_covers_that_named_the_moved_document() {
         root,
         "docs/plan.md",
         "---\nid: generic-plan\ntitle: P\nkind: generic\nstatus: active\n\
-         covers:\n  - docs/req.md\n  - src/a.rs\n---\n# P\n",
+         covers:\n  - docs/req.md\n  - src/a.rs # why\n---\n# P\n",
     );
     write_doc(root, "src/a.rs", "// a\n");
     nodex(root).arg("build").assert().success();
@@ -275,7 +275,7 @@ fn rename_repoints_the_covers_that_named_the_moved_document() {
     assert_eq!(
         fs::read_to_string(root.join("docs/plan.md")).unwrap(),
         "---\nid: generic-plan\ntitle: P\nkind: generic\nstatus: active\n\
-         covers:\n  - \"docs/moved/req.md\"\n  - \"src/a.rs\"\n---\n# P\n"
+         covers:\n  - \"docs/moved/req.md\"\n  - src/a.rs # why\n---\n# P\n"
     );
     let check = run_json(nodex(root).arg("check"));
     assert_eq!(check["violations"], serde_json::json!([]), "{check}");

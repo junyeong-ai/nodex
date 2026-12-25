@@ -3,6 +3,7 @@
 //! Frontmatter relations and parsed body references, including Markdown paths,
 //! are rewritten through the resolver. Prose mentions are outside this surface.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::config::{ParserConfig, RetargetPolicy};
@@ -167,7 +168,7 @@ pub fn retarget_document(
         })
         .map(|(field, _)| field.to_string())
         .collect();
-    let relation_edits: Vec<(&str, Vec<String>)> = relation_fields(parser)
+    let relation_edits: Vec<_> = relation_fields(parser)
         .filter(|(_, policy)| *policy == RetargetPolicy::Repoint)
         .filter_map(|(field, _)| {
             let values = node.relation_values(field).unwrap_or_default();
@@ -207,8 +208,7 @@ pub fn retarget_document(
     let yaml = yaml.expect("node with relation frontmatter has a frontmatter block");
     let mut editor = FrontmatterEditor::parse(yaml, &node.path)?;
     for (field, values) in &relation_edits {
-        let refs: Vec<&str> = values.iter().map(String::as_str).collect();
-        editor.set_list(field, &refs);
+        editor.edit_list(field, values);
     }
     if retarget_superseded_by {
         editor.set("superseded_by", new_id);
@@ -232,29 +232,27 @@ fn relation_fields(parser: &ParserConfig) -> impl Iterator<Item = (&str, Retarge
         )
 }
 
-/// `values` with every `old_id` replaced by `new_id`, dropping any
-/// duplicate the replacement introduces (the successor may already be
-/// referenced alongside the predecessor).
-fn replace_dedup(values: &[String], old_id: &str, new_id: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::with_capacity(values.len());
-    for value in values {
-        let mapped = if value == old_id {
-            new_id
-        } else {
-            value.as_str()
-        };
-        if !out.iter().any(|existing| existing == mapped) {
-            out.push(mapped.to_string());
-        }
-    }
-    out
+/// Each of `values` with what it becomes: `new_id` for `old_id`, and nothing for
+/// a duplicate, since the successor may already be referenced alongside the
+/// predecessor.
+fn replace_dedup<'a>(
+    values: &'a [String],
+    old_id: &str,
+    new_id: &'a str,
+) -> Vec<(&'a str, Option<&'a str>)> {
+    let mut seen = BTreeSet::new();
+    (values.iter().map(String::as_str))
+        .map(|held| {
+            let becomes = if held == old_id { new_id } else { held };
+            (held, seen.insert(becomes).then_some(becomes))
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::builder::resolver::Bindings;
-    use std::collections::BTreeSet;
 
     /// The world a scope makes, each document's id being its own path.
     fn bound_of(paths: &BTreeSet<String>) -> Bindings {

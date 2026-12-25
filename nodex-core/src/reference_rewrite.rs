@@ -183,10 +183,10 @@ fn move_covers(
         return Ok(rewritten);
     }
     let mut editor = crate::parser::editor::FrontmatterEditor::of_block(yaml)?;
-    editor.set_list(
-        "covers",
-        &written.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
+    let items: Vec<(&str, Option<&str>)> = (values.iter().zip(&written))
+        .map(|(held, written)| (held.as_str(), Some(written.as_str())))
+        .collect();
+    editor.edit_list("covers", &items);
     rewritten.content = Some(format!("---\n{}---\n{body}", editor.render()));
     Ok(rewritten)
 }
@@ -2377,7 +2377,7 @@ mod tests {
         assert_eq!(
             moved.content.as_deref(),
             Some(
-                "---\nid: plan\ncovers:\n  - \"notes/req.md\"\n  - \"src/a.rs\"\ntags: [x]\n---\n# Plan\n"
+                "---\nid: plan\ncovers:\n  - \"notes/req.md\"\n  - src/a.rs\ntags: [x]\n---\n# Plan\n"
             ),
             "the code path is left as a body link to one is"
         );

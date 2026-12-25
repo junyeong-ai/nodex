@@ -340,11 +340,8 @@ fn retarget_counts_every_body_form_the_successor_keeps() {
 
 #[test]
 fn retarget_rewrites_a_list_interrupted_by_a_column0_comment() {
-    // A column-0 comment between `related` items is interior trivia of
-    // the block: the rewrite replaces the block whole, so a file the
-    // envelope reports as references_updated carries zero stale
-    // predecessor ids — never a stale `- old` line re-attached to the
-    // new list behind the comment.
+    // The comment ends no list: the item behind it is repointed too, and the
+    // comment, which is prose, stays as it was written.
     let tmp = scratch();
     fs::write(
         tmp.path().join("nodex.toml"),
@@ -380,14 +377,9 @@ fn retarget_rewrites_a_list_interrupted_by_a_column0_comment() {
             .unwrap_or(false),
         "the comment-interrupted relation list must be rewritten: {data}"
     );
-    let content = fs::read_to_string(tmp.path().join("b.md")).unwrap();
-    assert!(
-        !content.contains("stale-adr"),
-        "zero stale predecessor ids may remain, including behind the comment: {content}"
-    );
-    assert!(
-        content.contains("fresh-adr"),
-        "successor id written: {content}"
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("b.md")).unwrap(),
+        "---\nid: b\ntitle: B\nkind: generic\nstatus: active\nrelated:\n  - keep-adr\n# stale-adr pending replacement\n  - \"fresh-adr\"\n---\n# B\n"
     );
     nodex(tmp.path()).arg("check").assert().success();
 }

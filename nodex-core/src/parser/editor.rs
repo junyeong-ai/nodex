@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::Path;
 
 use crate::error::{Error, ParseError, Result};
@@ -140,6 +141,50 @@ impl FrontmatterEditor {
                 .collect()
         };
         self.set_block(key, &block);
+    }
+
+    /// Rewrite the list under `key`, given each value it holds and what that
+    /// value becomes, `None` dropping it. In a block list with an item to a
+    /// line only the lines of those values change, and a comment beside one
+    /// stays; any other list is written anew by [`Self::set_list`].
+    pub fn edit_list(&mut self, key: &str, items: &[(&str, Option<&str>)]) {
+        let kept: Vec<&str> = items.iter().filter_map(|(_, becomes)| *becomes).collect();
+        let spelled = self.item_lines(key, items.iter().map(|(held, _)| *held));
+        let Some(spelled) = spelled.filter(|_| !kept.is_empty()) else {
+            return self.set_list(key, &kept);
+        };
+        for ((line, scalar), (held, becomes)) in spelled.into_iter().zip(items).rev() {
+            match becomes {
+                Some(value) if value == held => {}
+                Some(value) => self.lines[line].replace_range(scalar, &yaml_text::quote(value)),
+                None => {
+                    self.lines.remove(line);
+                }
+            }
+        }
+        self.rebuild_key_index();
+    }
+
+    /// The line each of `values` stands on and where on it, or `None` when the
+    /// block under `key` is not a list spelling exactly these, one to a line.
+    fn item_lines<'a>(
+        &self,
+        key: &str,
+        mut values: impl Iterator<Item = &'a str>,
+    ) -> Option<Vec<(usize, Range<usize>)>> {
+        let &start = self.key_index.get(key)?;
+        let mut spelled = Vec::new();
+        let block = start + 1..self.find_block_end(start);
+        for (at, line) in block.clone().zip(&self.lines[block]) {
+            if is_collection_member(line) {
+                let (scalar, value) = yaml_text::parse_list_item(line)?;
+                if values.next()? != value {
+                    return None;
+                }
+                spelled.push((at, scalar));
+            }
+        }
+        values.next().is_none().then_some(spelled)
     }
 
     /// Every top-level key the block declares, in the order the document
@@ -563,6 +608,30 @@ mod tests {
         assert_eq!(e.scalar("id"), Scalar::NonScalar);
         let e = editor("id: # only comment\nnext: 1\n");
         assert_eq!(e.scalar("id"), Scalar::Value("".into()));
+    }
+
+    #[test]
+    fn edit_list_changes_only_the_lines_of_the_values_that_change() {
+        let block = "covers:\n  # the entry point\n  - src/a.rs   # why\n\n  - 'it''s.md' # b\n  - \"q\\\"d.md\"#c\n  - gone.md\ntags: [x]\n";
+        let mut e = editor(block);
+        e.edit_list(
+            "covers",
+            &[
+                ("src/a.rs", Some("src/a.rs")),
+                ("it's.md", Some("its.md")),
+                ("q\"d.md", Some("d.md")),
+                ("gone.md", None),
+            ],
+        );
+        assert_eq!(
+            e.render(),
+            "covers:\n  # the entry point\n  - src/a.rs   # why\n\n  - \"its.md\" # b\n  - \"d.md\"#c\ntags: [x]\n"
+        );
+
+        // An item on more than its own line leaves no line to edit alone.
+        let mut folded = editor("covers:\n  - a b\n    c\n  - d\n");
+        folded.edit_list("covers", &[("a b c", Some("a b c")), ("d", Some("e"))]);
+        assert_eq!(folded.render(), "covers:\n  - \"a b c\"\n  - \"e\"\n");
     }
 
     #[test]

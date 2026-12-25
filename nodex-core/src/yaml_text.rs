@@ -38,6 +38,7 @@
 //! whitespace class, a control, and multibyte input.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 /// Emit a YAML scalar that is always safe to parse back: a
 /// double-quoted string in which every code point outside
@@ -130,7 +131,43 @@ pub fn parse_scalar_key(line: &str) -> Option<&str> {
 /// error instead of acting on a misread value.
 pub fn parse_scalar_value(line: &str) -> Option<Cow<'_, str>> {
     let colon = line.find(':')?;
-    let rest = line[colon + 1..].trim_start_matches(is_yaml_space);
+    parse_scalar(line[colon + 1..].trim_start_matches(is_yaml_space))
+}
+
+/// The scalar a `- value` line holds, read as [`parse_scalar_value`] reads one,
+/// and where on the line it is spelled, quotes included and a trailing comment
+/// not.
+pub fn parse_list_item(line: &str) -> Option<(Range<usize>, Cow<'_, str>)> {
+    let after_dash = line.trim_start_matches(is_yaml_space).strip_prefix('-')?;
+    let rest = after_dash.trim_start_matches(is_yaml_space);
+    if rest.len() == after_dash.len() {
+        return None;
+    }
+    let value = parse_scalar(rest)?;
+    let length = match rest.as_bytes().first() {
+        Some(quote @ (b'"' | b'\'')) => quoted_length(rest, *quote),
+        _ => strip_plain_comment(rest).len(),
+    };
+    let start = line.len() - rest.len();
+    Some((start..start + length, value))
+}
+
+/// The length of the quoted scalar `rest` opens with, one [`parse_scalar`] has
+/// read, so it closes.
+fn quoted_length(rest: &str, quote: u8) -> usize {
+    let bytes = rest.as_bytes();
+    let mut at = 1;
+    while bytes[at] != quote || (quote == b'\'' && bytes.get(at + 1) == Some(&quote)) {
+        at += match bytes[at] {
+            b'\\' if quote == b'"' => 2,
+            b'\'' if quote == b'\'' => 2,
+            _ => 1,
+        };
+    }
+    at + 1
+}
+
+fn parse_scalar(rest: &str) -> Option<Cow<'_, str>> {
     // Refuse a raw code point `quote()` would escape — a non-printable
     // control / DEL (a `yaml_serde` stream error) or a raw YAML line break
     // (NEL / LS / PS, which the build parser *folds*, not something a
