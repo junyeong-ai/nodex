@@ -1352,23 +1352,21 @@ mod tests {
     use super::*;
     use nodex_core::builder::scanner::Proposed;
     use std::fs;
-    use std::path::PathBuf;
 
     /// The contract of [`destination_through_link`] is agreement with the
     /// kernel, so that is what is asserted — against the kernel itself rather
     /// than against a model of it.
     ///
-    /// A read-only layout is shared across destination queries. Each actual
-    /// move gets a fresh layout, and its result is read
-    /// exactly as the pipeline downstream reads it: `walk_dir` admits a
-    /// document by `is_file()`, and the build's read phase takes the bytes. A
-    /// `Content` answer must match those bytes and an `Absent` answer must
-    /// match their absence.
+    /// Each case asks before its move, makes the move and takes it back, so
+    /// one tree serves them all. The truth is read exactly as the pipeline
+    /// downstream reads it: `walk_dir` admits a document by `is_file()`, and
+    /// the build's read phase takes the bytes. A `Content` answer must match
+    /// those bytes and an `Absent` answer must match their absence.
     ///
     /// Generated rather than enumerated because the failures this function has
     /// had were all shapes nobody thought to write down: a `..` crossing a
     /// regular file, a target re-entering a directory the move is about to
-    /// create, a chain running back through the source.
+    /// create.
     #[test]
     fn the_resolver_answers_what_the_kernel_answers() {
         const SOURCES: &[&str] = &["docs/x", "docs", "other/x", "deep/a/b"];
@@ -1399,35 +1397,32 @@ mod tests {
             "sym/../../store/f.md",
         ];
 
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        furnish(root);
         let mut checked = 0usize;
         for source in SOURCES {
             for target in TARGETS {
-                let asked = TempDir::new().unwrap();
-                let Some(a) = layout(asked.path(), source, target) else {
-                    continue;
-                };
                 for destination in DESTINATIONS {
-                    let moved = TempDir::new().unwrap();
-                    let Some(m) = layout(moved.path(), source, target) else {
-                        continue;
-                    };
+                    let link = root.join(source).join("a.md");
+                    std::os::unix::fs::symlink(target, &link).unwrap();
+                    let verdict = destination_through_link(root, &link, Path::new(destination));
 
-                    let verdict =
-                        destination_through_link(asked.path(), &a, Path::new(destination));
-
-                    let landed = moved.path().join(destination);
-                    if let Some(parent) = landed.parent()
-                        && fs::create_dir_all(parent).is_err()
-                    {
-                        continue;
-                    }
-                    if fs::rename(&m, &landed).is_err() {
-                        continue;
-                    }
+                    let landed = root.join(destination);
+                    let moved = landed
+                        .parent()
+                        .is_some_and(|parent| fs::create_dir_all(parent).is_ok())
+                        && fs::rename(&link, &landed).is_ok();
                     let truth = fs::metadata(&landed)
                         .ok()
                         .filter(std::fs::Metadata::is_file)
                         .and_then(|_| fs::read_to_string(&landed).ok());
+                    fs::remove_file(if moved { &landed } else { &link }).unwrap();
+                    // The one directory a destination makes: a target may cross it.
+                    let _ = fs::remove_dir_all(root.join("docs/y"));
+                    if !moved {
+                        continue;
+                    }
 
                     match (&verdict, &truth) {
                         (Proposed::Content(got), Some(want)) => assert_eq!(
@@ -1453,15 +1448,14 @@ mod tests {
                 }
             }
         }
-        assert!(checked > 100, "the sweep must actually run: {checked}");
+        assert_eq!(checked, SOURCES.len() * TARGETS.len() * DESTINATIONS.len());
     }
 
-    /// The furniture every case is resolved against: directories to climb
-    /// through, a regular file where a `..` might try to, symlinks that
-    /// resolve and one that does not, and a chain. Returns the source link, or
-    /// `None` when this combination cannot be built.
+    /// What every case is resolved against: directories to climb through, a
+    /// regular file where a `..` might try to, symlinks that resolve and one
+    /// that does not, and a chain.
     #[cfg(unix)]
-    fn layout(root: &Path, source: &str, target: &str) -> Option<PathBuf> {
+    fn furnish(root: &Path) {
         use std::os::unix::fs::symlink;
         for dir in [
             "store",
@@ -1473,10 +1467,9 @@ mod tests {
             "other/store",
             "other/x",
             "deep/a/b/store",
-            "deep/a/b",
             "real",
         ] {
-            fs::create_dir_all(root.join(dir)).ok()?;
+            fs::create_dir_all(root.join(dir)).unwrap();
         }
         for (path, body) in [
             ("store/f.md", "F-root"),
@@ -1487,17 +1480,16 @@ mod tests {
             ("docs/afile", "not-a-directory"),
             ("real/f.md", "F-real"),
         ] {
-            fs::write(root.join(path), body).ok()?;
+            fs::write(root.join(path), body).unwrap();
         }
-        symlink("../real", root.join("docs/sym")).ok()?;
-        symlink("nowhere-at-all", root.join("docs/dangly")).ok()?;
-        symlink("../store/f.md", root.join("docs/link2")).ok()?;
-        symlink("link2", root.join("docs/chain")).ok()?;
-
-        let link = root.join(source).join("a.md");
-        fs::create_dir_all(link.parent()?).ok()?;
-        symlink(target, &link).ok()?;
-        Some(link)
+        for (target, link) in [
+            ("../real", "docs/sym"),
+            ("nowhere-at-all", "docs/dangly"),
+            ("../store/f.md", "docs/link2"),
+            ("link2", "docs/chain"),
+        ] {
+            symlink(target, root.join(link)).unwrap();
+        }
     }
 
     #[cfg(unix)]
