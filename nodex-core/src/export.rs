@@ -2356,6 +2356,7 @@ mod tests {
                 | Error::DuplicateId { .. }
                 | Error::Transition { .. }
                 | Error::MissingNode { .. }
+                | Error::NeverRemoved { .. }
                 | Error::WriteConflict(_)
                 | Error::Exists(_)
                 | Error::OutsideRoot(_)
@@ -2400,6 +2401,10 @@ mod tests {
             Error::MissingNode {
                 asked: crate::error::Lookup::Id("x".into()),
                 corpus: crate::error::Corpus::Documents,
+            },
+            Error::NeverRemoved {
+                asked: crate::error::Lookup::Id("x".into()),
+                unparsed: Vec::new(),
             },
             Error::WriteConflict(p()),
             Error::Exists(p()),

@@ -116,6 +116,34 @@ fn a_stdout_refusing_the_write_exits_2_and_says_why_on_stderr() {
     );
 }
 
+/// A list's items are what a reader cuts an answer by, with tools that see
+/// lines.
+#[test]
+fn each_item_of_an_answer_is_a_line_and_the_answer_is_json() {
+    let tmp = scratch();
+    init_project(tmp.path());
+    for (name, body) in [("a", "[b](b.md)"), ("b", "")] {
+        write_doc(
+            tmp.path(),
+            &format!("docs/{name}.md"),
+            &format!("---\nid: {name}\ntitle: T\ntags: [x, y]\n---\n# T\n\n{body}\n"),
+        );
+    }
+    let output = nodex(tmp.path())
+        .args(["query", "nodes", "--fields", "tags"])
+        .output()
+        .expect("ran");
+    let text = String::from_utf8(output.stdout).expect("UTF-8");
+    let whole: Value = serde_json::from_str(&text).expect("JSON");
+    let lines: Vec<&str> = text.lines().collect();
+    let items: Vec<Value> = lines[1..lines.len() - 1]
+        .iter()
+        .map(|line| serde_json::from_str(line.trim_end_matches(',')).expect("an item"))
+        .collect();
+    assert_eq!(items.len(), 2, "{text}");
+    assert_eq!(whole["data"]["items"], Value::Array(items));
+}
+
 #[test]
 fn malformed_config_emits_config_error_code_and_exit_2() {
     let tmp = scratch();

@@ -102,6 +102,12 @@ exit: 0
             "repeatable": false,
             "required": false,
             "takes_value": true
+          },
+          {
+            "long": "body",
+            "repeatable": false,
+            "required": false,
+            "takes_value": false
           }
         ],
         "path": [

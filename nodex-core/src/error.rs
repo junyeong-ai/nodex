@@ -148,6 +148,26 @@ pub enum Error {
     #[error("missing node: {asked}{corpus}")]
     MissingNode { asked: Lookup, corpus: Corpus },
 
+    /// [`crate::find_history`] has nothing to print of what was asked for.
+    /// `unparsed` are the paths a revision that does not parse left, one of
+    /// which may have held it.
+    #[error(
+        "no removed document: {asked}. Read one the project holds from its file; `--path` \
+         names one by path, and `nodex history` lists every removed one{}",
+        if unparsed.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ". A revision removed from {} does not parse, so what it held is unknown",
+                unparsed.join(", ")
+            )
+        }
+    )]
+    NeverRemoved {
+        asked: Lookup,
+        unparsed: Vec<String>,
+    },
+
     #[error("document changed since it was read: {0} — retry against the current revision")]
     WriteConflict(PathBuf),
 
@@ -207,7 +227,7 @@ impl Error {
             Self::Cycle { .. } => "CYCLE_DETECTED",
             Self::DuplicateId { .. } => "DUPLICATE_ID",
             Self::Transition { .. } => "INVALID_TRANSITION",
-            Self::MissingNode { .. } => "NOT_FOUND",
+            Self::MissingNode { .. } | Self::NeverRemoved { .. } => "NOT_FOUND",
             Self::WriteConflict(_) => "WRITE_CONFLICT",
             Self::Exists(_) => "ALREADY_EXISTS",
             Self::OutsideRoot(_) => "PATH_ESCAPES_ROOT",

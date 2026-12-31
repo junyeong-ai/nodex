@@ -1,7 +1,7 @@
 use nodex_core::{Config, Warning};
 use serde::Serialize;
 
-pub use crate::envelope::{ErrorEnvelope, print_json};
+pub use crate::envelope::{ErrorEnvelope, print, print_json};
 
 /// Emit a read-only command's payload, appending the binary-compat
 /// advisory (if the running binary falls outside `meta.nodex_version`)

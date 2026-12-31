@@ -33,7 +33,8 @@ nodex query search "auth"   # find a document
 nodex check                 # run every rule; exit 1 on an error
 ```
 
-Add `--pretty` for indented JSON, `--help` for the flags of any command.
+Every answer is JSON with an item to a line, so `head` and `rg` cut it by item. Add `--pretty` to
+indent it, `--help` for the flags of any command.
 
 ## How it works
 
@@ -211,7 +212,7 @@ flowchart LR
 | **Compare over time** | |
 | `nodex diff <a> <b>` | What changed between two git refs |
 | `nodex impact <a> <b>` | The diff, plus what depends on it |
-| `nodex history [<id>]` | List deleted documents, or read one as it last stood |
+| `nodex history [<id>]` | List deleted documents, or read one as it last stood; `--body` prints its text |
 | **Change documents** | |
 | `nodex scaffold` | Create a document with valid frontmatter |
 | `nodex rename <old> <new>` | Move a file and fix the links to it, in code too |

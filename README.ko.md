@@ -33,7 +33,7 @@ nodex query search "auth"   # 문서 찾기
 nodex check                 # 모든 규칙 검사, 오류가 있으면 종료 코드 1
 ```
 
-`--pretty`는 JSON을 들여 쓰고, `--help`는 각 명령의 플래그를 보여 줍니다.
+모든 답은 항목마다 줄을 나눈 JSON이라 `head`와 `rg`로 항목 단위로 자를 수 있습니다. `--pretty`는 들여 쓰고, `--help`는 각 명령의 플래그를 보여 줍니다.
 
 ## 동작 방식
 
@@ -211,7 +211,7 @@ flowchart LR
 | **시점 비교** | |
 | `nodex diff <a> <b>` | 두 git 시점 사이에 바뀐 것 |
 | `nodex impact <a> <b>` | 바뀐 것과 그것에 의존하는 문서 |
-| `nodex history [<id>]` | 지운 문서 목록, 또는 한 문서의 마지막 내용 |
+| `nodex history [<id>]` | 지운 문서 목록, 또는 한 문서의 마지막 내용. `--body`는 본문만 출력 |
 | **문서 변경** | |
 | `nodex scaffold` | 올바른 frontmatter를 갖춘 새 문서 생성 |
 | `nodex rename <old> <new>` | 파일을 옮기고, 코드를 포함해 그 파일로 가는 링크 수정 |
