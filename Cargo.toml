@@ -12,7 +12,7 @@ repository = "https://github.com/junyeong-ai/nodex"
 [workspace.dependencies]
 # Serialization
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde_json = "1.0.158"
 yaml_serde = "0.10.7"
 toml = "1.2.3"
 
@@ -21,7 +21,7 @@ indexmap = { version = "2.15.0", features = ["serde"] }
 sha2 = "0.11.3"
 
 # Errors
-thiserror = "2.0.24"
+thiserror = "2.0.27"
 anyhow = "1.0.105"
 
 # Parsing
@@ -51,7 +51,7 @@ schemars = "1.2.3"
 # Test
 tempfile = "3.27.0"
 assert_cmd = "2.2.2"
-jsonschema = { version = "0.67.0", default-features = false }
+jsonschema = { version = "0.68.0", default-features = false }
 proptest = "1.12.0"
 
 
