@@ -114,11 +114,10 @@ pub struct ScopeConfig {
     /// only costs traversal time. Project-varying (a Go repo has no
     /// `.venv`; a docs vault may legitimately live under a directory
     /// named like one of these), so it is config, not a hardcoded list.
-    /// The default preserves the historical set; pruning is a plain
-    /// path-segment match at any depth (no globs). `.git` and other
-    /// dot-prefixed trees are *also* skipped by the hidden-path guard,
-    /// so removing one from this list does not expose it unless an
-    /// `include` literally names the segment.
+    /// Pruning is a plain path-segment match at any depth (no globs).
+    /// `.git` and other dot-prefixed trees are *also* skipped by the
+    /// hidden-path guard, so removing one from this list does not expose
+    /// it unless an `include` literally names the segment.
     #[serde(default = "default_prune_dirs")]
     pub prune_dirs: Vec<String>,
     /// Whether the walk descends a directory reached through a symlink.
@@ -553,8 +552,7 @@ pub struct IdRule {
 ///
 /// Top-level entries (`required`, `types`, `enums`, `cross_field`)
 /// apply to **every** document. Per-kind tightening is expressed in
-/// `overrides`; rules combine the global set with the first matching
-/// override so kinds inherit a project-wide baseline without ceremony.
+/// `overrides`, added to the global set; a kind has at most one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchemaConfig {
@@ -606,9 +604,7 @@ pub enum SchemaMode {
 
 /// Per-kind schema constraints.
 ///
-/// Every field except `kinds` and `required` defaults to an empty
-/// collection, and each corresponding rule short-circuits when empty.
-/// Projects that never configure these keep today's behaviour verbatim.
+/// Every field but `kinds` defaults to an empty collection, which adds nothing.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchemaOverride {
@@ -1128,7 +1124,8 @@ pub struct LinkPattern {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DetectionConfig {
-    /// `Some(n)` where n > 0: documents with updated date older than n days are flagged as stale.
+    /// `Some(n)` where n > 0: a live document is stale from `n` days after its
+    /// `reviewed` date; one without that date is not judged.
     /// `None` (the field omitted): stale detection disabled.
     ///
     /// Zero is not permitted: omit the field to disable. The threshold a

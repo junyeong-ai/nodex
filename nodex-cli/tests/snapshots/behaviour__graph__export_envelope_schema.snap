@@ -2254,7 +2254,7 @@ exit: 0
                   ".git",
                   ".venv"
                 ],
-                "description": "Directory basenames pruned during the walk at any depth, before\ninclude matching — dependency / build / VCS trees that descending\nonly costs traversal time. Project-varying (a Go repo has no\n`.venv`; a docs vault may legitimately live under a directory\nnamed like one of these), so it is config, not a hardcoded list.\nThe default preserves the historical set; pruning is a plain\npath-segment match at any depth (no globs). `.git` and other\ndot-prefixed trees are *also* skipped by the hidden-path guard,\nso removing one from this list does not expose it unless an\n`include` literally names the segment.",
+                "description": "Directory basenames pruned during the walk at any depth, before\ninclude matching — dependency / build / VCS trees that descending\nonly costs traversal time. Project-varying (a Go repo has no\n`.venv`; a docs vault may legitimately live under a directory\nnamed like one of these), so it is config, not a hardcoded list.\nPruning is a plain path-segment match at any depth (no globs).\n`.git` and other dot-prefixed trees are *also* skipped by the\nhidden-path guard, so removing one from this list does not expose\nit unless an `include` literally names the segment.",
                 "items": {
                   "type": "string"
                 },

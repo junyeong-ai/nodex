@@ -2482,10 +2482,8 @@ mod tests {
     }
 
     /// A project that froze only frontmatter has frozen records too. The path
-    /// address is the only thing that can guard them against destruction — an
-    /// overwrite landing a different id shares no join key, so no rule fires —
-    /// and it used to consult both families. Asking only about bodies left a
-    /// frontmatter-only project with no path protection at all.
+    /// address is the only thing that can guard them against destruction: an
+    /// overwrite landing a different id shares no join key, so no rule fires.
     #[test]
     fn frozen_at_sees_a_record_frozen_only_by_its_frontmatter() {
         let terminal = "---\nid: a\ntitle: A\nkind: generic\nstatus: superseded\n---\n# A\n";
