@@ -200,7 +200,8 @@ pub fn scaffold(
     // nothing is an entry someone made, and asking the wrong question let it
     // reach the write, where the root guard refuses the link's target and
     // reports a path escaping the project — of a path plainly inside it.
-    if std::fs::symlink_metadata(&abs_path).is_ok() && !force {
+    let replaces = std::fs::symlink_metadata(&abs_path).is_ok();
+    if replaces && !force {
         return Err(Error::Exists(abs_path));
     }
     let revision = if write && !crate::path_guard::is_symlink(&abs_path) {
@@ -408,6 +409,15 @@ pub fn scaffold(
     // document failed to parse, and those are exactly the states the
     // advisories describe.
     let mut warnings = before.warnings.clone();
+    if replaces {
+        warnings.push(Warning::new(
+            crate::warning::WarningCode::FileReplaced,
+            format!(
+                "{target} already exists, and --force replaces the whole file, body and \
+                 frontmatter; to change part of it, edit the file"
+            ),
+        ));
+    }
     let candidates = similar_candidates(&id, &proposed.graph, config)?;
     warnings.extend(introduced.advisories());
     warnings.extend(history_rebound(

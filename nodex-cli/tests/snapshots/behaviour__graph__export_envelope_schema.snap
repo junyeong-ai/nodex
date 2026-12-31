@@ -24,6 +24,7 @@ exit: 0
                       "baseline_inert",
                       "binary_compat",
                       "cache",
+                      "file_replaced",
                       "file_skipped",
                       "gate_suppression",
                       "history_rebound",

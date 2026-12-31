@@ -152,6 +152,9 @@ pub enum WarningCode {
     /// to make, and a `history` policy row that classified those references
     /// no longer sees them.
     HistoryRebound,
+    /// A write replaced the whole of a file already at its path, or under
+    /// `--dry-run` would: `scaffold --force`.
+    FileReplaced,
 }
 
 impl WarningCode {
@@ -174,6 +177,7 @@ impl WarningCode {
         Self::HistoryUnread,
         Self::ThresholdUndeclared,
         Self::HistoryRebound,
+        Self::FileReplaced,
     ];
 }
 
@@ -249,7 +253,8 @@ mod tests {
                 | WarningCode::ReferenceKept
                 | WarningCode::HistoryUnread
                 | WarningCode::ThresholdUndeclared
-                | WarningCode::HistoryRebound => {}
+                | WarningCode::HistoryRebound
+                | WarningCode::FileReplaced => {}
             }
         }
         for (i, a) in WarningCode::ALL.iter().enumerate() {
@@ -257,7 +262,7 @@ mod tests {
                 assert_ne!(a, b, "WarningCode::ALL has a duplicate entry");
             }
         }
-        assert_eq!(WarningCode::ALL.len(), 13);
+        assert_eq!(WarningCode::ALL.len(), 14);
     }
 
     #[test]

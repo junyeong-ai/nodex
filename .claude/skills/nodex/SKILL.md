@@ -29,8 +29,7 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 ## What cannot be undone
 
 - `scaffold --force` replaces the whole file and keeps only `id`: body, status, dates and
-  tags are gone, with no warning, and `--dry-run` does not say a file is there. After
-  `ALREADY_EXISTS`, edit the file instead.
+  tags are gone. After `ALREADY_EXISTS`, edit the file instead.
 - Move a document with `nodex rename`, never `mv` or `git mv`. A path-derived id changes
   with the path, so citations break and a lock lets go: an edited frozen record moved this
   way passes `check`.

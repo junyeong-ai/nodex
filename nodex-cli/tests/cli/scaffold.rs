@@ -143,14 +143,21 @@ fn scaffold_with_force_overwrites() {
     let tmp = scratch();
     init_project(tmp.path());
     write_doc(tmp.path(), "docs/ow.md", "existing content");
-    nodex(tmp.path()).arg("build").assert().success();
-    nodex(tmp.path())
-        .args(["scaffold", "--kind", "generic", "--title", "Overwritten"])
-        .args(["--path", "docs/ow.md", "--force"])
-        .assert()
-        .success();
-    let content = fs::read_to_string(tmp.path().join("docs/ow.md")).unwrap();
-    assert!(content.contains("title: \"Overwritten\""));
+    let overwrite = |extra: &[&str]| {
+        let envelope = run_envelope(
+            nodex(tmp.path())
+                .args(["scaffold", "--kind", "generic", "--title", "Overwritten"])
+                .args(["--path", "docs/ow.md", "--force"])
+                .args(extra),
+        );
+        assert_eq!(
+            envelope["warnings"][0]["code"], "file_replaced",
+            "{envelope}"
+        );
+        fs::read_to_string(tmp.path().join("docs/ow.md")).unwrap()
+    };
+    assert_eq!(overwrite(&["--dry-run"]), "existing content");
+    assert!(overwrite(&[]).contains("title: \"Overwritten\""));
 }
 
 #[test]

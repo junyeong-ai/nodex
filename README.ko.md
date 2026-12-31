@@ -291,6 +291,7 @@ flowchart LR
 | `baseline_inert` | 기준선에 비교할 것이 없어 잠금이나 비교의 한쪽이 적용되지 않음 |
 | `binary_compat` | nodex 버전이 `[meta] nodex_version` 범위 밖: 읽기는 실행, 쓰기는 거부 |
 | `cache` | 캐시를 읽거나 저장하지 못함. 다음 실행이 그 작업을 다시 함 |
+| `file_replaced` | `scaffold --force`가 이미 있는 파일을 통째로 바꿈 |
 | `file_skipped` | 편집하지 못했거나, 옮긴 링크가 다른 곳을 가리키거나 아무 곳도 가리키지 않음 |
 | `gate_suppression` | 목록이 걸러진 상태임. `has_errors`와 종료 코드는 검사한 전체를 기준으로 함 |
 | `history_rebound` | 지운 문서를 뜻하던 참조를 새 문서가 넘겨받음 |
