@@ -1,6 +1,7 @@
 use jiff::civil::Date;
 use schemars::JsonSchema;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::config::Config;
 use crate::model::Graph;
@@ -67,13 +68,14 @@ pub fn find_orphans(graph: &Graph, config: &Config, today: Date) -> DetectionOut
         .filter_map(|node| {
             subjects += 1;
             // A self-reference (a→a) is not "attention from outside",
-            // so a doc whose only incoming edge is its own does not
-            // escape orphan classification. Honest-graph queries
+            // so a doc whose only incoming edge or citation is its own
+            // does not escape orphan classification. Honest-graph queries
             // (`query node`, `query backlinks` from another node)
             // still see the self-edge; only this isolation metric
             // filters it out.
             (graph.external_incoming_edges(&node.id).is_empty()
-                && graph.citations_of(&node.id).is_empty()
+                && (graph.citations_of(&node.id).iter())
+                    .all(|citation| Path::new(&citation.path) == node.path)
                 && !named_as_successor.contains(node.id.as_str()))
             .then(|| OrphanEntry {
                 node: NodeRef::from_node(node),

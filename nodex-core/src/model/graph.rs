@@ -74,20 +74,20 @@ impl Graph {
         }
     }
 
-    /// This graph, knowing what files outside it cite its documents.
+    /// This graph, knowing what cites its documents.
     pub(crate) fn with_citations(mut self, citations: Citations) -> Self {
         self.cited = citations.by_document(&self);
         self.citations = citations;
         self
     }
 
-    /// What files outside the graph cite. Not part of `graph.json`, which
-    /// answers for the documents alone.
+    /// What is cited without being referred to. Not part of `graph.json`, which
+    /// answers for the documents and their edges alone.
     pub fn citations(&self) -> &Citations {
         &self.citations
     }
 
-    /// Where files outside the graph cite `id`, in path and line order.
+    /// Where `id` is cited without being referred to, in path and line order.
     pub fn citations_of(&self, id: &str) -> Vec<&Citation> {
         self.cited
             .get(id)

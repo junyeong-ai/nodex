@@ -93,6 +93,39 @@ fn a_document_cited_only_outside_the_graph_is_found_and_is_no_orphan() {
     assert_eq!(orphans, ["adr-c"], "the index is read for citations too");
 }
 
+/// A path a document writes as text is a citation where no reference of its
+/// own says the same from the same place, and its own path is attention from
+/// nobody else.
+#[test]
+fn a_path_a_document_writes_as_text_cites_the_document_there() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    write_doc(
+        root,
+        "nodex.toml",
+        &CONFIG.replace("\"src/**\"", "\"docs/**\""),
+    );
+    write_doc(
+        root,
+        "docs/d.md",
+        "---\nid: adr-d\ncovers: [docs/b.md]\n---\n[docs/b.md](b.md), adr-a\n\n\
+         `docs/b.md § Why` and docs/a.md\n",
+    );
+    write_doc(root, "docs/c.md", "---\nid: adr-c\n---\ndocs/c.md\n");
+    let cited = |id: &str| {
+        let backlinks = run_json(nodex(root).args(["query", "backlinks", id]));
+        sites(&backlinks["citations"])
+    };
+    assert_eq!(cited("adr-a"), ["docs/d.md:7"], "an id in prose is a word");
+    assert_eq!(cited("adr-b"), ["AGENTS.md:1", "docs/d.md:7"]);
+    let orphans = run_json(nodex(root).args(["query", "orphans"]));
+    let named: Vec<&Value> = (orphans["items"].as_array().unwrap().iter())
+        .map(|orphan| &orphan["id"])
+        .collect();
+    assert_eq!(named, ["adr-c", "adr-d"]);
+}
+
 /// A build's output is no part of the project. A file git tracks, or would
 /// add, is.
 #[test]

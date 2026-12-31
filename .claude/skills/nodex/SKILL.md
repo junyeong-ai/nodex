@@ -41,7 +41,8 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
   refusal go away and hide the change.
 - No lock refuses a deletion. Before one, run `nodex check --remove <path>` with a
   `--content` pair for each citation you repair, and read `violations`: what a deletion
-  breaks is a warning by default, which leaves the exit code at 0.
+  breaks is a warning by default, which leaves the exit code at 0. It is silent on a path
+  a document writes as text, which `nodex query backlinks <id>` lists.
 - No command leaves a terminal status. `lifecycle` has no `--dry-run`: preview the new
   content with `check --content`, and undo by hand before committing.
 - `orphan` and `stale_review` are not reasons to archive, and `lifecycle review` records
@@ -81,7 +82,8 @@ documents alone: code that names the old one is yours to read and repoint.
 - `query search` matches id, title and tags; body text is `query nodes --body-contains`.
 - An empty `query similar` means no shared title word, tag or neighbour, not "no duplicate".
 - `query backlinks` lists every link, and under `citations` the code that names the
-  document; `query dependents` lists each linking document once and no code.
+  document and the documents that write its path as text; `query dependents` lists each
+  linking document once and none of those.
 - A lineage can fork: the current documents in `query chain` are those with a non-terminal
   `status`, not the last one.
 - `diff` and `impact` read both refs under the later `nodex.toml`, so a config change shows

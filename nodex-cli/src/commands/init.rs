@@ -49,6 +49,8 @@ exclude = []
 # A file git ignores is not read.
 # `query backlinks` and `query node` list them, one keeps a document from being
 # an orphan, and `removed_citation` reports those a removal or a move breaks.
+# Of a document read here too, the paths it writes as text are listed and count
+# against an orphan; its links are references already.
 # `rename` rewrites the path of the document it moves in them, so exclude text
 # that has to keep the path of its day: a changelog, an applied migration.
 # [citations]

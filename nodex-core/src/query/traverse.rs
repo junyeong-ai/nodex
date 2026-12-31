@@ -42,7 +42,9 @@ pub struct BacklinkListing {
     pub total: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub returned: Option<usize>,
-    /// Where files `[citations]` names cite the document. Never capped.
+    /// Where files `[citations]` names cite the document, and where the
+    /// documents among them write its path without referring to it. Never
+    /// capped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub citations: Vec<Citation>,
 }

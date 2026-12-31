@@ -24,10 +24,11 @@ use crate::config::Config;
 use crate::diff::GraphDiff;
 use crate::error::{Error, Result};
 use crate::git::Ignored;
-use crate::model::Graph;
+use crate::model::{Graph, ReferenceLocation};
 use crate::mutate::Planned;
 
-/// One line of a file outside the graph naming a document.
+/// One line naming a document: by its id or path in a file outside the graph,
+/// or by its path in a document's own text where that makes no reference.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Citation {
     /// The citing file, from the project root.
@@ -56,9 +57,9 @@ impl Citation {
 #[derive(Debug, Clone, Default)]
 pub struct Citations {
     pub files: Vec<CitingFile>,
+    /// In path and line order.
     pub sites: Vec<Citation>,
-    /// The documents `[citations]` names. What they refer to is their edges,
-    /// so their text makes no citation.
+    /// The documents `[citations]` names.
     pub documents: Vec<PathBuf>,
 }
 
@@ -364,16 +365,27 @@ pub(crate) fn read(
     let (scan, unreadable) = scan_citing(files, checkout, &ignored, config)?;
     let proposal = Proposal::of(files);
     let citing = beside_the_documents(files.root(), &proposal, graph, &scan.paths);
-    let (sites, mut unread) = cite(&proposal, &citing, Names::of_graph(graph))?;
+    let documents: Vec<PathBuf> = (scan.paths.iter())
+        .filter(|path| graph.node_by_path(path).is_some())
+        .cloned()
+        .collect();
+    let (mut sites, mut unread) = cite(&proposal, &citing, Names::of_graph(graph))?;
+    let written: Vec<CitingFile> = files_at(files.root(), &documents)
+        .into_iter()
+        .map(|(document, _)| document)
+        .collect();
+    let (mentions, _) = cite(&proposal, &written, Names::of_graph(graph))?;
+    sites.extend(
+        mentions
+            .into_iter()
+            .filter(|mention| mention.by_path() && !is_referred_to(graph, mention)),
+    );
+    sites.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
     unread.extend(
         unreadable
             .iter()
             .map(|path| crate::path_guard::forward_string(path)),
     );
-    let documents = (scan.paths.iter())
-        .filter(|path| graph.node_by_path(path).is_some())
-        .cloned()
-        .collect();
     Ok(Reading {
         citations: Citations {
             files: citing,
@@ -384,6 +396,30 @@ pub(crate) fn read(
         unasked,
         scan,
     })
+}
+
+/// Whether the document `mention` stands in refers to the one it names from the
+/// same place, so that an edge says it already.
+fn is_referred_to(graph: &Graph, mention: &Citation) -> bool {
+    let Name::Path(named) = &mention.name else {
+        return false;
+    };
+    let node = |path: &str| graph.node_by_path(Path::new(path));
+    let (Some(source), Some(named)) = (node(&mention.path), node(named)) else {
+        return false;
+    };
+    graph
+        .outgoing_edges(&source.id)
+        .iter()
+        .filter(|edge| edge.target.id() == Some(named.id.as_str()))
+        .flat_map(|edge| &edge.references)
+        .any(|reference| match reference.location {
+            ReferenceLocation::Body {
+                start_line,
+                end_line,
+            } => (start_line..=end_line).contains(&mention.line),
+            ReferenceLocation::Frontmatter { .. } => mention.line < source.body_start_line,
+        })
 }
 
 /// A proposal, by the file each part of it is about: a citing path can be a

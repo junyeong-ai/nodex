@@ -2594,7 +2594,7 @@ exit: 0
       "history": {
         "$defs": {
           "Citation": {
-            "description": "One line of a file outside the graph naming a document.",
+            "description": "One line naming a document: by its id or path in a file outside the graph,\nor by its path in a document's own text where that makes no reference.",
             "properties": {
               "cites": {
                 "description": "The name as written there.",
@@ -3354,7 +3354,7 @@ exit: 0
             "type": "object"
           },
           "Citation": {
-            "description": "One line of a file outside the graph naming a document.",
+            "description": "One line naming a document: by its id or path in a file outside the graph,\nor by its path in a document's own text where that makes no reference.",
             "properties": {
               "cites": {
                 "description": "The name as written there.",
@@ -3382,7 +3382,7 @@ exit: 0
         "description": "Everything naming one document: the documents, and the files outside the\ngraph.",
         "properties": {
           "citations": {
-            "description": "Where files `[citations]` names cite the document. Never capped.",
+            "description": "Where files `[citations]` names cite the document, and where the\ndocuments among them write its path without referring to it. Never\ncapped.",
             "items": {
               "$ref": "#/$defs/Citation"
             },
@@ -5352,7 +5352,7 @@ exit: 0
             "type": "object"
           },
           "Citation": {
-            "description": "One line of a file outside the graph naming a document.",
+            "description": "One line naming a document: by its id or path in a file outside the graph,\nor by its path in a document's own text where that makes no reference.",
             "properties": {
               "cites": {
                 "description": "The name as written there.",

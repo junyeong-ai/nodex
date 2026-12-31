@@ -528,6 +528,13 @@ pub fn run(
                 .graph
                 .citations_of(&document.id)
                 .into_iter()
+                // What documents write is read again as the move leaves it.
+                .filter(|citation| {
+                    before
+                        .graph
+                        .node_by_path(Path::new(&citation.path))
+                        .is_none()
+                })
                 .filter(|citation| match citation.by_path() {
                     true => !cited_anew.contains(&citation.path),
                     false => id_changed,
