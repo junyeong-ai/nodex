@@ -872,8 +872,15 @@ exit: 0
                 "type": "object"
               },
               {
-                "description": "No other document references this one, and none of the four\nexemptions covers it — it is live, its kind is not in\n`detection.orphan_ok_kinds`, it does not carry `orphan_ok`, and it\nis past `detection.orphan_grace_days`. The finding is about the\ndocument `node_id` names and carries nothing else: every remedy\nis one of the three the message states.",
+                "description": "No other document references this one, and none of the four\nexemptions covers it — it is live, its kind is not in\n`detection.orphan_ok_kinds`, it does not carry `orphan_ok`, and it\nis past `detection.orphan_grace_days`. The finding is about the\ndocument `node_id` names.",
                 "properties": {
+                  "supersedes": {
+                    "description": "The documents it supersedes, none of which names it in\n`superseded_by`: a supersession authored at one end. Evidence:\nit is one way out of the finding, not what the finding is.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "type": {
                     "const": "orphan",
                     "type": "string"
@@ -4588,8 +4595,15 @@ exit: 0
                 "type": "object"
               },
               {
-                "description": "No other document references this one, and none of the four\nexemptions covers it — it is live, its kind is not in\n`detection.orphan_ok_kinds`, it does not carry `orphan_ok`, and it\nis past `detection.orphan_grace_days`. The finding is about the\ndocument `node_id` names and carries nothing else: every remedy\nis one of the three the message states.",
+                "description": "No other document references this one, and none of the four\nexemptions covers it — it is live, its kind is not in\n`detection.orphan_ok_kinds`, it does not carry `orphan_ok`, and it\nis past `detection.orphan_grace_days`. The finding is about the\ndocument `node_id` names.",
                 "properties": {
+                  "supersedes": {
+                    "description": "The documents it supersedes, none of which names it in\n`superseded_by`: a supersession authored at one end. Evidence:\nit is one way out of the finding, not what the finding is.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "type": {
                     "const": "orphan",
                     "type": "string"

@@ -33,7 +33,9 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{Rule, RuleContext, RuleRun, Severity, SubjectUnit, Violation, ViolationDetails};
+use super::{
+    Evidence, Rule, RuleContext, RuleRun, Severity, SubjectUnit, Violation, ViolationDetails,
+};
 use crate::diff::Touched;
 
 pub struct OrphanRule;
@@ -92,12 +94,19 @@ impl Rule for OrphanRule {
             .entries
             .into_iter()
             .map(|entry| {
+                let supersedes = (ctx.graph.node(&entry.node.id).into_iter())
+                    .flat_map(|node| &node.supersedes)
+                    .filter(|id| ctx.graph.node(id).is_some())
+                    .cloned()
+                    .collect();
                 Violation::new(
                     self.id(),
                     self.severity(),
                     Some(entry.node.id),
                     Some(entry.node.path),
-                    ViolationDetails::Orphan,
+                    ViolationDetails::Orphan {
+                        supersedes: Evidence(supersedes),
+                    },
                 )
             })
             .collect();
@@ -215,6 +224,25 @@ mod tests {
             "the exempt kind is outside the population; the linked one passes"
         );
         assert_eq!(run.subjects, 3, "one of four documents is exempt by kind");
+    }
+
+    /// A successor its predecessor does not name is told what is unfinished,
+    /// rather than only how to be left unlinked.
+    #[test]
+    fn a_supersession_authored_at_one_end_is_named_in_the_finding() {
+        let mut successor = doc("new", "generic");
+        successor.supersedes = vec!["old".into(), "never-written".into()];
+        let graph = graph_of(vec![successor, doc("old", "generic")], vec![]);
+        let run = run(&graph, &Config::default(), crate::test_today());
+        let supersedes = |id: &str| {
+            let found = run.violations.iter().find(|v| subject(v) == id);
+            match &found.expect("nothing names it").details {
+                ViolationDetails::Orphan { supersedes } => supersedes.0.clone(),
+                other => panic!("the orphan rule emitted {other:?}"),
+            }
+        };
+        assert_eq!(supersedes("new"), ["old"]);
+        assert!(supersedes("old").is_empty());
     }
 
     /// A predecessor that stops naming its successor is what orphans the

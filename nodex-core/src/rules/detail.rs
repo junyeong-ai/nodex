@@ -154,6 +154,13 @@ impl<T> Evidence<Option<T>> {
     }
 }
 
+impl<T> Evidence<Vec<T>> {
+    /// Serde's skip predicate for a list the wrapper holds.
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl<T> From<T> for Evidence<T> {
     fn from(value: T) -> Self {
         Self(value)
@@ -267,9 +274,14 @@ pub enum ViolationDetails {
     /// exemptions covers it — it is live, its kind is not in
     /// `detection.orphan_ok_kinds`, it does not carry `orphan_ok`, and it
     /// is past `detection.orphan_grace_days`. The finding is about the
-    /// document `node_id` names and carries nothing else: every remedy
-    /// is one of the three the message states.
-    Orphan,
+    /// document `node_id` names.
+    Orphan {
+        /// The documents it supersedes, none of which names it in
+        /// `superseded_by`: a supersession authored at one end. Evidence:
+        /// it is one way out of the finding, not what the finding is.
+        #[serde(default, skip_serializing_if = "Evidence::is_empty")]
+        supersedes: Evidence<Vec<String>>,
+    },
     /// A file outside the graph names a document by an id or a path the
     /// project no longer answers to.
     RemovedCitation {
@@ -532,7 +544,7 @@ impl ViolationDetails {
             | Self::FieldEnum { .. }
             | Self::UnknownField { .. }
             | Self::CrossField { .. }
-            | Self::Orphan
+            | Self::Orphan { .. }
             | Self::RemovedCitation { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
@@ -577,7 +589,7 @@ impl ViolationDetails {
             | Self::FieldEnum { .. }
             | Self::UnknownField { .. }
             | Self::CrossField { .. }
-            | Self::Orphan
+            | Self::Orphan { .. }
             | Self::RemovedCitation { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
@@ -619,7 +631,7 @@ impl ViolationDetails {
             | Self::FieldEnum { .. }
             | Self::UnknownField { .. }
             | Self::CrossField { .. }
-            | Self::Orphan
+            | Self::Orphan { .. }
             | Self::RemovedCitation { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
@@ -655,7 +667,7 @@ impl ViolationDetails {
             | Self::FieldEnum { .. }
             | Self::UnknownField { .. }
             | Self::CrossField { .. }
-            | Self::Orphan
+            | Self::Orphan { .. }
             | Self::RemovedCitation { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
@@ -731,9 +743,22 @@ impl ViolationDetails {
             Self::CrossField { when, require } => {
                 format!("when {when}, field {require:?} is required")
             }
-            Self::Orphan => "no document references this one; link it, set `orphan_ok: true`, \
-                 or add its kind to [detection].orphan_ok_kinds"
-                .to_string(),
+            Self::Orphan { supersedes } => {
+                let (one_sided, complete) = match supersedes.as_slice() {
+                    [] => (String::new(), ""),
+                    ids => (
+                        format!(
+                            ", and the `superseded_by` of {ids:?}, which it supersedes, does not \
+                             name it"
+                        ),
+                        "complete the supersession, ",
+                    ),
+                };
+                format!(
+                    "no document references this one{one_sided}; {complete}link it, set \
+                     `orphan_ok: true`, or add its kind to [detection].orphan_ok_kinds"
+                )
+            }
             Self::RemovedCitation {
                 line,
                 cites,
@@ -1078,7 +1103,9 @@ mod tests {
                 when: "status=archived".to_string(),
                 require: "superseded_by".to_string(),
             },
-            ViolationDetails::Orphan,
+            ViolationDetails::Orphan {
+                supersedes: Evidence(vec!["adr-1".to_string()]),
+            },
             ViolationDetails::RemovedCitation {
                 line: Evidence(3),
                 cites: "docs/a.md".to_string(),
