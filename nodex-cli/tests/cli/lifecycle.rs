@@ -25,8 +25,8 @@ fn lifecycle_supersede_writes_minimal_diff() {
         .assert()
         .success();
     let content = fs::read_to_string(tmp.path().join("docs/old.md")).unwrap();
-    // Touched fields use the canonical quoted form.
-    assert!(content.contains(r#"status: "superseded""#));
+    // A replaced value keeps the style it was in; a new one is quoted.
+    assert!(content.contains("status: superseded\n"));
     assert!(content.contains(r#"superseded_by: "doc-new""#));
     // Untouched lines — including the author's comment — are preserved
     // verbatim. A full YAML round-trip would have rewritten them.
@@ -83,7 +83,7 @@ fn lifecycle_refuses_action_whose_target_status_is_not_allowed() {
     assert!(
         fs::read_to_string(tmp.path().join("a.md"))
             .unwrap()
-            .contains(r#"status: "archived""#)
+            .contains("status: archived\n")
     );
 
     // deprecated is NOT allowed → refused, document untouched.
@@ -163,7 +163,7 @@ fn lifecycle_set_refuses_status_with_unsatisfied_cross_field() {
     assert!(
         fs::read_to_string(tmp.path().join("a.md"))
             .unwrap()
-            .contains(r#"status: "archived""#)
+            .contains("status: archived\n")
     );
 }
 
@@ -211,7 +211,7 @@ fn lifecycle_does_not_launder_a_broken_field_and_does_not_refuse_over_one() {
         after.contains("created: yesterday"),
         "the broken line is left exactly as it was: {after}"
     );
-    assert!(after.contains("status: \"archived\""), "{after}");
+    assert!(after.contains("status: archived\n"), "{after}");
     assert_eq!(
         flagged(tmp.path()),
         ["created"],
@@ -406,7 +406,7 @@ fn lifecycle_leaves_out_a_stamp_the_kind_forbids_and_refuses_a_move_that_writes_
         .assert()
         .success();
     let archived = fs::read_to_string(root.join("new.md")).unwrap();
-    assert!(archived.contains(r#"status: "archived""#), "{archived}");
+    assert!(archived.contains("status: archived\n"), "{archived}");
     assert!(!archived.contains("updated:"), "{archived}");
 
     let out = nodex(root)
@@ -788,7 +788,7 @@ fn lifecycle_set_allows_status_whose_required_field_set_itself_writes() {
         .assert()
         .success();
     let written = fs::read_to_string(root.join("docs/a.md")).unwrap();
-    assert!(written.contains(r#"status: "archived""#));
+    assert!(written.contains("status: archived\n"));
     assert!(written.contains("updated:"));
 
     // And the written document passes the project's own check (the

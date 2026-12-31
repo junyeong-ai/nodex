@@ -2377,7 +2377,7 @@ mod tests {
         assert_eq!(
             moved.content.as_deref(),
             Some(
-                "---\nid: plan\ncovers:\n  - \"notes/req.md\"\n  - src/a.rs\ntags: [x]\n---\n# Plan\n"
+                "---\nid: plan\ncovers:\n  - notes/req.md\n  - src/a.rs\ntags: [x]\n---\n# Plan\n"
             ),
             "the code path is left as a body link to one is"
         );

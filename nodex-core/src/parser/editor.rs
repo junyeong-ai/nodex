@@ -94,28 +94,26 @@ impl FrontmatterEditor {
         }
     }
 
-    /// Set a top-level scalar value. In-place when the key exists,
-    /// appended at the end otherwise. Always written as a quoted
-    /// string scalar. Replacing a key that held a block-style
+    /// Set a top-level scalar value. A value standing on its key's line is
+    /// replaced where it is spelled, in the style it is spelled in, and a
+    /// comment beside it stays; any other is written as a quoted scalar, at
+    /// the end where the key is not there. Replacing a key that held a block-style
     /// collection or block scalar removes the whole block — including
     /// interior comment and blank lines, which YAML reads as part of
     /// the collection — never just the `key:` line, so the result is
     /// never orphaned child lines and never a split block. Trailing
     /// trivia after the block is preserved verbatim.
     pub fn set(&mut self, key: &str, value: &str) {
-        let new_line = yaml_text::render_scalar_line(key, value);
-        if let Some(&idx) = self.key_index.get(key) {
-            let end = self.find_block_end(idx);
-            if end == idx + 1 {
-                self.lines[idx] = new_line;
-            } else {
-                let _ = self.lines.splice(idx..end, [new_line]);
-                self.rebuild_key_index();
-            }
-        } else {
-            self.lines.push(new_line);
-            self.key_index.insert(key.to_string(), self.lines.len() - 1);
+        if let Some(&idx) = self.key_index.get(key)
+            && self.find_block_end(idx) == idx + 1
+            && let Some((scalar, _)) = yaml_text::locate_scalar_value(&self.lines[idx])
+            && !scalar.is_empty()
+        {
+            let spelled = yaml_text::respell(&self.lines[idx][scalar.clone()], value);
+            self.lines[idx].replace_range(scalar, &spelled);
+            return;
         }
+        self.set_block(key, &[yaml_text::render_scalar_line(key, value)]);
     }
 
     /// Replace (or insert) a top-level YAML list under `key`. Items
@@ -145,8 +143,8 @@ impl FrontmatterEditor {
 
     /// Rewrite the list under `key`, given each value it holds and what that
     /// value becomes, `None` dropping it. In a block list with an item to a
-    /// line only the lines of those values change, and a comment beside one
-    /// stays; any other list is written anew by [`Self::set_list`].
+    /// line only the lines of those values change, each in the style it is
+    /// spelled in, and a comment beside one stays; any other list is written anew by [`Self::set_list`].
     pub fn edit_list(&mut self, key: &str, items: &[(&str, Option<&str>)]) {
         let kept: Vec<&str> = items.iter().filter_map(|(_, becomes)| *becomes).collect();
         let spelled = self.item_lines(key, items.iter().map(|(held, _)| *held));
@@ -156,7 +154,10 @@ impl FrontmatterEditor {
         for ((line, scalar), (held, becomes)) in spelled.into_iter().zip(items).rev() {
             match becomes {
                 Some(value) if value == held => {}
-                Some(value) => self.lines[line].replace_range(scalar, &yaml_text::quote(value)),
+                Some(value) => {
+                    let spelled = yaml_text::respell(&self.lines[line][scalar.clone()], value);
+                    self.lines[line].replace_range(scalar, &spelled);
+                }
                 None => {
                     self.lines.remove(line);
                 }
@@ -487,15 +488,34 @@ mod tests {
     fn set_in_place_preserves_other_lines() {
         let mut e = editor("id: foo\n# comment line\nstatus: active\nupdated: 2026-01-01\n");
         e.set("status", "archived");
-        let out = e.render();
-        assert!(out.contains("# comment line"));
-        assert!(out.contains("status: \"archived\""));
-        assert!(out.contains("updated: 2026-01-01"));
-        let status_pos = out.find("status:").unwrap();
-        let comment_pos = out.find("# comment line").unwrap();
-        let updated_pos = out.find("updated:").unwrap();
-        assert!(comment_pos < status_pos);
-        assert!(status_pos < updated_pos);
+        assert_eq!(
+            e.render(),
+            "id: foo\n# comment line\nstatus: archived\nupdated: 2026-01-01\n"
+        );
+    }
+
+    #[test]
+    fn set_keeps_the_style_of_the_value_it_replaces() {
+        for (line, value, expected) in [
+            (
+                "status: active  # since May",
+                "done",
+                "status: done  # since May",
+            ),
+            ("status: \"active\"#note", "done", "status: \"done\"#note"),
+            ("status: 'active'", "done", "status: \"done\""),
+            // A plain spelling YAML reads as something else is no spelling of it.
+            ("status: active", "a: b", "status: \"a: b\""),
+            ("status: active", "x #1", "status: \"x #1\""),
+            ("status: active", "true", "status: \"true\""),
+            ("status: active", "12", "status: \"12\""),
+            ("status:", "done", "status: \"done\""),
+            ("status: # none", "done", "status: \"done\""),
+        ] {
+            let mut e = editor(&format!("{line}\n"));
+            e.set("status", value);
+            assert_eq!(e.render(), format!("{expected}\n"), "{line} := {value}");
+        }
     }
 
     #[test]
@@ -617,7 +637,7 @@ mod tests {
         e.edit_list(
             "covers",
             &[
-                ("src/a.rs", Some("src/a.rs")),
+                ("src/a.rs", Some("src/b.rs")),
                 ("it's.md", Some("its.md")),
                 ("q\"d.md", Some("d.md")),
                 ("gone.md", None),
@@ -625,7 +645,7 @@ mod tests {
         );
         assert_eq!(
             e.render(),
-            "covers:\n  # the entry point\n  - src/a.rs   # why\n\n  - \"its.md\" # b\n  - \"d.md\"#c\ntags: [x]\n"
+            "covers:\n  # the entry point\n  - src/b.rs   # why\n\n  - \"its.md\" # b\n  - \"d.md\"#c\ntags: [x]\n"
         );
 
         // An item on more than its own line leaves no line to edit alone.
@@ -886,11 +906,26 @@ mod tests {
 
             /// The document with the op target's owned lines replaced
             /// whole by the canonical rendering (a fresh key appends,
-            /// an emptied list disappears), everything else
-            /// byte-identical — the structural spec the editor must
+            /// an emptied list disappears), or a scalar set where one
+            /// stands on its key's line respelled in place, everything
+            /// else byte-identical — the structural spec the editor must
             /// match exactly.
             fn expected_after(&self, op: &GenOp) -> String {
-                let replacement = op.rendered_lines();
+                let respelled = self.entries.iter().find_map(|entry| match (entry, op) {
+                    (GenEntry::Scalar { key, line, .. }, GenOp::Set { key: set, value })
+                        if key == set =>
+                    {
+                        let (at, _) = yaml_text::locate_scalar_value(line)?;
+                        let mut line = line.clone();
+                        let spelled = yaml_text::respell(&line[at.clone()], value);
+                        (!at.is_empty()).then(|| {
+                            line.replace_range(at, &spelled);
+                            vec![line]
+                        })
+                    }
+                    _ => None,
+                });
+                let replacement = respelled.unwrap_or_else(|| op.rendered_lines());
                 let mut lines: Vec<String> = Vec::new();
                 let mut replaced = false;
                 for entry in &self.entries {

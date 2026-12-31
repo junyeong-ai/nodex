@@ -379,7 +379,7 @@ fn retarget_rewrites_a_list_interrupted_by_a_column0_comment() {
     );
     assert_eq!(
         fs::read_to_string(tmp.path().join("b.md")).unwrap(),
-        "---\nid: b\ntitle: B\nkind: generic\nstatus: active\nrelated:\n  - keep-adr\n# stale-adr pending replacement\n  - \"fresh-adr\"\n---\n# B\n"
+        "---\nid: b\ntitle: B\nkind: generic\nstatus: active\nrelated:\n  - keep-adr\n# stale-adr pending replacement\n  - fresh-adr\n---\n# B\n"
     );
     nodex(tmp.path()).arg("check").assert().success();
 }

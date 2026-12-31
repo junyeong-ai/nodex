@@ -275,7 +275,7 @@ fn rename_repoints_the_covers_that_named_the_moved_document() {
     assert_eq!(
         fs::read_to_string(root.join("docs/plan.md")).unwrap(),
         "---\nid: generic-plan\ntitle: P\nkind: generic\nstatus: active\n\
-         covers:\n  - \"docs/moved/req.md\"\n  - src/a.rs # why\n---\n# P\n"
+         covers:\n  - docs/moved/req.md\n  - src/a.rs # why\n---\n# P\n"
     );
     let check = run_json(nodex(root).arg("check"));
     assert_eq!(check["violations"], serde_json::json!([]), "{check}");
@@ -423,7 +423,7 @@ fn rename_keeps_the_id_of_a_document_whose_id_is_null() {
         serde_json::json!({ "type": "anchored", "id": "generic-a" })
     );
     let moved = fs::read_to_string(root.join("docs/moved.md")).unwrap();
-    assert!(moved.contains("id: \"generic-a\""), "{moved}");
+    assert!(moved.contains("id: generic-a\n"), "{moved}");
 }
 
 #[test]

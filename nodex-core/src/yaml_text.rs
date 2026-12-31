@@ -93,8 +93,21 @@ fn is_yaml_line_break(c: char) -> bool {
     matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
-/// `key: "value"` line — the canonical form written by every nodex
-/// tool action.
+/// `value` in place of a scalar spelled `spelled`: plain where that was plain
+/// and the build parser reads the plain spelling back as this very string, and
+/// as [`quote`] writes it otherwise.
+pub fn respell(spelled: &str, value: &str) -> String {
+    let plain = !spelled.starts_with(['"', '\''])
+        && yaml_serde::from_str::<Vec<yaml_serde::Value>>(&format!("- {value}"))
+            .is_ok_and(|read| read == [yaml_serde::Value::String(value.to_string())]);
+    if plain {
+        value.to_string()
+    } else {
+        quote(value)
+    }
+}
+
+/// `key: "value"` line — the form of a value nodex writes where none stood.
 pub fn render_scalar_line(key: &str, value: &str) -> String {
     format!("{key}: {}", quote(value))
 }
@@ -130,19 +143,29 @@ pub fn parse_scalar_key(line: &str) -> Option<&str> {
 /// unterminated or malformed quoting — so callers report an authoring
 /// error instead of acting on a misread value.
 pub fn parse_scalar_value(line: &str) -> Option<Cow<'_, str>> {
-    let colon = line.find(':')?;
-    parse_scalar(line[colon + 1..].trim_start_matches(is_yaml_space))
+    locate_scalar_value(line).map(|(_, value)| value)
 }
 
-/// The scalar a `- value` line holds, read as [`parse_scalar_value`] reads one,
-/// and where on the line it is spelled, quotes included and a trailing comment
-/// not.
+/// [`parse_scalar_value`], and where on the line the scalar is spelled, quotes
+/// included and a trailing comment not.
+pub fn locate_scalar_value(line: &str) -> Option<(Range<usize>, Cow<'_, str>)> {
+    let colon = line.find(':')?;
+    locate_scalar(line, line[colon + 1..].trim_start_matches(is_yaml_space))
+}
+
+/// The scalar a `- value` line holds, read and located as
+/// [`locate_scalar_value`] does one.
 pub fn parse_list_item(line: &str) -> Option<(Range<usize>, Cow<'_, str>)> {
     let after_dash = line.trim_start_matches(is_yaml_space).strip_prefix('-')?;
     let rest = after_dash.trim_start_matches(is_yaml_space);
     if rest.len() == after_dash.len() {
         return None;
     }
+    locate_scalar(line, rest)
+}
+
+/// The scalar `rest`, the tail of `line`, opens with, and where on `line`.
+fn locate_scalar<'a>(line: &str, rest: &'a str) -> Option<(Range<usize>, Cow<'a, str>)> {
     let value = parse_scalar(rest)?;
     let length = match rest.as_bytes().first() {
         Some(quote @ (b'"' | b'\'')) => quoted_length(rest, *quote),
