@@ -13,7 +13,7 @@
 //! this rule measures the project's own history in one walk rather than
 //! putting a question to git per document.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -135,7 +135,7 @@ impl Rule for GitDriftRule {
                 continue;
             };
             let mut countable = false;
-            let mut total_commits: u32 = 0;
+            let mut drifted: BTreeSet<u32> = BTreeSet::new();
             let mut hottest: Option<(String, u32)> = None;
             // What the node offered to measure, and what could be. A node
             // offering nothing has no drift, and zero is its answer; one whose
@@ -170,11 +170,12 @@ impl Rule for GitDriftRule {
                     unmeasured.push(label);
                     continue;
                 };
-                total_commits = total_commits.saturating_add(commits);
                 measured += 1;
-                if hottest.as_ref().is_none_or(|(_, c)| commits > *c) {
-                    hottest = Some((label, commits));
+                let count = commits.len() as u32;
+                if hottest.as_ref().is_none_or(|(_, most)| count > *most) {
+                    hottest = Some((label, count));
                 }
+                drifted.extend(commits);
             }
 
             if countable {
@@ -200,6 +201,7 @@ impl Rule for GitDriftRule {
             }
             subjects += 1;
 
+            let total_commits = drifted.len() as u32;
             if total_commits > threshold {
                 violations.push(Violation::new(
                     self.id(),
@@ -458,7 +460,7 @@ impl DriftHistory {
 
     /// Commits touching the project's `path` strictly *after* the
     /// `reviewed` date, or `None` when git could not be read. `None` is
-    /// "unmeasurable", distinct from `Some(0)` "no drift": callers must
+    /// "unmeasurable", distinct from an empty set, "no drift": callers must
     /// not conflate an unavailable measurement with zero drift.
     ///
     /// The boundary is the day after `reviewed`, not `reviewed` itself: a
@@ -466,19 +468,19 @@ impl DriftHistory {
     /// commit that performed the review (and any same-day change the
     /// reviewer already saw) must not register as drift — otherwise a
     /// freshly-reviewed document would report drift on day zero.
-    pub fn commits_since(&self, path: &Path, reviewed: Date) -> Option<u32> {
+    pub fn commits_since(&self, path: &Path, reviewed: Date) -> Option<BTreeSet<u32>> {
         Some(self.at_head()?.commits_since(path, reviewed))
     }
 
-    /// The part of [`Self::commits_since`]'s count that arrived in
+    /// How many of [`Self::commits_since`]'s commits arrived in
     /// `since..HEAD` (`since..` the commit read), so a narrowed report can
-    /// tell a drift the range moved from one that stood before it. The range travels with the
-    /// diff it came from ([`crate::diff::Touched::since`]), so the
-    /// reading and the narrowing can never be taken against different
-    /// refs.
+    /// tell a drift the range moved from one that stood before it. The range
+    /// travels with the diff it came from
+    /// ([`crate::diff::Touched::since`]), so the reading and the narrowing
+    /// can never be taken against different refs.
     pub fn commits_added(&self, since: &str, path: &Path, reviewed: Date) -> Option<u32> {
         let range = format!("{since}..{}", self.at.as_deref().unwrap_or("HEAD"));
-        Some(self.reading(&range)?.commits_since(path, reviewed))
+        Some(self.reading(&range)?.commits_since(path, reviewed).len() as u32)
     }
 
     /// The walk of the commit read, taken once. A failed walk is remembered
@@ -1095,8 +1097,12 @@ mod tests {
             });
         }
 
-        fn ghost(history: &DriftHistory) -> Option<u32> {
-            history.commits_since(Path::new("ghost.rs"), day(1) - 1.days())
+        fn count(history: &DriftHistory, path: &str, reviewed: Date) -> Option<usize> {
+            Some(history.commits_since(Path::new(path), reviewed)?.len())
+        }
+
+        fn ghost(history: &DriftHistory) -> Option<usize> {
+            count(history, "ghost.rs", day(1) - 1.days())
         }
 
         /// Only the command that owns the kept reading stores it; a reading
@@ -1107,20 +1113,14 @@ mod tests {
             let root = dir.path();
             commit_on(root, day(2), 9, &[("src/a.rs", "1\n")]);
             let consulting = DriftHistory::of(&measured(), root);
-            assert_eq!(
-                consulting.commits_since(Path::new("src/a.rs"), day(1)),
-                Some(1)
-            );
+            assert_eq!(count(&consulting, "src/a.rs", day(1)), Some(1));
             assert!(
                 !kept_file(root).exists(),
                 "a consulting reading writes nothing"
             );
 
             let refreshing = DriftHistory::refreshing(&measured(), root);
-            assert_eq!(
-                refreshing.commits_since(Path::new("src/a.rs"), day(1)),
-                Some(1)
-            );
+            assert_eq!(count(&refreshing, "src/a.rs", day(1)), Some(1));
             let kept: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(kept_file(root)).unwrap()).unwrap();
             assert_eq!(kept["head"], head_of(root).as_str());
@@ -1161,8 +1161,8 @@ mod tests {
             for path in ["src", "src/a.rs", "src/b.rs"] {
                 for reviewed in [day(1), day(2), day(3), day(4)] {
                     assert_eq!(
-                        consulting.commits_since(Path::new(path), reviewed),
-                        Some(walked.commits_since(Path::new(path), reviewed)),
+                        count(&consulting, path, reviewed),
+                        Some(walked.commits_since(Path::new(path), reviewed).len()),
                         "{path} since {reviewed}"
                     );
                 }
@@ -1245,17 +1245,11 @@ mod tests {
             std::fs::write(kept_file(root), "not json").unwrap();
 
             let consulting = DriftHistory::of(&measured(), root);
-            assert_eq!(
-                consulting.commits_since(Path::new("src/a.rs"), day(1)),
-                Some(1)
-            );
+            assert_eq!(count(&consulting, "src/a.rs", day(1)), Some(1));
             assert!(consulting.warnings().is_empty());
 
             let refreshing = DriftHistory::refreshing(&measured(), root);
-            assert_eq!(
-                refreshing.commits_since(Path::new("src/a.rs"), day(1)),
-                Some(1)
-            );
+            assert_eq!(count(&refreshing, "src/a.rs", day(1)), Some(1));
             let warnings = refreshing.warnings();
             assert_eq!(warnings.len(), 1, "{warnings:?}");
             assert_eq!(warnings[0].code, WarningCode::Cache);
@@ -1282,10 +1276,7 @@ mod tests {
             std::os::unix::fs::symlink(&target, kept_file(root)).unwrap();
 
             let refreshing = DriftHistory::refreshing(&measured(), root);
-            assert_eq!(
-                refreshing.commits_since(Path::new("src/a.rs"), day(1)),
-                Some(1)
-            );
+            assert_eq!(count(&refreshing, "src/a.rs", day(1)), Some(1));
             let warnings = refreshing.warnings();
             assert_eq!(warnings.len(), 1, "{warnings:?}");
             assert_eq!(warnings[0].code, WarningCode::Cache);

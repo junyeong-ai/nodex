@@ -25,7 +25,7 @@
 
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -1561,23 +1561,21 @@ impl History {
         })
     }
 
-    /// How many commits changed `path` — or anything under it, when
-    /// `path` names a directory — on a day after `reviewed`.
+    /// The commits that changed `path` — or anything under it, when `path`
+    /// names a directory — on a day after `reviewed`, by walk position. A
+    /// commit is one member however many files it changed there, and the
+    /// commits to several paths are the union of their sets: one commit may
+    /// change them all.
     ///
     /// The day is the operator's, the frame every other date in a pass is
-    /// read in. Leaving the cutoff to git would make the count depend on
+    /// read in. Leaving the cutoff to git would make the answer depend on
     /// the hour it was asked for: `--since <date>` fills the time of day
     /// it was not given from the clock, so one repository read twice in a
     /// day answers twice.
-    pub fn commits_since(&self, path: &Path, reviewed: Date) -> u32 {
-        let mut counted: Vec<u32> = self
-            .touching(&git_path(path))
+    pub fn commits_since(&self, path: &Path, reviewed: Date) -> BTreeSet<u32> {
+        self.touching(&git_path(path))
             .filter(|commit| self.dates[*commit as usize] > reviewed)
-            .collect();
-        // A directory names one commit once per file it changed there.
-        counted.sort_unstable();
-        counted.dedup();
-        counted.len() as u32
+            .collect()
     }
 
     /// The walk positions recorded for `key` and for everything under it
@@ -2033,7 +2031,9 @@ mod tests {
             &[("a.txt", "day after\n")],
         );
         assert_eq!(
-            history_of(dir.path()).commits_since(Path::new("a.txt"), reviewed),
+            history_of(dir.path())
+                .commits_since(Path::new("a.txt"), reviewed)
+                .len(),
             1,
             "the commit on the review day is what the review saw; the one after it is drift"
         );
@@ -2057,11 +2057,16 @@ mod tests {
         commit_on(dir.path(), day, 11, &[("srcs.rs", "beside, not under\n")]);
         let history = history_of(dir.path());
         assert_eq!(
-            history.commits_since(Path::new("src"), reviewed),
+            history.commits_since(Path::new("src"), reviewed).len(),
             2,
             "a directory counts commits, and only the ones under it"
         );
-        assert_eq!(history.commits_since(Path::new("src/one.rs"), reviewed), 1);
+        assert_eq!(
+            history
+                .commits_since(Path::new("src/one.rs"), reviewed)
+                .len(),
+            1
+        );
     }
 
     /// The prefix is the walk's boundary and its path language: a project
@@ -2076,7 +2081,9 @@ mod tests {
         commit_on(dir.path(), day, 10, &[("a.md", "repository root\n")]);
         commit_on(dir.path(), day, 11, &[("a.md", "root again\n")]);
         assert_eq!(
-            history_of(&dir.path().join("site")).commits_since(Path::new("a.md"), reviewed),
+            history_of(&dir.path().join("site"))
+                .commits_since(Path::new("a.md"), reviewed)
+                .len(),
             1,
             "the project's own a.md moved once; the repository root's is not its file"
         );
@@ -2102,7 +2109,7 @@ mod tests {
             History::read(&repository, "HEAD..HEAD")
                 .expect("an empty range is still a reading")
                 .commits_since(Path::new("a.txt"), jiff::civil::date(2024, 3, 10))
-                == 0
+                .is_empty()
         );
     }
 
@@ -2123,8 +2130,14 @@ mod tests {
             &[("\nodd.md", "odd\n"), ("plain.md", "plain\n")],
         );
         let history = history_of(dir.path());
-        assert_eq!(history.commits_since(Path::new("\nodd.md"), reviewed), 1);
-        assert_eq!(history.commits_since(Path::new("plain.md"), reviewed), 1);
+        assert_eq!(
+            history.commits_since(Path::new("\nodd.md"), reviewed).len(),
+            1
+        );
+        assert_eq!(
+            history.commits_since(Path::new("plain.md"), reviewed).len(),
+            1
+        );
     }
 
     /// Every commit that changed the path counts, including the ones a
@@ -2160,7 +2173,9 @@ mod tests {
         );
         run_git(dir.path(), &["commit", "-q", "-m", "merge"]);
         assert_eq!(
-            history_of(dir.path()).commits_since(Path::new("a.txt"), reviewed),
+            history_of(dir.path())
+                .commits_since(Path::new("a.txt"), reviewed)
+                .len(),
             3,
             "base, the branch's commit and main's commit all changed the file"
         );
@@ -2186,7 +2201,9 @@ mod tests {
         );
         run_git(dir.path(), &["commit", "-q", "-m", "merge taking ours"]);
         assert_eq!(
-            history_of(dir.path()).commits_since(Path::new("p.txt"), reviewed),
+            history_of(dir.path())
+                .commits_since(Path::new("p.txt"), reviewed)
+                .len(),
             3,
             "a merge that took one side whole adds nothing to that side's own commit"
         );
@@ -2202,7 +2219,9 @@ mod tests {
         );
         commit_on(dir.path(), day, 14, &[("q.txt", "neither side had this\n")]);
         assert_eq!(
-            history_of(dir.path()).commits_since(Path::new("q.txt"), reviewed),
+            history_of(dir.path())
+                .commits_since(Path::new("q.txt"), reviewed)
+                .len(),
             4,
             "a merge resolving into something no parent had changed the file itself"
         );
@@ -2248,7 +2267,9 @@ mod tests {
         );
         commit_on(dir.path(), day, 10, &[("a.txt", "two\n")]);
         assert_eq!(
-            history_of(dir.path()).commits_since(Path::new("a.txt"), reviewed),
+            history_of(dir.path())
+                .commits_since(Path::new("a.txt"), reviewed)
+                .len(),
             2
         );
     }
@@ -2285,7 +2306,9 @@ mod tests {
         // Every commit that changed the file, and neither merge: each took
         // one side's version whole.
         assert_eq!(
-            history_of(dir.path()).commits_since(Path::new("a.txt"), reviewed),
+            history_of(dir.path())
+                .commits_since(Path::new("a.txt"), reviewed)
+                .len(),
             4,
             "a record after two merges that introduced nothing is still read"
         );
@@ -2330,14 +2353,14 @@ mod tests {
 
     /// Every count two readings can give, over the paths and review days a
     /// fixture from [`history_kept_midway`] holds.
-    fn counts(history: &History) -> Vec<u32> {
+    fn counts(history: &History) -> Vec<usize> {
         let paths = ["src", "src/a.rs", "src/b.rs", "doc.md", "absent.md"];
         paths
             .iter()
             .flat_map(|path| {
                 (0..=6i8).map(move |d| {
                     let reviewed = jiff::civil::date(2024, 2, 29) + d.days();
-                    history.commits_since(Path::new(path), reviewed)
+                    history.commits_since(Path::new(path), reviewed).len()
                 })
             })
             .collect()
@@ -2359,7 +2382,9 @@ mod tests {
             .unwrap();
         assert_eq!(counts(&joined), counts(&whole));
         assert_eq!(
-            whole.commits_since(Path::new("src/a.rs"), jiff::civil::date(2024, 3, 1)),
+            whole
+                .commits_since(Path::new("src/a.rs"), jiff::civil::date(2024, 3, 1))
+                .len(),
             3,
             "the side branch's commit, trunk's, and the merge that resolved into neither"
         );

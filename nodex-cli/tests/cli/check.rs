@@ -1488,6 +1488,53 @@ fn only_a_working_tree_check_keeps_the_drift_history() {
 }
 
 #[test]
+fn drift_counts_a_commit_once_however_many_targets_it_changed() {
+    // Targets overlap: a commit changes several of them at once, and a
+    // covered directory holds a covered file. The count is of commits.
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    assert!(git(&["init", "-q"]).status.success());
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n\
+         [detection]\ngit_drift_threshold = 1\n",
+    )
+    .unwrap();
+    write_doc(
+        root,
+        "docs/d.md",
+        "---\nid: generic-d\ntitle: D\nkind: generic\nstatus: active\n\
+         reviewed: 2020-01-01\ncovers:\n  - \"src\"\n  - \"src/a.rs\"\n  - \"lib/b.rs\"\n---\n# D\n",
+    );
+    let commit = |version: &str| {
+        write_doc(root, "src/a.rs", version);
+        write_doc(root, "lib/b.rs", version);
+        assert!(git(&["add", "-A"]).status.success());
+        assert!(git(&["commit", "-q", "-m", version]).status.success());
+    };
+    let drift = || -> Vec<Value> {
+        run_json(nodex(root).arg("check"))["violations"]
+            .as_array()
+            .expect("violations")
+            .iter()
+            .filter(|v| v["rule_id"] == "git_drift")
+            .map(|v| v["details"].clone())
+            .collect()
+    };
+
+    commit("// 1\n");
+    assert_eq!(drift(), Vec::<Value>::new(), "one commit is not past 1");
+
+    commit("// 2\n");
+    let found = drift();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["total_commits"], 2);
+    assert_eq!(found[0]["hottest"]["commits"], 2);
+}
+
+#[test]
 fn check_detects_cycle_in_configured_custom_relation() {
     // End-to-end: a project declaring `depends_on` acyclic gets exit 1
     // when two docs cycle through @depends references.
