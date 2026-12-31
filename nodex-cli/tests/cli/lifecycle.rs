@@ -634,6 +634,11 @@ fn lifecycle_supersede_rejects_cycle() {
         env.pointer("/error/code").and_then(Value::as_str),
         Some("CYCLE_DETECTED")
     );
+    assert_eq!(
+        env.pointer("/error/message").and_then(Value::as_str),
+        Some("supersession cycle: a supersedes c supersedes b supersedes a"),
+        "the message says which way each claim runs"
+    );
     let after = fs::read_to_string(tmp.path().join("docs/c.md")).unwrap();
     assert_eq!(
         after, c_original,

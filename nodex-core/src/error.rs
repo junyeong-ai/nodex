@@ -1,5 +1,13 @@
 use std::path::PathBuf;
 
+/// A cycle as the claims that close it: `a supersedes b supersedes a`.
+fn supersession(chain: &[String]) -> String {
+    let round: Vec<&str> = (chain.iter().chain(chain.first()))
+        .map(String::as_str)
+        .collect();
+    round.join(" supersedes ")
+}
+
 /// What a graph lookup asked for. A reverse lookup names a path rather than
 /// an id, and both can miss, so the subject is carried as a type instead of
 /// being encoded into the id field — a `path=…` sentinel inside a string
@@ -128,7 +136,9 @@ pub enum Error {
     #[error("internal error: {0}")]
     Internal(String),
 
-    #[error("graph cycle: {chain:?}")]
+    /// Documents that supersede each other in a circle, each the one after it
+    /// and the last the first.
+    #[error("supersession cycle: {}", supersession(chain))]
     Cycle { chain: Vec<String> },
 
     #[error("duplicate node id {id:?} at {first} and {second}")]

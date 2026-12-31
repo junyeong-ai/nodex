@@ -31,8 +31,9 @@ fn supersede_target(action: &Action) -> Option<&str> {
 pub enum LifecycleCommand {
     /// Mark a node superseded by another
     Supersede {
+        /// The id being replaced
         id: String,
-        /// Successor node ID
+        /// The id of the document that replaces it
         #[arg(long)]
         to: String,
         #[command(flatten)]
