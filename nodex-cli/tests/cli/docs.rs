@@ -25,11 +25,10 @@ fn every_commented_init_template_example_loads_when_enabled() {
     assert_each_commented_family_loads(root, &cfg, "nodex init");
 }
 
-/// Every configuration the repository documents for readers to copy — each
-/// README's example and the skill's minimal config — loads as written and
-/// with each commented example enabled.
+/// Each README's example configuration loads as written and with each
+/// commented example enabled.
 #[test]
-fn every_documented_configuration_loads_as_written_and_uncommented() {
+fn every_readme_configuration_loads_as_written_and_uncommented() {
     // Line endings belong to the checkout rather than to the document: a
     // Windows checkout carries CRLF, which no heading or fence below spells.
     let read = |path: &str| {
@@ -41,10 +40,6 @@ fn every_documented_configuration_loads_as_written_and_uncommented() {
         .unwrap();
         nodex_core::parser::frontmatter::canonicalize(&text).into_owned()
     };
-    let mut configs = vec![(
-        ".claude/skills/nodex/reference/minimal-config.toml",
-        read(".claude/skills/nodex/reference/minimal-config.toml"),
-    )];
     for (readme, heading) in [
         ("README.md", "## Configuration"),
         ("README.ko.md", "## 설정"),
@@ -63,11 +58,8 @@ fn every_documented_configuration_loads_as_written_and_uncommented() {
             !commented_families(cfg).is_empty(),
             "{readme}: the example documents commented families"
         );
-        configs.push((readme, format!("{cfg}\n")));
-    }
-    for (source, cfg) in configs {
         let tmp = scratch();
-        assert_each_commented_family_loads(tmp.path(), &cfg, source);
+        assert_each_commented_family_loads(tmp.path(), &format!("{cfg}\n"), readme);
     }
 }
 

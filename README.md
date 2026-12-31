@@ -33,7 +33,7 @@ nodex query search "auth"   # find a document
 nodex check                 # run every rule; exit 1 on an error
 ```
 
-Every answer is JSON with an item to a line, so `head` and `rg` cut it by item. Add `--pretty` to
+Answers are JSON with an item to a line, so `head` and `rg` cut it by item. Add `--pretty` to
 indent it, `--help` for the flags of any command.
 
 ## How it works
@@ -356,17 +356,6 @@ transitions = { draft = ["active"], active = ["superseded", "archived"] }
 # kinds = ["adr"]
 ```
 
-That flow, as a picture:
-
-```mermaid
-stateDiagram-v2
-  direction LR
-  [*] --> draft
-  draft --> active
-  active --> superseded
-  active --> archived
-```
-
 | Section | Decides |
 |---|---|
 | `[scope]` | Which files are documents |
@@ -410,8 +399,6 @@ iwr -useb https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/insta
 1. Read **Compatibility** in the [release notes](https://github.com/junyeong-ai/nodex/releases).
 2. Run `nodex check` in each project. It names a config key that no longer exists.
 3. Regenerate typed clients from `nodex export envelope-schema`.
-
-Coming from 0.53 or earlier, write each document's current id into its frontmatter first, or ids inferred from paths will change. See the [v0.54.0 notes](https://github.com/junyeong-ai/nodex/releases/tag/v0.54.0).
 
 ## Contributing
 

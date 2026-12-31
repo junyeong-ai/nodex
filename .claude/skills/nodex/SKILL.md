@@ -18,8 +18,8 @@ metadata:
 and each error says what to change; this file holds only what they do not say. Payload
 shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 `nodex export config`, `enums`, `rules`. Writing or debugging a `nodex.toml`:
-[reference/config.md](reference/config.md), starting from
-[reference/minimal-config.toml](reference/minimal-config.toml).
+`nodex init` writes one that loads and explains the common keys in it;
+[reference/config.md](reference/config.md) holds the rest.
 
 ## Before running it in a repository you do not trust
 

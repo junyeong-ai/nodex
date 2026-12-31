@@ -33,7 +33,7 @@ nodex query search "auth"   # 문서 찾기
 nodex check                 # 모든 규칙 검사, 오류가 있으면 종료 코드 1
 ```
 
-모든 답은 항목마다 줄을 나눈 JSON이라 `head`와 `rg`로 항목 단위로 자를 수 있습니다. `--pretty`는 들여 쓰고, `--help`는 각 명령의 플래그를 보여 줍니다.
+답은 항목마다 줄을 나눈 JSON이라 `head`와 `rg`로 항목 단위로 자를 수 있습니다. `--pretty`는 들여 쓰고, `--help`는 각 명령의 플래그를 보여 줍니다.
 
 ## 동작 방식
 
@@ -355,17 +355,6 @@ transitions = { draft = ["active"], active = ["superseded", "archived"] }
 # kinds = ["adr"]
 ```
 
-위에 적은 상태 흐름을 그림으로 나타내면 이렇습니다.
-
-```mermaid
-stateDiagram-v2
-  direction LR
-  [*] --> draft
-  draft --> active
-  active --> superseded
-  active --> archived
-```
-
 | 섹션 | 정하는 것 |
 |---|---|
 | `[scope]` | 어떤 파일이 문서인지 |
@@ -409,8 +398,6 @@ iwr -useb https://raw.githubusercontent.com/junyeong-ai/nodex/main/scripts/insta
 1. [릴리스 노트](https://github.com/junyeong-ai/nodex/releases)의 **Compatibility**를 읽습니다.
 2. 프로젝트마다 `nodex check`를 실행합니다. 없어진 설정 키가 있으면 알려 줍니다.
 3. `nodex export envelope-schema`로 타입 클라이언트를 다시 생성합니다.
-
-0.53 이하에서 올린다면 먼저 각 문서의 현재 id를 frontmatter에 적습니다. 적지 않으면 경로로 정한 id가 바뀝니다. 자세한 절차는 [v0.54.0 릴리스 노트](https://github.com/junyeong-ai/nodex/releases/tag/v0.54.0)에 있습니다.
 
 ## 기여
 
