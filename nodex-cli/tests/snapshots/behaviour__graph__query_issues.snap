@@ -170,38 +170,6 @@ exit: 0
           }
         ],
         "syntax": "markdown"
-      },
-      {
-        "cause": "excluded_from_scope",
-        "location": "frontmatter:covers",
-        "policy_name": "excluded_target",
-        "raw_target": "nodex.toml",
-        "reason": "target exists on disk but is excluded from scope",
-        "relation": "covers",
-        "severity": "info",
-        "sought": [
-          "nodex.toml",
-          "docs/nodex.toml"
-        ],
-        "source": "guide-index",
-        "source_path": "docs/index.md",
-        "source_protection": "unprotected",
-        "sources": [
-          {
-            "protection": "unprotected",
-            "reference": {
-              "location": {
-                "field": "covers",
-                "type": "frontmatter"
-              },
-              "source": "guide-index",
-              "syntax": "frontmatter",
-              "target": "nodex.toml"
-            },
-            "rules": []
-          }
-        ],
-        "syntax": "frontmatter"
       }
     ],
     "violations": [

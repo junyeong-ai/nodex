@@ -68,8 +68,9 @@ pub struct UnresolvedEdge {
 ///
 /// Typed listings and violations describe the same findings. Each warning or
 /// error finding contributes once through its violation under `violation_<rule_id>`.
-/// Every unresolved edge also appears in `unresolved_edges`; informational rows
-/// contribute only to their named category outside `summary.total`.
+/// Every one from an unresolved edge also appears in `unresolved_edges`. An
+/// informational reference is counted under its policy row's name, outside
+/// `summary.total`, and `nodex query issues` lists it only under `--info`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IssueReport {
     pub orphans: Vec<OrphanEntry>,

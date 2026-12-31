@@ -71,6 +71,7 @@ pub(crate) fn run_stale(
 
 pub(crate) fn run_issues(
     root: &Path,
+    info: bool,
     baseline: &crate::commands::baseline::BaselineArg,
     pretty: bool,
     today: Date,
@@ -118,7 +119,7 @@ pub(crate) fn run_issues(
         }
         BaselineResolution::NotApplicable => None,
     };
-    let report = nodex_core::query::issues::find_issues(
+    let mut report = nodex_core::query::issues::find_issues(
         &graph,
         &config,
         root,
@@ -127,6 +128,11 @@ pub(crate) fn run_issues(
         steps.as_deref(),
         today,
     )?;
+    if !info {
+        report
+            .unresolved_edges
+            .retain(|edge| edge.severity != nodex_core::config::UnresolvedSeverity::Info);
+    }
     emit_read_with(report, warnings, &config, pretty);
     Ok(())
 }

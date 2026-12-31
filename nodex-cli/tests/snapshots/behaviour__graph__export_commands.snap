@@ -330,6 +330,12 @@ exit: 0
       {
         "flags": [
           {
+            "long": "info",
+            "repeatable": false,
+            "required": false,
+            "takes_value": false
+          },
+          {
             "long": "baseline",
             "repeatable": false,
             "required": false,

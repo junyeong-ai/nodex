@@ -25,7 +25,7 @@
 - An unresolved reference is a warning, so `check` exits 0 on a broken link, until `rules.severity.unresolved_reference = "error"`.
 - A document's path written as text or in a code span is no reference there: no rule reports it when it breaks, and `rename` names it without editing it. Declared as below, it is an edge like a link.
 - A `covers:` path is read from the project root; a leading `./` makes it relative to the document.
-- A reference to an existing file outside the scope is `info`: `query issues` lists it, `check` does not.
+- A reference to an existing file outside the scope is `info`: `query issues --info` lists it, `check` does not.
 
 ```toml
 [[parser.link_patterns]]     # `docs/guides/a.md` and `docs/guides/a.md § Setup`

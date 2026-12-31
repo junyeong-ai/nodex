@@ -80,6 +80,10 @@ pub enum QueryCommand {
     },
     /// Unified report of every actionable problem (orphans, stale, unresolved edges, rule violations)
     Issues {
+        /// List the references a policy row calls `info` as well, which
+        /// `summary` otherwise only counts
+        #[arg(long)]
+        info: bool,
         #[command(flatten)]
         baseline: crate::commands::baseline::BaselineArg,
     },
@@ -281,7 +285,9 @@ pub fn run(root: &Path, query: QueryCommand, pretty: bool, today: Date) -> Resul
             pretty,
         ),
         QueryCommand::CoveredBy { paths } => traverse::run_covered_by(root, &paths, pretty),
-        QueryCommand::Issues { baseline } => detect::run_issues(root, &baseline, pretty, today),
+        QueryCommand::Issues { info, baseline } => {
+            detect::run_issues(root, info, &baseline, pretty, today)
+        }
         QueryCommand::Similar(args) => score::run_similar(root, args, pretty),
         QueryCommand::Recent(args) => filter::run_recent(root, args, pretty, today),
         QueryCommand::Components { max_size, limit } => {

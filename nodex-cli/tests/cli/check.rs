@@ -219,7 +219,7 @@ orphan_ok_kinds = ["generic"]
         "---\nid: spec-x-sub\ntitle: Sub\nkind: generic\nstatus: active\n---\n# Sub\n",
     );
 
-    let data = run_json(nodex(tmp.path()).args(["query", "issues"]));
+    let data = run_json(nodex(tmp.path()).args(["query", "issues", "--info"]));
     let unresolved = data
         .get("unresolved_edges")
         .and_then(Value::as_array)
@@ -316,7 +316,7 @@ severity = "info"
          # B\n\nsuperseded by [[doc-purged]] at the time\n",
     );
 
-    let data = run_json(nodex(project).args(["query", "issues"]));
+    let data = run_json(nodex(project).args(["query", "issues", "--info"]));
     let severities: std::collections::BTreeMap<&str, &str> = data
         .get("unresolved_edges")
         .and_then(Value::as_array)
@@ -462,7 +462,7 @@ severity = "error"
         json!({"type": "unrecorded"}),
         "{check}"
     );
-    let issues = run_json(nodex(root).args(["query", "issues"]));
+    let issues = run_json(nodex(root).args(["query", "issues", "--info"]));
     let histories: Vec<(&str, &Value)> = issues["unresolved_edges"]
         .as_array()
         .expect("unresolved_edges")
@@ -528,7 +528,7 @@ severity = "info"
         "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n\nSee [spec](../specs/x.md) and [gone](missing.md).\n",
     );
 
-    let data = run_json(nodex(tmp.path()).args(["query", "issues"]));
+    let data = run_json(nodex(tmp.path()).args(["query", "issues", "--info"]));
     let unresolved = data
         .get("unresolved_edges")
         .and_then(Value::as_array)
@@ -1753,7 +1753,7 @@ severity="info"
                 .count(),
             1
         );
-        let issues = run_json(nodex(root).args(["query", "issues"]));
+        let issues = run_json(nodex(root).args(["query", "issues", "--info"]));
         assert_eq!(issues["unresolved_edges"].as_array().unwrap().len(), 2);
     }
 }

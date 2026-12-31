@@ -92,40 +92,7 @@ exit: 0
       },
       "total": 1
     },
-    "unresolved_edges": [
-      {
-        "cause": "excluded_from_scope",
-        "location": "frontmatter:covers",
-        "policy_name": "excluded_target",
-        "raw_target": "nodex.toml",
-        "reason": "target exists on disk but is excluded from scope",
-        "relation": "covers",
-        "severity": "info",
-        "sought": [
-          "nodex.toml",
-          "docs/nodex.toml"
-        ],
-        "source": "guide-overview",
-        "source_path": "docs/overview.md",
-        "source_protection": "unprotected",
-        "sources": [
-          {
-            "protection": "unprotected",
-            "reference": {
-              "location": {
-                "field": "covers",
-                "type": "frontmatter"
-              },
-              "source": "guide-overview",
-              "syntax": "frontmatter",
-              "target": "nodex.toml"
-            },
-            "rules": []
-          }
-        ],
-        "syntax": "frontmatter"
-      }
-    ],
+    "unresolved_edges": [],
     "violations": [
       {
         "details": {

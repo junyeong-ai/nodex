@@ -5198,7 +5198,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "Aggregate of actionable findings and informational references.\n\nTyped listings and violations describe the same findings. Each warning or\nerror finding contributes once through its violation under `violation_<rule_id>`.\nEvery unresolved edge also appears in `unresolved_edges`; informational rows\ncontribute only to their named category outside `summary.total`.",
+        "description": "Aggregate of actionable findings and informational references.\n\nTyped listings and violations describe the same findings. Each warning or\nerror finding contributes once through its violation under `violation_<rule_id>`.\nEvery one from an unresolved edge also appears in `unresolved_edges`. An\ninformational reference is counted under its policy row's name, outside\n`summary.total`, and `nodex query issues` lists it only under `--info`.",
         "properties": {
           "orphans": {
             "items": {
