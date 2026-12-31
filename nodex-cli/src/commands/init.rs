@@ -258,7 +258,9 @@ immutable_baseline = "HEAD"
 
 [detection]
 stale_days = 180
-orphan_grace_days = 14
+# Days after `created:` a document may stand with nothing pointing at it. Above
+# 0, a commit that adds one passes and an unrelated later run reports it.
+orphan_grace_days = 0
 # Kinds whose nodes are leaf-by-design and never expected to have inbound
 # edges (entry-point skills, package READMEs, runbooks). Listed kinds are
 # skipped by orphan detection wholesale; the per-node `orphan_ok: true`

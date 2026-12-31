@@ -1134,12 +1134,11 @@ pub struct DetectionConfig {
     /// project could not ask for. Mirrors `git_drift_threshold`.
     #[serde(default)]
     pub stale_days: Option<u32>,
-    /// Number of days after document creation during which orphan detection is suppressed.
+    /// Days after `created` during which orphan detection passes a document over.
     ///
-    /// New documents are often in a grace period where they haven't yet been linked from
-    /// other documents. This setting allows them to exist without triggering orphan warnings.
-    ///
-    /// Default: 14 days. Set to 0 to disable grace period and require immediate linking.
+    /// None by default: a grace ends on a day no commit changes the document,
+    /// so the commit that left it unlinked passes and an unrelated one answers
+    /// for it.
     ///
     /// One of four independent exemptions, each narrowing the population
     /// orphan detection guards ([`crate::query::detect::find_orphans`]):
@@ -1155,7 +1154,7 @@ pub struct DetectionConfig {
     /// `0` is meaningful (no warmup window — orphan-check immediately).
     /// This differs deliberately from threshold settings like `stale_days`,
     /// where `0` would be ambiguous between "off" and "flag everything".
-    #[serde(default = "default_orphan_grace_days")]
+    #[serde(default)]
     pub orphan_grace_days: u32,
     /// Kinds whose nodes are skipped by orphan detection regardless of incoming-edge count.
     ///
@@ -1213,7 +1212,7 @@ impl Default for DetectionConfig {
     fn default() -> Self {
         Self {
             stale_days: None,
-            orphan_grace_days: default_orphan_grace_days(),
+            orphan_grace_days: 0,
             orphan_ok_kinds: Vec::new(),
             superseded_reference_ok_kinds: Vec::new(),
             superseded_reference_ok_relations: Vec::new(),
@@ -1354,10 +1353,6 @@ fn default_git_drift_relations() -> Vec<String> {
         "implements".to_string(),
         "covers".to_string(),
     ]
-}
-
-fn default_orphan_grace_days() -> u32 {
-    14
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
