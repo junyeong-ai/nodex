@@ -550,6 +550,50 @@ impl ViolationDetails {
         }
     }
 
+    /// Name by the id `change` gives it a document this finding is about.
+    ///
+    /// A `RemovedCitation` keeps the id of the baseline, which holds the
+    /// document it is about, and an unresolved target is what its author wrote.
+    pub(crate) fn follow_id(&mut self, change: crate::mutate::IdChange<'_>) {
+        let follow = |id: &mut String| {
+            if id == change.from {
+                *id = change.to.to_string();
+            }
+        };
+        match self {
+            Self::Cycle { member, .. } => follow(member),
+            Self::SupersededReference { target, .. } => follow(target),
+            Self::UniqueNumbering { members: ids, .. }
+            | Self::GitDriftUnmeasurable { targets: ids, .. } => {
+                ids.iter_mut().for_each(follow);
+                ids.sort_unstable();
+            }
+            Self::ParseFailure { .. }
+            | Self::FieldParse { .. }
+            | Self::RequiredField { .. }
+            | Self::ForbiddenField { .. }
+            | Self::ExplicitField { .. }
+            | Self::FieldType { .. }
+            | Self::FieldEnum { .. }
+            | Self::UnknownField { .. }
+            | Self::CrossField { .. }
+            | Self::Orphan
+            | Self::RemovedCitation { .. }
+            | Self::StaleReview { .. }
+            | Self::GitDrift { .. }
+            | Self::GitDriftHistoryIncomplete { .. }
+            | Self::FilenamePattern { .. }
+            | Self::SequentialNumbering { .. }
+            | Self::External { .. }
+            | Self::FrontmatterFieldImmutable { .. }
+            | Self::StatusImmutable { .. }
+            | Self::StatusTransition { .. }
+            | Self::StatusEntry { .. }
+            | Self::BodyImmutable { .. }
+            | Self::UnresolvedReference { .. } => {}
+        }
+    }
+
     /// The part of the document this finding is about, or `None` when it is
     /// about the document as a whole.
     ///

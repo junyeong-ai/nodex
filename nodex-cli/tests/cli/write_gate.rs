@@ -1537,3 +1537,55 @@ fn a_rename_refused_by_a_rule_that_is_not_a_lock_says_which_rule_and_what_it_sai
         "no lock refused this: {message}"
     );
 }
+
+/// What a document already breaks is not what its move adds, and that holds
+/// where the move changes the id its findings are known by.
+#[test]
+fn a_rename_that_changes_an_id_answers_only_for_the_findings_it_adds() {
+    let tmp = scratch();
+    fs::write(
+        tmp.path().join("nodex.toml"),
+        r#"
+[scope]
+include = ["docs/**/*.md"]
+
+[kinds]
+allowed = ["generic", "adr"]
+
+[[identity.kind_rules]]
+glob = "docs/adr/**"
+kind = "adr"
+
+[schema]
+required = ["owner"]
+
+[[schema.overrides]]
+kinds = ["adr"]
+required = ["reviewed"]
+
+[[rules.naming]]
+glob = "docs/*.md"
+pattern = '^\d{4}-.*\.md$'
+unique = true
+"#,
+    )
+    .unwrap();
+    write_doc(tmp.path(), "docs/0001-a.md", "# A\n");
+    write_doc(tmp.path(), "docs/0001-b.md", "# B\n");
+
+    // No owner, and a number `0001-a.md` has too: both stood before.
+    let data = run_json(nodex(tmp.path()).args(["rename", "docs/0001-b.md", "docs/0001-c.md"]));
+    assert_eq!(data["id_stability"]["type"], "changed", "{data}");
+
+    let refused = nodex(tmp.path())
+        .args(["rename", "docs/0001-c.md", "docs/adr/c.md"])
+        .output()
+        .expect("ran");
+    let envelope: Value = serde_json::from_slice(&refused.stdout).expect("json");
+    assert_eq!(envelope["error"]["code"], "CONTENT_VIOLATIONS");
+    let message = envelope["error"]["message"].as_str().expect("message");
+    assert!(
+        message.contains("reviewed") && !message.contains("owner"),
+        "the field the new kind requires, and not the one already missing: {message}"
+    );
+}

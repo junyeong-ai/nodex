@@ -366,6 +366,7 @@ pub fn scaffold(
         root,
         config,
         &before.graph,
+        None,
         &[(
             rel_path.clone(),
             crate::builder::scanner::Proposed::Content(content.clone()),

@@ -1448,6 +1448,13 @@ pub enum ProposalDiff {
     OverWorkingTree,
 }
 
+/// The id a write changes on a document that stays the document it was.
+#[derive(Debug, Clone, Copy)]
+pub struct IdChange<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+}
+
 /// What a proposal introduces: the check violations the project would
 /// carry after it that it does not carry now.
 ///
@@ -1568,11 +1575,15 @@ impl Introduced {
 ///
 /// `before` is the graph the seam reasoned across, so the delta answers
 /// for the project the operator is actually looking at. `diff` selects
-/// which delta the diff-aware rules see ([`ProposalDiff`]).
+/// which delta the diff-aware rules see ([`ProposalDiff`]). A finding pairs by
+/// the id of its document, so one the project carries is read under the id
+/// `id_change` leaves that document with.
+#[expect(clippy::too_many_arguments)]
 pub fn introduced(
     root: &Path,
     config: &Config,
     before: &crate::model::Graph,
+    id_change: Option<IdChange<'_>>,
     proposal: &[(PathBuf, Proposed)],
     diff: ProposalDiff,
     probe: &BaselineProbe,
@@ -1599,6 +1610,25 @@ pub fn introduced(
     // One reading of git for both passes: the proposal is unwritten
     // bytes, and no unwritten byte is a commit.
     let history = crate::history::ProjectHistory::of(config, root)?;
+    let mut carried = crate::rules::run_rules(
+        gate_rules(config),
+        before,
+        config,
+        ProjectFiles::working_tree(root),
+        &history,
+        crate::rules::Since::Introduced {
+            baseline: standing.as_ref(),
+            changes: &unchanged,
+        },
+        before_steps.as_deref(),
+        today,
+    )?
+    .violations;
+    if let Some(change) = id_change {
+        for violation in &mut carried {
+            violation.follow_id(change);
+        }
+    }
     Ok(Introduced {
         locks: gate_rules(config)
             .iter()
@@ -1620,20 +1650,7 @@ pub fn introduced(
                 today,
             )?
             .violations,
-            &crate::rules::run_rules(
-                gate_rules(config),
-                before,
-                config,
-                ProjectFiles::working_tree(root),
-                &history,
-                crate::rules::Since::Introduced {
-                    baseline: standing.as_ref(),
-                    changes: &unchanged,
-                },
-                before_steps.as_deref(),
-                today,
-            )?
-            .violations,
+            &carried,
         ),
     })
 }

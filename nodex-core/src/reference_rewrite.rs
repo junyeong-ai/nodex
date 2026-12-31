@@ -41,10 +41,9 @@ use crate::parser::body::trim_span;
 /// read the first's output as the text its author had written.
 ///
 /// `rewriting` says which document of the move this content is, which is
-/// where it stood when its text was written and where it stands after —
-/// and, for the document the move carries, that a reference of its own to
-/// itself still names itself wherever it lands. `old_path` / `new_path`
-/// are that document's project-root-relative paths.
+/// where it stood when its text was written and where it stands after.
+/// `old_path` / `new_path` are the project-root-relative paths of the
+/// document the move carries.
 ///
 /// Markdown links, `[[wikilinks]]` (when enabled), and
 /// `[[parser.link_patterns]]` custom references are all handled. The
@@ -232,15 +231,10 @@ fn moved_cover(value: &str, moving: &Moving<'_>, worlds: Worlds<'_>) -> Option<R
         _ => None,
     };
     let named = bound(moving.from_dir, worlds.before)?;
-    let itself = named.path == moving.old_norm;
-    let stands = if itself {
+    let stands = if named.path == moving.old_norm {
         moving.new_norm
     } else {
         named.path.as_str()
-    };
-    let intends = match (moving.rewriting, itself) {
-        (Rewriting::Moved, true) => worlds.after.id_at(stands)?.to_string(),
-        _ => named.id.clone(),
     };
     if bound(moving.to_dir, worlds.after).is_some_and(|after| after.path == stands) {
         return None;
@@ -260,7 +254,10 @@ fn moved_cover(value: &str, moving: &Moving<'_>, worlds: Worlds<'_>) -> Option<R
         .flatten()
         .filter(|spelling| spelling != value)
         .collect();
-    (!spellings.is_empty()).then_some(Repoint { spellings, intends })
+    (!spellings.is_empty()).then_some(Repoint {
+        spellings,
+        intends: named.id,
+    })
 }
 
 /// The move one document's references are read against: which of the two
@@ -294,14 +291,8 @@ impl Moving<'_> {
     }
 }
 
-/// Which document of a move a rewrite is reading.
-///
-/// The two stand in different places before and after, and one of them
-/// carries a fact no pair of directories can: a reference the moved
-/// document makes to itself names itself wherever it lands, whatever the
-/// project comes to call it. Every other reference names some other
-/// document, and what the move leaves standing at a path is not evidence
-/// about which document that is.
+/// Which document of a move a rewrite is reading, and so where its
+/// references are read from before the move and after it.
 #[derive(Clone, Copy)]
 pub enum Rewriting<'a> {
     /// A document the move leaves where it is, standing in this
@@ -362,8 +353,8 @@ pub struct Rewritten {
 pub struct Rebound {
     /// The reference as it is spelled.
     pub reference: String,
-    /// The document it named before the move, or `None` where it named
-    /// nothing — a dangling reference the move makes bind, which clears
+    /// The document it named before the move, by the id it has after, or
+    /// `None` where it named nothing — a dangling reference the move makes bind, which clears
     /// the very unresolved edge that would otherwise have reported it.
     pub was: Option<String>,
     /// The document it names now.
@@ -961,11 +952,11 @@ fn moved_target(
     extensions: &[String],
 ) -> Option<Repoint> {
     let &Moving {
-        rewriting,
         from_dir,
         to_dir,
         old_norm,
         new_norm,
+        ..
     } = moving;
     let forward = crate::path_guard::forward_str(target);
     // The ladder is asked about the reference as it is written, `./` and
@@ -983,21 +974,10 @@ fn moved_target(
         return None;
     };
     // Where the document it named stands once the move has happened.
-    let itself = named.path == old_norm;
-    let stands = if itself {
+    let stands = if named.path == old_norm {
         new_norm
     } else {
         named.path.as_str()
-    };
-    // What the write has to name. The document the reference named, read
-    // before the mutation could bear on the answer — except where the
-    // reference is the moved document's own to itself, which names itself
-    // wherever it lands: the bytes the reference lives in are the bytes at
-    // the destination, so there is no other document the write could
-    // reach and nothing for the project to be asked about.
-    let intends = match (rewriting, itself) {
-        (Rewriting::Moved, true) => worlds.after.id_at(stands)?.to_string(),
-        _ => named.id,
     };
     if let PathBinding::Bound(after) = path_binding(
         form.syntax(),
@@ -1065,7 +1045,10 @@ fn moved_target(
         .flatten()
         .filter(|spelling| spelling != target)
         .collect();
-    (!spellings.is_empty()).then_some(Repoint { spellings, intends })
+    (!spellings.is_empty()).then_some(Repoint {
+        spellings,
+        intends: named.id,
+    })
 }
 
 /// Render `new_path` as a link target in the author's style: in `frame`, as

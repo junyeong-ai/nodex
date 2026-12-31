@@ -190,91 +190,33 @@ fn a_move_says_nothing_about_a_self_reference_it_leaves_correctly_spelled() {
 }
 
 #[test]
-fn a_rename_carries_the_moved_document_own_reference_to_itself() {
-    // A reference a document makes to itself names itself wherever it
-    // lands, whatever the project comes to call it — the bytes it lives
-    // in are the bytes at the destination, so there is no other document
-    // the write could reach. Refusing it over an id the move shifted buys
-    // nothing and costs the document its own reference.
+fn a_rename_carries_the_references_to_a_document_whose_id_follows_its_path() {
+    // A document with no frontmatter has nowhere to keep its id, so the
+    // move gives it another. It is the same document all the same: what
+    // names it by its path, its own link to itself included, follows it.
     let tmp = scratch();
     let root = tmp.path();
     fs::write(
         root.join("nodex.toml"),
-        "[scope]\ninclude = [\"**/*.md\"]\n",
+        "[scope]\ninclude = [\"**/*.md\"]\n[parser]\nwikilink_enabled = true\n",
     )
     .unwrap();
-    fs::create_dir_all(root.join("a")).unwrap();
-    fs::write(root.join("a/r.md"), "[self](r.md)\n").unwrap();
-    let env = run_envelope(nodex(root).args(["rename", "a/r.md", "a/r2.md"]));
-    assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    assert!(
-        fs::read_to_string(root.join("a/r2.md"))
-            .unwrap()
-            .contains("[self](r2.md)"),
-        "the self-reference follows the document"
-    );
-    let env = run_envelope(nodex(root).args(["query", "issues"]));
-    assert_eq!(
-        env.pointer("/data/unresolved_edges")
-            .and_then(Value::as_array)
-            .map(Vec::len),
-        Some(0),
-        "nothing was left dangling: {env:?}"
-    );
-}
-
-#[test]
-fn a_rename_leaves_references_to_a_document_whose_identity_it_cannot_carry() {
-    // A document carrying no frontmatter has nowhere to anchor its id, so
-    // a rename that changes the stem gives it a different one, and the
-    // document the references named is not in the project the rename
-    // leaves. A repoint would be a repoint at whatever stands there, and
-    // what stands there is the thing in doubt — so the references are left
-    // as they are, and the edge they carried comes to dangle where every
-    // reader can see it.
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"**/*.md\"]\n",
-    )
-    .unwrap();
-    fs::write(root.join("bare.md"), "just body\n").unwrap();
+    write_doc(root, "a/bare.md", "[self](bare.md)\n");
     write_doc(
         root,
         "r.md",
-        "---\nid: r\ntitle: R\nkind: generic\nstatus: active\n---\n[x](bare.md)\n",
+        "---\nid: r\ntitle: R\ncovers:\n  - a/bare.md\n---\n[x](a/bare.md) [[a/bare]]\n",
     );
-    let env = run_envelope(nodex(root).args(["rename", "bare.md", "renamed.md"]));
-    assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
+    let env = run_envelope(nodex(root).args(["rename", "a/bare.md", "b/moved.md"]));
+    assert_eq!(env["data"]["id_stability"]["type"], "changed", "{env}");
+    assert_eq!(env["data"]["completion"], "complete", "{env}");
     assert_eq!(
-        env.pointer("/data/total_updated").and_then(Value::as_u64),
-        Some(0)
+        fs::read_to_string(root.join("b/moved.md")).unwrap(),
+        "[self](moved.md)\n"
     );
-    assert!(
-        fs::read_to_string(root.join("r.md"))
-            .unwrap()
-            .contains("[x](bare.md)"),
-        "no repoint was written over an identity the rename could not carry"
-    );
-    let warnings = env.get("warnings").and_then(Value::as_array).expect("warn");
-    assert!(
-        warnings
-            .iter()
-            .filter_map(warning_msg)
-            .any(|w| w.contains("generic-bare") && w.contains("generic-renamed")),
-        "the rename names the identity it could not carry: {warnings:?}"
-    );
-    let env = run_envelope(nodex(root).args(["query", "issues"]));
-    let unresolved = env
-        .pointer("/data/unresolved_edges")
-        .and_then(Value::as_array)
-        .expect("unresolved");
-    assert!(
-        unresolved
-            .iter()
-            .any(|edge| edge.get("source").and_then(Value::as_str) == Some("r")),
-        "the reference the rename left is read as the dangling one it is: {unresolved:?}"
+    assert_eq!(
+        fs::read_to_string(root.join("r.md")).unwrap(),
+        "---\nid: r\ntitle: R\ncovers:\n  - b/moved.md\n---\n[x](b/moved.md) [[b/moved]]\n"
     );
 }
 
@@ -284,50 +226,35 @@ fn a_move_writes_no_repoint_where_the_moved_file_changes_which_document_it_is() 
     // A relative symlink carried across directories resolves to different
     // bytes, so the document standing at the destination is not the one
     // that stood at the source. The reference named the one that stood at
-    // the source; nothing the move leaves is it, so nothing is written.
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"**/*.md\"]\n\
-         exclude = [\"a/target.md\", \"b/target.md\"]\n",
-    )
-    .unwrap();
-    write_doc(
-        root,
-        "a/target.md",
-        "---\nid: document-a\ntitle: A\nkind: generic\nstatus: active\n---\na\n",
-    );
-    write_doc(
-        root,
-        "b/target.md",
-        "---\nid: document-b\ntitle: B\nkind: generic\nstatus: active\n---\nb\n",
-    );
-    write_doc(
-        root,
-        "ref.md",
-        "---\nid: referrer\ntitle: R\nkind: generic\nstatus: active\n---\n[t](a/link.md)\n",
-    );
-    std::os::unix::fs::symlink("target.md", root.join("a/link.md")).unwrap();
-    let env = run_envelope(nodex(root).args(["rename", "a/link.md", "b/link.md"]));
-    assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    assert!(
-        fs::read_to_string(root.join("ref.md"))
-            .unwrap()
-            .contains("[t](a/link.md)"),
-        "the reference is left as it is rather than pointed at another document"
-    );
-    let env = run_envelope(nodex(root).args(["query", "node", "referrer"]));
-    let outgoing = env
-        .pointer("/data/outgoing")
-        .and_then(Value::as_array)
-        .expect("outgoing");
-    assert!(
-        outgoing
-            .iter()
-            .all(|edge| edge.get("target").and_then(Value::as_str) != Some("document-b")),
-        "no edge was moved onto the document the link came to resolve to: {outgoing:?}"
-    );
+    // the source; nothing the move leaves is it, so nothing is written —
+    // whether the two declare their ids or take them from the path.
+    for declared in [true, false] {
+        let tmp = scratch();
+        let root = tmp.path();
+        fs::write(
+            root.join("nodex.toml"),
+            "[scope]\ninclude = [\"**/*.md\"]\n\
+             exclude = [\"a/target.md\", \"b/target.md\"]\n",
+        )
+        .unwrap();
+        for side in ["a", "b"] {
+            let id = match declared {
+                true => format!("---\nid: document-{side}\n---\n"),
+                false => String::new(),
+            };
+            write_doc(root, &format!("{side}/target.md"), &format!("{id}{side}\n"));
+        }
+        write_doc(root, "ref.md", "---\nid: referrer\n---\n[t](a/link.md)\n");
+        std::os::unix::fs::symlink("target.md", root.join("a/link.md")).unwrap();
+        let env = run_envelope(nodex(root).args(["rename", "a/link.md", "b/link.md"]));
+        assert_eq!(env["data"]["completion"], "partial", "{env}");
+        assert!(
+            fs::read_to_string(root.join("ref.md"))
+                .unwrap()
+                .contains("[t](a/link.md)"),
+            "the reference is left as it is rather than pointed at another document"
+        );
+    }
 }
 
 #[test]

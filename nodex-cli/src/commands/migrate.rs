@@ -393,6 +393,7 @@ pub fn run(
             root,
             &config,
             &before.graph,
+            None,
             &proposal,
             nodex_core::ProposalDiff::Configured,
             &probe,

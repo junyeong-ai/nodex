@@ -901,7 +901,17 @@ mod tests {
                 .last_removed
                 .as_ref()
                 .map(|removed| day(&removed.commit)),
-            ledger.bindings().id_at(path).unwrap().to_owned(),
+            crate::builder::resolver::resolve_target(
+                crate::model::ReferenceSyntax::Frontmatter,
+                path,
+                crate::model::edge::PATH_ONLY_RELATION,
+                Path::new(""),
+                &ledger.bindings(),
+                &[],
+            )
+            .id()
+            .unwrap()
+            .to_owned(),
         )
     }
 

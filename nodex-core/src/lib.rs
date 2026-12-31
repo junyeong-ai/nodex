@@ -71,9 +71,9 @@ pub use model::{
     ResolvedTarget, Status, TargetHistory, TargetRecord, UnresolvedCause,
 };
 pub use mutate::{
-    BaselineBinding, BaselineProbe, GraphedBaseline, HeldBack, Introduced, Kept, Narrowing,
-    PlanOutcome, Planned, ProposalDiff, Refusal, Refusals, introduced, named_parts, narrow,
-    plan_file, stage_plan, write_plan,
+    BaselineBinding, BaselineProbe, GraphedBaseline, HeldBack, IdChange, Introduced, Kept,
+    Narrowing, PlanOutcome, Planned, ProposalDiff, Refusal, Refusals, introduced, named_parts,
+    narrow, plan_file, stage_plan, write_plan,
 };
 pub use query::dependents::{DependentEntry, DependentsReport, find_dependents};
 pub use query::detect::{OrphanEntry, StaleEntry, find_orphans, find_stale};

@@ -210,6 +210,17 @@ impl Violation {
             details,
         }
     }
+
+    /// State what this finding is about by the id `change` leaves its
+    /// document with. `message` keeps the words the rule gave it.
+    pub(crate) fn follow_id(&mut self, change: crate::mutate::IdChange<'_>) {
+        if let Some(id) = &mut self.node_id
+            && id == change.from
+        {
+            *id = change.to.to_string();
+        }
+        self.details.follow_id(change);
+    }
 }
 
 /// Everything a [`Rule`] is allowed to read while evaluating. Bundling

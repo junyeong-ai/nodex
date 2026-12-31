@@ -304,7 +304,11 @@ pub fn run(
         }
     }
 
-    let offered_before = nodex_core::builder::resolver::Bindings::of_graph(&before.graph);
+    let id_change = moved.as_ref().and_then(RewrittenDocument::id_change);
+    let mut offered_before = nodex_core::builder::resolver::Bindings::of_graph(&before.graph);
+    if let Some(change) = id_change {
+        offered_before = offered_before.with_id_at(&old_forward, change.to);
+    }
     let offered_after = nodex_core::builder::resolver::Bindings::of_graph(&proposed.graph);
     // History is read only for a project that keeps some references as written.
     let mut policies = config.detection.unresolved_policy.iter();
@@ -419,6 +423,7 @@ pub fn run(
         root,
         &config,
         &before.graph,
+        id_change,
         &final_proposal,
         nodex_core::ProposalDiff::Configured,
         &probe,
@@ -1013,6 +1018,22 @@ struct RewrittenDocument {
     /// The source's rewritten bytes, when the id had to be anchored into them.
     anchor: Option<String>,
     stability: IdStability,
+}
+
+impl RewrittenDocument {
+    /// The id the move changes on this document. `None` where a moved symlink
+    /// reaches other bytes from the destination: what stands there is another
+    /// document, and nothing said of this one is said of it.
+    fn id_change(&self) -> Option<nodex_core::IdChange<'_>> {
+        match (&self.stability, &self.destination) {
+            (IdStability::Changed { from, to }, Proposed::Content(content))
+                if *content == self.original =>
+            {
+                Some(nodex_core::IdChange { from, to })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// What the moved symlink will resolve to from its destination.

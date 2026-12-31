@@ -42,9 +42,17 @@ impl Bindings {
         self
     }
 
-    /// The document standing at `path`, if this reading holds one.
-    pub(crate) fn id_at(&self, path: &str) -> Option<&str> {
-        self.path_index.get(path).map(String::as_str)
+    /// These bindings, with the document at `path` bound there by `id`.
+    ///
+    /// Two readings of a project agree on a document by its id, so where a
+    /// mutation changes that id the reading before it states the one the
+    /// document has after. The id it had stays an id of this reading: a
+    /// reference spelling it named a document, and names none afterwards.
+    pub fn with_id_at(mut self, path: &str, id: &str) -> Self {
+        if let Some(bound) = self.path_index.get_mut(path) {
+            *bound = id.to_string();
+        }
+        self
     }
 
     pub(crate) fn path_of_id(&self, id: &str) -> Option<&str> {
@@ -560,7 +568,9 @@ pub(crate) fn reference_resolves_to(
 ///
 /// A pair, because every question the seam asks is really two — what a
 /// reference named, and what it names once the mutation lands — and the
-/// two are only ever meaningful together.
+/// two are only ever meaningful together. The answers are compared by id, so
+/// a document the mutation gives another id has that one in both
+/// ([`Bindings::with_id_at`]).
 #[derive(Debug, Clone, Copy)]
 pub struct Worlds<'a> {
     pub before: &'a Bindings,
