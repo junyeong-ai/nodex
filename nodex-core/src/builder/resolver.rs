@@ -142,10 +142,9 @@ pub(crate) enum PathBinding {
     Bound(Binding),
     /// No frame of it is a document — and the id rung is next.
     Unbound,
-    /// Root-anchored, which means nothing inside a project-relative
-    /// graph.
+    /// Opens with `/` in a syntax where that names no project path.
     Absolute,
-    /// The source-relative frame leaves the project root.
+    /// The frame it is in leaves the project root.
     Escapes,
 }
 
@@ -155,19 +154,22 @@ pub(crate) enum PathBinding {
 /// points at. A rewrite has to re-spell the reference, so it needs the
 /// two facts that decide a spelling: which path the ladder matched — the
 /// document may be about to stand somewhere else — and which frame read
-/// it, because a root-relative reference is re-rendered root-relative and
-/// a source-relative one from wherever the referring file now sits.
+/// it, because a reference read from the root is re-rendered from the root
+/// and a source-relative one from wherever the referring file now sits.
 pub(crate) struct Binding {
     pub(crate) id: String,
     pub(crate) path: String,
     pub(crate) frame: Frame,
 }
 
-/// The two path frames of the ladder, in probe order.
-#[derive(PartialEq, Eq)]
+/// The path frames of the ladder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Frame {
     /// Read from the project root — the spelling a move never changes.
     Root,
+    /// Read from the project root because the reference opens with `/`,
+    /// which a re-rendered one keeps.
+    Rooted,
     /// Read from the referring file's own directory.
     Relative,
 }
@@ -180,45 +182,20 @@ pub(crate) fn path_binding(
     extensions: &[String],
     document_ref: bool,
 ) -> PathBinding {
-    let Some((here, normalized)) = frame_and_path(target) else {
+    let Some(path) = StatedPath::read(syntax, target) else {
         return PathBinding::Absolute;
     };
-    let here = here || syntax == crate::model::edge::ReferenceSyntax::Markdown;
-    let normalized = normalized.as_str();
-
-    // 1. Literal (root-relative) path, then with each configured extension
-    //    appended so a bare `[[guides/intro]]` finds `guides/intro.md`.
-    //    `[text](path.md)` already carries its extension and matches here.
-    //    Skipped for a reference that opens `./`, which says which frame
-    //    it is in and is read that way by everything else that follows it.
-    if !here
-        && let Some((path, id)) =
-            match_path(normalized, &bindings.path_index, extensions, document_ref)
-    {
-        return PathBinding::Bound(Binding {
-            id,
-            path,
-            frame: Frame::Root,
-        });
-    }
-
-    // 2. Same candidate, resolved relative to the source file's directory.
-    match crate::path_guard::normalize_relative(&source_dir.join(normalized)) {
-        Some(rel) => {
-            if let Some((path, id)) =
-                match_path(&rel, &bindings.path_index, extensions, document_ref)
-            {
-                return PathBinding::Bound(Binding {
-                    id,
-                    path,
-                    frame: Frame::Relative,
-                });
-            }
-        }
+    for (frame, base) in path.bases(source_dir) {
         // More `..` than directories to consume — the path escapes the
         // project root. Surfaced (never silently dropped) so a crafted
         // link can't match an unrelated in-scope node.
-        None => return PathBinding::Escapes,
+        let Some(base) = base else {
+            return PathBinding::Escapes;
+        };
+        if let Some((path, id)) = match_path(&base, &bindings.path_index, extensions, document_ref)
+        {
+            return PathBinding::Bound(Binding { id, path, frame });
+        }
     }
     PathBinding::Unbound
 }
@@ -328,80 +305,112 @@ pub(crate) fn reference_path_candidates(
     candidates
 }
 
-/// A reference's path as its segments actually name it, and whether it
-/// said which frame it is in — or `None` where it is root-anchored, the
-/// one shape no rung of the ladder will take.
+/// A reference's path as its segments actually name it, and the frame its
+/// spelling puts it in.
 ///
 /// Every reader of a reference's path begins here, so each of them means
-/// the same thing by one. A root-anchored path inside a project-relative
-/// graph is meaningless; keeping it would let `[link](/etc/passwd.md)`
-/// accidentally hit a node with the literal path `/etc/passwd.md` if one
-/// ever existed. `Path::has_root` (not `is_absolute`) is the
-/// cross-platform predicate — on Windows the latter only returns true for
-/// drive-letter or verbatim forms, missing drive-relative `/etc/passwd` /
-/// `\etc\passwd`. It is asked of the path exactly as written, before
-/// anything is taken off it, because a leading empty segment is what says
-/// root and nothing else does.
-///
-/// `./x` says the frame out loud: CommonMark, every filesystem, and every
-/// editor that follows the link read it from the directory the document
-/// is in, and never from the project root. So the marker is not noise to
-/// be normalised away — it is the reference telling the resolver which
-/// rung it belongs on, and the graph binding it anywhere else describes a
-/// link nobody else follows there.
-///
-/// Everything else a segment list can carry that names nothing *is*
-/// noise, and is dropped so the ladder never sees it: a repeated
-/// separator and a `.` segment are the same path to POSIX, to Windows,
-/// and to every reader that resolves a link, with no lookup involved.
-/// Left standing they are read as something else entirely — `.//x.md`
-/// with one `./` taken off is a spelling the root check would call
-/// absolute, and `docs//x.md` misses an index key it is the same path as.
-///
-/// `..` is not noise and stays: it is an operation on what precedes it,
-/// and *where* it is resolved decides which frame a reference binds in —
-/// a question the ladder below owns and this must not answer early.
-fn frame_and_path(raw: &str) -> Option<(bool, String)> {
-    let forward = crate::path_guard::forward_str(raw);
-    if Path::new(&forward).has_root() {
-        return None;
+/// the same thing by one.
+struct StatedPath {
+    /// `None` where the spelling leaves the frame open, and the ladder tries
+    /// the root before the referring file's directory.
+    frame: Option<Frame>,
+    path: String,
+}
+
+impl StatedPath {
+    /// `None` for a path opening with `/` anywhere but in a Markdown link.
+    ///
+    /// A Markdown link is read from the directory its document is in, and one
+    /// opening with `/` from the root the site is served from or the
+    /// repository is browsed at, which here is the project root: the one root
+    /// every path of a project is written from. No wikilink vocabulary, link
+    /// pattern or `covers` gives a leading `/` that meaning, so there it is a
+    /// path of the machine's and names nothing in the project.
+    ///
+    /// `Path::has_root` (not `is_absolute`) is the cross-platform predicate —
+    /// on Windows the latter only returns true for drive-letter or verbatim
+    /// forms, missing drive-relative `/etc/passwd` / `\etc\passwd`. It is
+    /// asked of the path exactly as written, before anything is taken off it,
+    /// because a leading empty segment is what says root and nothing else
+    /// does.
+    ///
+    /// `./x` says the frame out loud: CommonMark, every filesystem, and every
+    /// editor that follows the link read it from the directory the document
+    /// is in, and never from the project root. So the marker is not noise to
+    /// be normalised away — it is the reference telling the resolver which
+    /// rung it belongs on, and the graph binding it anywhere else describes a
+    /// link nobody else follows there.
+    ///
+    /// Everything else a segment list can carry that names nothing *is*
+    /// noise, and is dropped so the ladder never sees it: a repeated
+    /// separator and a `.` segment are the same path to POSIX, to Windows,
+    /// and to every reader that resolves a link, with no lookup involved.
+    /// Left standing they are read as something else entirely — `.//x.md`
+    /// with one `./` taken off is a spelling the root check would call
+    /// rooted, and `docs//x.md` misses an index key it is the same path as.
+    ///
+    /// `..` is not noise and stays: it is an operation on what precedes it,
+    /// and *where* it is resolved decides which frame a reference binds in —
+    /// a question [`Self::bases`] owns and this must not answer early.
+    fn read(syntax: crate::model::edge::ReferenceSyntax, raw: &str) -> Option<Self> {
+        let markdown = syntax == crate::model::edge::ReferenceSyntax::Markdown;
+        let forward = crate::path_guard::forward_str(raw);
+        let frame = if Path::new(&forward).has_root() {
+            if !markdown {
+                return None;
+            }
+            Some(Frame::Rooted)
+        } else if markdown || forward.split('/').next() == Some(".") {
+            Some(Frame::Relative)
+        } else {
+            None
+        };
+        let named: Vec<&str> = forward
+            .split('/')
+            .filter(|segment| !matches!(*segment, "." | ""))
+            .collect();
+        Some(Self {
+            frame,
+            path: named.join("/"),
+        })
     }
-    let noise = |segment: &str| matches!(segment, "." | "");
-    if !forward.split('/').any(noise) {
-        return Some((false, forward));
+
+    /// The path each frame of the ladder looks up, in probe order, read by a
+    /// file in `source_dir`: `None` where that frame leaves the project root.
+    ///
+    /// Where the spelling leaves the frame open, the root one is the path
+    /// exactly as written and exists only where that is already normalized —
+    /// index keys are normalized scan paths, so nothing else can bind.
+    fn bases(&self, source_dir: &Path) -> Vec<(Frame, Option<String>)> {
+        use crate::path_guard::normalize_relative;
+        let relative = || {
+            (
+                Frame::Relative,
+                normalize_relative(&source_dir.join(&self.path)),
+            )
+        };
+        match self.frame {
+            Some(Frame::Relative) => vec![relative()],
+            Some(frame) => vec![(frame, normalize_relative(Path::new(&self.path)))],
+            None => normalize_relative(Path::new(&self.path))
+                .filter(|path| *path == self.path)
+                .map(|path| (Frame::Root, Some(path)))
+                .into_iter()
+                .chain([relative()])
+                .collect(),
+        }
     }
-    let here = forward.split('/').next() == Some(".");
-    let named: Vec<&str> = forward
-        .split('/')
-        .filter(|segment| !noise(segment))
-        .collect();
-    Some((here, named.join("/")))
 }
 
 /// The *normalized root-relative* paths a reference `raw`, written from
 /// `source_path`, could resolve to — every [`reference_path_candidates`]
-/// ladder entry under both the root-relative and the source-relative
-/// interpretation, deduped, probe order preserved. Mirrors
-/// [`resolve_target`] exactly, so "what could this link mean" has
-/// exactly one definition, shared by the resolver, the unresolved-edge
-/// cause classifier's disk probe, and the
-/// `[[detection.unresolved_policy]]` glob matcher:
+/// entry under each frame [`StatedPath::bases`] gives it, deduped, probe
+/// order preserved. [`path_binding`] probes the same ones, so "what could
+/// this link mean" has exactly one definition, shared by the resolver, the
+/// unresolved-edge cause classifier's disk probe, and the
+/// `[[detection.unresolved_policy]]` glob matcher.
 ///
-/// - pre-processing matches (forward-slash fold, `./` strip,
-///   root-anchored refusal);
-/// - the root-relative interpretation is the resolver's *literal*
-///   index lookup — the ladder runs over the target exactly as
-///   written, and an entry yields a candidate only when it is already
-///   in normalized form (index keys are normalized scan paths, so
-///   nothing else can bind);
-/// - the source-relative interpretation joins the target onto the
-///   source directory and collapses dot segments through
-///   [`crate::path_guard::normalize_relative`] *first* — escaping
-///   joins dropped, the resolver refuses them — and the extension
-///   ladder then runs over the normalized result, exactly as the
-///   resolver's second probe does. Appending before normalizing would
-///   invent candidates (`docs/a/...md` for a dot-trailing `a/..`) the
-///   resolver never tries.
+/// Without a `source_path` only the frames read from the root are known.
 pub(crate) fn normalized_resolution_candidates(
     syntax: crate::model::edge::ReferenceSyntax,
     raw: &str,
@@ -409,36 +418,22 @@ pub(crate) fn normalized_resolution_candidates(
     extensions: &[String],
     document_ref: bool,
 ) -> Vec<String> {
-    let Some((here, normalized)) = frame_and_path(raw) else {
+    let Some(path) = StatedPath::read(syntax, raw) else {
         return Vec::new();
     };
-    let here = here || syntax == crate::model::edge::ReferenceSyntax::Markdown;
-    let normalized = normalized.as_str();
+    let source_dir = source_path.and_then(Path::parent);
     let mut candidates: Vec<String> = Vec::new();
-    let mut push = |candidate: String| {
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
+    for (frame, base) in path.bases(source_dir.unwrap_or_else(|| Path::new(""))) {
+        if frame == Frame::Relative && source_dir.is_none() {
+            continue;
         }
-    };
-    // Root-relative interpretation: literal, like the resolver's
-    // direct index match — admitted only when already normalized, and
-    // not at all for a reference that says which frame it is in.
-    if !here {
-        for base in reference_path_candidates(normalized, extensions, document_ref) {
-            if crate::path_guard::normalize_relative(Path::new(&base)).as_deref()
-                == Some(base.as_str())
-            {
-                push(base);
+        for candidate in base
+            .iter()
+            .flat_map(|base| reference_path_candidates(base, extensions, document_ref))
+        {
+            if !candidates.contains(&candidate) {
+                candidates.push(candidate);
             }
-        }
-    }
-    // Source-relative interpretation (the resolver's second probe):
-    // normalize the join, then ladder over the normalized form.
-    if let Some(parent) = source_path.and_then(Path::parent)
-        && let Some(rel) = crate::path_guard::normalize_relative(&parent.join(normalized))
-    {
-        for candidate in reference_path_candidates(&rel, extensions, document_ref) {
-            push(candidate);
         }
     }
     candidates
@@ -541,8 +536,7 @@ pub(crate) fn first_candidate_on_disk(
 
 /// Whether a reference `raw`, written from `source_dir`, resolves to
 /// `target_path` (project-root-relative, forward-slashed) under the same
-/// candidate ladder the resolver uses — literal first, then resolved
-/// relative to the source directory. Shared with `impact`'s dangling-
+/// candidate ladder the resolver uses. Shared with `impact`'s dangling-
 /// reference detection so it agrees with the build on what a link points to.
 pub(crate) fn reference_resolves_to(
     syntax: crate::model::edge::ReferenceSyntax,
@@ -552,21 +546,13 @@ pub(crate) fn reference_resolves_to(
     extensions: &[String],
     document_ref: bool,
 ) -> bool {
-    let Some((here, normalized)) = frame_and_path(raw) else {
-        return false;
-    };
-    let here = here || syntax == crate::model::edge::ReferenceSyntax::Markdown;
-    let normalized = normalized.as_str();
-    let matches = |base: &str| {
-        reference_path_candidates(base, extensions, document_ref)
-            .iter()
+    StatedPath::read(syntax, raw).is_some_and(|path| {
+        path.bases(source_dir)
+            .into_iter()
+            .filter_map(|(_, base)| base)
+            .flat_map(|base| reference_path_candidates(&base, extensions, document_ref))
             .any(|candidate| candidate == target_path)
-    };
-    if !here && matches(normalized) {
-        return true;
-    }
-    crate::path_guard::normalize_relative(&source_dir.join(normalized))
-        .is_some_and(|rel| matches(&rel))
+    })
 }
 
 /// The project a rewrite reads references against: as it stands, and as
@@ -664,18 +650,42 @@ mod tests {
                 "{spelling} names docs/x.md from the root"
             );
         }
-        // A leading empty segment is not noise: it is what says root.
-        assert!(matches!(
+    }
+
+    #[test]
+    fn only_a_markdown_link_opens_with_a_slash_for_the_project_root() {
+        use crate::model::edge::ReferenceSyntax::{Frontmatter, Markdown, Pattern};
+        let nodes = [make_node("x", "docs/x.md")];
+        let bindings = Bindings::of(
+            nodes
+                .iter()
+                .map(|(id, node)| (node.path.as_path(), id.as_str())),
+        );
+        let bound = |syntax, spelling| {
             path_binding(
-                crate::model::edge::ReferenceSyntax::Pattern,
-                "/docs/x.md",
-                Path::new(""),
+                syntax,
+                spelling,
+                Path::new("docs"),
                 &bindings,
-                &extensions,
-                true
-            ),
-            PathBinding::Absolute
+                &[".md".to_string()],
+                true,
+            )
+        };
+        for spelling in ["/docs/x.md", "/docs//x.md", "/docs/sub/../x.md"] {
+            assert!(
+                matches!(bound(Markdown, spelling), PathBinding::Bound(binding)
+                    if binding.id == "x" && binding.frame == Frame::Rooted),
+                "{spelling} names docs/x.md whatever directory links to it"
+            );
+        }
+        assert!(matches!(bound(Markdown, "/x.md"), PathBinding::Unbound));
+        assert!(matches!(
+            bound(Markdown, "/../docs/x.md"),
+            PathBinding::Escapes
         ));
+        for syntax in [Pattern, Frontmatter] {
+            assert!(matches!(bound(syntax, "/docs/x.md"), PathBinding::Absolute));
+        }
     }
 
     #[test]

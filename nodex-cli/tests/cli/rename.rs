@@ -281,6 +281,29 @@ fn rename_repoints_the_covers_that_named_the_moved_document() {
     assert_eq!(check["violations"], serde_json::json!([]), "{check}");
 }
 
+/// A link a site or a repository browser reads from the root is an edge like
+/// any other: the graph holds it and a move repoints it.
+#[test]
+fn a_link_opening_with_a_slash_is_an_edge_a_rename_repoints() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_project(root);
+    write_doc(root, "docs/guides/a.md", "# A\n\n[b](/docs/b.md)\n");
+    write_doc(root, "docs/b.md", "---\nid: b\ntitle: B\n---\n# B\n");
+    let backlinks = run_json(nodex(root).args(["query", "backlinks", "b"]));
+    assert_eq!(backlinks["total"], 1, "{backlinks}");
+
+    let renamed = run_json(nodex(root).args(["rename", "docs/b.md", "docs/c.md"]));
+    assert_eq!(
+        renamed["references_updated"],
+        serde_json::json!(["docs/guides/a.md"])
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("docs/guides/a.md")).unwrap(),
+        "# A\n\n[b](/docs/c.md)\n"
+    );
+}
+
 #[test]
 fn rename_refuses_a_directory_source() {
     // rename moves a single document; a directory source would slide a

@@ -606,7 +606,7 @@ exit: 0
               },
               {
                 "const": "absolute",
-                "description": "A path written as an absolute path. Refused as out of project\nscope.",
+                "description": "A path opening with `/` in a wikilink, a link pattern or a `covers`\nentry. A Markdown link's is read from the project root instead.",
                 "type": "string"
               }
             ]
@@ -1810,7 +1810,7 @@ exit: 0
               },
               {
                 "const": "absolute",
-                "description": "A path written as an absolute path. Refused as out of project\nscope.",
+                "description": "A path opening with `/` in a wikilink, a link pattern or a `covers`\nentry. A Markdown link's is read from the project root instead.",
                 "type": "string"
               }
             ]
@@ -3114,7 +3114,7 @@ exit: 0
               },
               {
                 "const": "absolute",
-                "description": "A path written as an absolute path. Refused as out of project\nscope.",
+                "description": "A path opening with `/` in a wikilink, a link pattern or a `covers`\nentry. A Markdown link's is read from the project root instead.",
                 "type": "string"
               }
             ]
@@ -3773,7 +3773,7 @@ exit: 0
               },
               {
                 "const": "absolute",
-                "description": "A path written as an absolute path. Refused as out of project\nscope.",
+                "description": "A path opening with `/` in a wikilink, a link pattern or a `covers`\nentry. A Markdown link's is read from the project root instead.",
                 "type": "string"
               }
             ]
@@ -4218,7 +4218,7 @@ exit: 0
               },
               {
                 "const": "absolute",
-                "description": "A path written as an absolute path. Refused as out of project\nscope.",
+                "description": "A path opening with `/` in a wikilink, a link pattern or a `covers`\nentry. A Markdown link's is read from the project root instead.",
                 "type": "string"
               }
             ]

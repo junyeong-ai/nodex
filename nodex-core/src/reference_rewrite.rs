@@ -226,7 +226,8 @@ fn moved_cover(value: &str, moving: &Moving<'_>, worlds: Worlds<'_>) -> Option<R
     let own = named.frame == Frame::Relative;
     let rendered = render_target(
         Path::new(stands),
-        own.then_some(moving.to_dir),
+        named.frame,
+        moving.to_dir,
         true,
         forward.starts_with("./"),
         &[],
@@ -827,22 +828,35 @@ pub fn rewrite_references(
                 let mut paths = Vec::new();
                 if is_id_reference(&span, old_id, source_dir, bound, parser) {
                     paths.push(new_id.to_string());
-                } else if let Some(path) = successor_path {
-                    let path = if parser
+                } else if let Some(path) = successor_path
+                    && let PathBinding::Bound(named) = path_binding(
+                        syntax,
+                        &span.target,
+                        source_dir,
+                        bound,
+                        &parser.extensions,
+                        true,
+                    )
+                {
+                    let keep_extension = parser
                         .extensions
                         .iter()
-                        .any(|ext| span.target.ends_with(ext))
-                    {
-                        path.to_string()
-                    } else {
-                        strip_configured_extension(path, &parser.extensions)
+                        .any(|ext| span.target.ends_with(ext));
+                    let render = |frame| {
+                        render_target(
+                            Path::new(path),
+                            frame,
+                            source_dir,
+                            keep_extension,
+                            span.target.starts_with("./"),
+                            &parser.extensions,
+                        )
                     };
-                    let relative = relative_from(source_dir, Path::new(&path));
                     if syntax == ReferenceSyntax::Markdown {
-                        paths.push(relative);
+                        paths.push(render(named.frame));
                     } else {
-                        paths.push(path);
-                        paths.push(relative);
+                        paths.push(render(Frame::Root));
+                        paths.push(render(Frame::Relative));
                         paths.push(new_id.to_string());
                     }
                 }
@@ -885,8 +899,8 @@ pub fn rewrite_references(
 /// The document it named is then followed rather than the path: what
 /// moved gets the path the move leaves it standing on, what did not keep
 /// theirs, and the spelling is re-rendered in the frame that read it —
-/// root-relative stays root-relative, source-relative is recomputed from
-/// `to_dir`. A reference the same spelling still names from there is left
+/// one read from the root stays so, with the `/` it opened with, and a
+/// source-relative one is recomputed from `to_dir`. A reference the same spelling still names from there is left
 /// alone, so a move writes only what it has to.
 fn moved_target(
     target: &str,
@@ -974,7 +988,8 @@ fn moved_target(
     let here = forward.starts_with("./");
     let rendered = render_target(
         Path::new(stands),
-        own.then_some(to_dir),
+        named.frame,
+        to_dir,
         keep_extension,
         here,
         extensions,
@@ -983,9 +998,16 @@ fn moved_target(
         ReferenceForm::Destination { .. } => {
             (own && !rendered.starts_with('.')).then(|| format!("./{rendered}"))
         }
-        ReferenceForm::Capture(_) | ReferenceForm::Citation(_) => {
-            own.then(|| render_target(Path::new(stands), None, keep_extension, false, extensions))
-        }
+        ReferenceForm::Capture(_) | ReferenceForm::Citation(_) => own.then(|| {
+            render_target(
+                Path::new(stands),
+                Frame::Root,
+                to_dir,
+                keep_extension,
+                false,
+                extensions,
+            )
+        }),
     };
     let spellings: Vec<String> = [Some(rendered), says_frame]
         .into_iter()
@@ -995,20 +1017,22 @@ fn moved_target(
     (!spellings.is_empty()).then_some(Repoint { spellings, intends })
 }
 
-/// Render `new_path` as a link target in the author's style: root-relative
-/// when `relative_to` is `None`, otherwise relative to the linking file's
-/// directory. Strips a configured extension when the original reference
-/// carried none (an extension-less wikilink stays extension-less).
+/// Render `new_path` as a link target in the author's style: in `frame`, as
+/// a file in `source_dir` writes it. Strips a configured extension when the
+/// original reference carried none (an extension-less wikilink stays
+/// extension-less).
 fn render_target(
     new_path: &Path,
-    relative_to: Option<&Path>,
+    frame: Frame,
+    source_dir: &Path,
     keep_extension: bool,
     keep_here: bool,
     extensions: &[String],
 ) -> String {
-    let base = match relative_to {
-        None => crate::path_guard::forward_string(new_path),
-        Some(dir) => relative_from(dir, new_path),
+    let base = match frame {
+        Frame::Root => crate::path_guard::forward_string(new_path),
+        Frame::Rooted => format!("/{}", crate::path_guard::forward_string(new_path)),
+        Frame::Relative => relative_from(source_dir, new_path),
     };
     let base = if keep_extension {
         base
@@ -1962,6 +1986,39 @@ mod tests {
     }
 
     #[test]
+    fn a_link_opening_with_a_slash_keeps_it() {
+        let p = parser();
+        assert_eq!(
+            rewrite("[b](/docs/b.md#x)", "guides", "docs/b.md", "notes/c.md", &p),
+            "[b](/notes/c.md#x)"
+        );
+        assert!(
+            rebase("[b](/docs/b.md)", "a/b", "a", &["docs/b.md"], &p)
+                .unwrap()
+                .is_none(),
+            "it names the same document from every directory"
+        );
+        let bound = Bindings::of([
+            (Path::new("docs/old.md"), "old"),
+            (Path::new("docs/new.md"), "new"),
+        ]);
+        assert_eq!(
+            rewrite_references(
+                "[o](/docs/old.md)",
+                "old",
+                "new",
+                Path::new("guides"),
+                &bound,
+                &p
+            )
+            .unwrap()
+            .content
+            .as_deref(),
+            Some("[o](/docs/new.md)")
+        );
+    }
+
+    #[test]
     fn preserves_anchor_fragment() {
         let out = rewrite(
             "[x](docs/a.md#section)",
@@ -2136,26 +2193,6 @@ mod tests {
             &p,
         );
         assert_eq!(out, "@import scripts/b.md here");
-    }
-
-    #[test]
-    fn ignores_absolute_targets() {
-        assert!(
-            rewrite_for_move(
-                "[x](/etc/a.md)",
-                Rewriting::Referrer(Path::new("")),
-                Path::new("etc/a.md"),
-                Path::new("etc/b.md"),
-                Worlds {
-                    before: &bound_of(&scope(&["etc/a.md"])),
-                    after: &after_move(&scope(&["etc/a.md"]), "etc/a.md", "etc/b.md"),
-                },
-                &parser(),
-            )
-            .unwrap()
-            .content
-            .is_none()
-        );
     }
 
     #[test]

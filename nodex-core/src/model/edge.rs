@@ -62,8 +62,8 @@ pub enum UnresolvedCause {
     /// A path that walks above the source file's directory via `..`
     /// segments. Refused as a security guard, never resolved.
     EscapesSource,
-    /// A path written as an absolute path. Refused as out of project
-    /// scope.
+    /// A path opening with `/` in a wikilink, a link pattern or a `covers`
+    /// entry. A Markdown link's is read from the project root instead.
     Absolute,
 }
 
@@ -75,8 +75,8 @@ impl UnresolvedCause {
     ///
     /// A reference names an id or a path according to its relation, and
     /// either is a name a row may select on. What has no name is a
-    /// spelling normalization refused before resolution began: an
-    /// absolute or source-escaping path was never looked up, so a row
+    /// spelling normalization refused before resolution began: such an
+    /// absolute or an escaping path was never looked up, so a row
     /// for those causes is cause-only and `Config::validate` rejects a
     /// `glob` on them at load. The match is exhaustive by variant so
     /// adding a cause forces this decision at compile time.
@@ -136,7 +136,7 @@ impl std::fmt::Display for UnresolvedCause {
             Self::TargetUnparsed => "target is in scope but failed to parse",
             Self::ExcludedFromScope => "target exists on disk but is excluded from scope",
             Self::EscapesSource => "path escapes source scope",
-            Self::Absolute => "absolute paths are not in scope",
+            Self::Absolute => "only a Markdown link may open with `/` for the project root",
         })
     }
 }
