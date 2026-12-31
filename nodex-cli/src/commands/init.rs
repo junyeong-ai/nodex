@@ -161,7 +161,8 @@ immutable_baseline = "HEAD"
 # severity = "error"
 
 # Which link targets are documents, and whether `[[target]]` in the body is a
-# link.
+# link. While it is not, it is text: `check` passes a target that does not
+# exist, and `rename` leaves one that moved.
 # [parser]
 # extensions = [".md"]
 # wikilink_enabled = false
