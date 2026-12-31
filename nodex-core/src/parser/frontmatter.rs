@@ -972,14 +972,14 @@ mod tests {
 #[cfg(test)]
 mod relation_tests {
     use super::*;
-    use crate::config::{FrontmatterRelation, RetargetPolicy};
+    use crate::config::{FrontmatterRelation, RepointPolicy};
 
     #[test]
     fn declared_relations_share_list_coercion_and_leave_unrelated_attrs() {
         let relations = [FrontmatterRelation {
             field: "sources".into(),
             relation: Some("derived_from".into()),
-            retarget: RetargetPolicy::Keep,
+            retarget: RepointPolicy::Keep,
         }];
         for (input, values, issues) in [
             ("target", vec!["target"], 0),

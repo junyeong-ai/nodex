@@ -1931,7 +1931,28 @@ fn policy_row_for(
         source_kinds: Vec::new(),
         source_statuses: Vec::new(),
         history: None,
+        rename: Default::default(),
         severity,
+    }
+}
+
+/// A row keeps references through a move only where a move can leave one it
+/// claims, and where leaving it would not refuse the move.
+#[test]
+fn unresolved_policy_keeps_only_what_a_move_can_leave() {
+    use crate::model::UnresolvedCause::{ExcludedFromScope, IdNotFound, Missing};
+    for (cause, severity, loads) in [
+        (Missing, UnresolvedSeverity::Info, true),
+        (Missing, UnresolvedSeverity::Warning, true),
+        (Missing, UnresolvedSeverity::Error, false),
+        (IdNotFound, UnresolvedSeverity::Info, false),
+        (ExcludedFromScope, UnresolvedSeverity::Info, false),
+    ] {
+        let mut row = policy_row("kept", cause, None, severity);
+        row.rename = RepointPolicy::Keep;
+        let mut config = Config::default();
+        config.detection.unresolved_policy = vec![row];
+        assert_eq!(config.validate().is_ok(), loads, "{cause:?} {severity:?}");
     }
 }
 
@@ -4546,7 +4567,7 @@ fn frontmatter_relations_validate_names_and_schema_contracts() {
             .push(FrontmatterRelation {
                 field: "sources".into(),
                 relation: Some("derived_from".into()),
-                retarget: RetargetPolicy::Keep,
+                retarget: RepointPolicy::Keep,
             });
         config
     };

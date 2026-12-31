@@ -307,7 +307,10 @@ orphan_grace_days = 0
 # the kind and status of the document holding the reference, so a settled
 # record can keep a citation a living document may not. `history` (on
 # `missing` / `id_not_found`) tells a removed document from a name no
-# document carried, and needs the whole git history.
+# document carried, and needs the whole git history. `rename = "keep"` (on
+# `missing`, below `error`) has `nodex rename` leave a reference the row would
+# claim as it is written, for a record that keeps the path of its day; without
+# it every reference follows the move.
 #
 # A row the earlier rows already claim is refused at load — first match
 # wins, so it could never fire, and an error row that never fires

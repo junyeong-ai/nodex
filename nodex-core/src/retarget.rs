@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use crate::config::{ParserConfig, RetargetPolicy};
+use crate::config::{ParserConfig, RepointPolicy};
 use crate::error::Result;
 use crate::model::Node;
 use crate::parser::editor::FrontmatterEditor;
@@ -159,7 +159,7 @@ pub fn retarget_document(
     }
 
     let kept_fields = relation_fields(parser)
-        .filter(|(_, policy)| *policy == RetargetPolicy::Keep)
+        .filter(|(_, policy)| *policy == RepointPolicy::Keep)
         .filter(|(field, _)| {
             node.relation_values(field)
                 .unwrap_or_default()
@@ -169,7 +169,7 @@ pub fn retarget_document(
         .map(|(field, _)| field.to_string())
         .collect();
     let relation_edits: Vec<_> = relation_fields(parser)
-        .filter(|(_, policy)| *policy == RetargetPolicy::Repoint)
+        .filter(|(_, policy)| *policy == RepointPolicy::Repoint)
         .filter_map(|(field, _)| {
             let values = node.relation_values(field).unwrap_or_default();
             values
@@ -220,10 +220,10 @@ pub fn retarget_document(
     ))
 }
 
-fn relation_fields(parser: &ParserConfig) -> impl Iterator<Item = (&str, RetargetPolicy)> {
+fn relation_fields(parser: &ParserConfig) -> impl Iterator<Item = (&str, RepointPolicy)> {
     LIST_RELATION_FIELDS
         .into_iter()
-        .map(|field| (field, RetargetPolicy::Repoint))
+        .map(|field| (field, RepointPolicy::Repoint))
         .chain(
             parser
                 .frontmatter_relations

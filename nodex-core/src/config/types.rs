@@ -1054,7 +1054,7 @@ pub struct FrontmatterRelation {
     pub field: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relation: Option<String>,
-    pub retarget: RetargetPolicy,
+    pub retarget: RepointPolicy,
 }
 
 impl FrontmatterRelation {
@@ -1063,10 +1063,15 @@ impl FrontmatterRelation {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+/// What a command that takes a name away from a document does to a reference
+/// written with it.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
-pub enum RetargetPolicy {
+pub enum RepointPolicy {
     Keep,
+    #[default]
     Repoint,
 }
 
@@ -1279,6 +1284,15 @@ pub struct UnresolvedPolicyRuleConfig {
     /// ([`crate::model::UnresolvedCause::target_absent`]).
     #[serde(default)]
     pub history: Option<crate::model::TargetHistory>,
+    /// What `nodex rename` does to a reference that, left as written, this row
+    /// would claim: a record can go on naming the path of its day. Declared
+    /// rather than read off the severity, because a row tolerating a reference
+    /// to a removed document says nothing of one a move can still follow.
+    ///
+    /// Only legal on cause `missing`, the one a move leaves behind, and below
+    /// severity `error`, which would refuse every move that kept one.
+    #[serde(default)]
+    pub rename: RepointPolicy,
     /// Which reporting plane matching edges land on.
     pub severity: UnresolvedSeverity,
 }
@@ -1343,6 +1357,7 @@ pub(crate) fn default_unresolved_policy() -> Vec<UnresolvedPolicyRuleConfig> {
         source_kinds: Vec::new(),
         source_statuses: Vec::new(),
         history: None,
+        rename: Default::default(),
         severity: UnresolvedSeverity::Info,
     }]
 }

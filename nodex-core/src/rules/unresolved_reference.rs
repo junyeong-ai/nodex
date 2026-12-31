@@ -217,6 +217,7 @@ mod tests {
             source_kinds: Vec::new(),
             source_statuses: Vec::new(),
             history: None,
+            rename: Default::default(),
             severity,
         }
     }

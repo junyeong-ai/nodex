@@ -49,6 +49,7 @@ name = "record-cites-removed"
 cause = "missing"
 source_kinds = ["adr"]       # a decision may cite what stood on its day
 history = "recorded"         # a commit held the target; "unrecorded" = none did
+rename = "keep"              # leave it when the target moves; default "repoint"
 severity = "info"
 ```
 

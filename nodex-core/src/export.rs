@@ -2090,6 +2090,7 @@ mod tests {
             source_kinds: Vec::new(),
             source_statuses: Vec::new(),
             history: None,
+            rename: Default::default(),
             severity: crate::config::UnresolvedSeverity::Error,
         }];
         let m = export_rules(&c);

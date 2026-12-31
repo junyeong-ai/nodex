@@ -45,7 +45,7 @@ pub use command_result::{
 pub use config::{
     BUILTIN_FRONTMATTER_FIELDS, BodyImmutableMode, BodyImmutableRuleConfig, Config,
     ExternalRuleConfig, FrontmatterImmutableRuleConfig, FrontmatterRelation, MetaConfig,
-    RetargetPolicy, SchemaMode, UnresolvedPolicyRuleConfig, UnresolvedSeverity,
+    RepointPolicy, SchemaMode, UnresolvedPolicyRuleConfig, UnresolvedSeverity,
 };
 pub use diff::{
     BodyChange, EdgeRef, FieldChange, GraphDiff, PathChange, StatusTransition, Touched,

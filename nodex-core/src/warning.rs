@@ -119,15 +119,15 @@ pub enum WarningCode {
     /// reference the project tolerates losing, a build before anything else
     /// mentions it.
     FileSkipped,
-    /// A mutation preserved a reference by its declared retarget policy or
-    /// because moving it would create a self-reference.
+    /// A mutation preserved a reference by its declared retarget or rename
+    /// policy, or because moving it would create a self-reference.
     ///
     /// Its own code rather than a [`Self::FileSkipped`] whose message happens
     /// to ask for nothing: a consumer branches on the vocabulary, so "I could
     /// not do this" and "I was never going to do this here" cannot share one.
-    /// Nothing downstream reports it either — the reference goes on naming a
-    /// document that still exists — so the command is the only place the
-    /// difference between that and referencing nothing at all is known.
+    /// Nothing downstream asks for a repair either — the reference goes on
+    /// naming a document that still exists, or one its policy row tolerates —
+    /// so the command is the only place the choice is known.
     ReferenceKept,
     /// History the step rules needed could not be read, so the records it
     /// would have answered for are counted rather than judged (`unjudged`).

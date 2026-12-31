@@ -304,6 +304,58 @@ fn a_link_opening_with_a_slash_is_an_edge_a_rename_repoints() {
     );
 }
 
+/// A record keeps the path of its day where the project says so, and only the
+/// references that row claims: its `covers`, and every other document, follow
+/// the move.
+#[test]
+fn a_rename_leaves_the_references_a_policy_row_keeps() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [citations]\ninclude = [\"docs/**\"]\n\
+         [kinds]\nallowed = [\"generic\", \"adr\"]\n\
+         [[detection.unresolved_policy]]\nname = \"of-its-day\"\ncause = \"missing\"\n\
+         relations = [\"references\"]\nsource_kinds = [\"adr\"]\nhistory = \"recorded\"\n\
+         rename = \"keep\"\nseverity = \"info\"\n\
+         [rules.severity]\nunresolved_reference = \"error\"\n",
+    )
+    .unwrap();
+    let doc = |kind: &str| {
+        format!(
+            "---\nid: {kind}\nkind: {kind}\ncovers:\n  - docs/b.md\n---\n\
+             [b](b.md) and\n[b](b.md#why)\n\n`docs/b.md`\n"
+        )
+    };
+    write_doc(root, "docs/record.md", &doc("adr"));
+    write_doc(root, "docs/living.md", &doc("generic"));
+    write_doc(root, "docs/b.md", "---\nid: b\n---\n# B\n");
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    assert!(git(&["commit", "-qm", "x"]).status.success());
+
+    let moved = run_envelope(nodex(root).args(["rename", "docs/b.md", "docs/c.md"]));
+    let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+    let covers = |doc: String| doc.replace("- docs/b.md", "- docs/c.md");
+    assert_eq!(read("docs/record.md"), covers(doc("adr")));
+    assert_eq!(
+        read("docs/living.md"),
+        covers(doc("generic")).replace("(b.md", "(c.md")
+    );
+    let warnings: Vec<(&str, &str)> = (moved["warnings"].as_array().expect("warnings").iter())
+        .map(|w| (w["code"].as_str().unwrap(), w["message"].as_str().unwrap()))
+        .collect();
+    let [(kept, record), (left, living)] = warnings[..] else {
+        panic!("{moved}");
+    };
+    assert_eq!((kept, left), ("reference_kept", "file_skipped"));
+    assert!(record.contains("docs/record.md keeps \"b.md\""), "{record}");
+    assert!(living.contains("docs/living.md still cites"), "{living}");
+    nodex(root).arg("check").assert().success();
+}
+
 #[test]
 fn rename_refuses_a_directory_source() {
     // rename moves a single document; a directory source would slide a

@@ -304,11 +304,29 @@ pub fn run(
         }
     }
 
+    let offered_before = nodex_core::builder::resolver::Bindings::of_graph(&before.graph);
+    let offered_after = nodex_core::builder::resolver::Bindings::of_graph(&proposed.graph);
+    // History is read only for a project that keeps some references as written.
+    let mut policies = config.detection.unresolved_policy.iter();
+    let history = policies
+        .any(|row| row.rename == nodex_core::RepointPolicy::Keep)
+        .then(|| nodex_core::ProjectHistory::of(&config, root))
+        .transpose()?;
+    let kept_references = history.as_ref().map(|history| {
+        nodex_core::query::issues::KeptReferences::new(
+            &config,
+            history,
+            nodex_core::builder::scanner::ProjectFiles::proposed(root, &move_overlay),
+            &offered_after,
+        )
+    });
+
     // Every reference the move invalidates, planned while the tree is still
     // untouched. Which of them can be repointed is knowable here — a lock, a
     // symlink, an unsplittable fence each refuse a rewrite for reasons the
     // move does not change — so the project this rename really produces is
     // knowable too, and the gate below can still refuse it.
+    let mut kept: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let plans = match (source_tracked, destination.as_deref()) {
         (true, Some(destination)) => {
             let post_move_scope: BTreeSet<String> = post_move_scan
@@ -324,9 +342,14 @@ pub fn run(
                 destination,
                 &post_move_scope,
                 nodex_core::builder::resolver::Worlds {
-                    before: &nodex_core::builder::resolver::Bindings::of_graph(&before.graph),
-                    after: &nodex_core::builder::resolver::Bindings::of_graph(&proposed.graph),
+                    before: &offered_before,
+                    after: &offered_after,
                 },
+                |path| {
+                    let source = before.graph.node_by_path(path)?;
+                    Some((source, kept_references.as_ref()?))
+                },
+                &mut kept,
                 &mut skipped,
             )?
         }
@@ -408,7 +431,7 @@ pub fn run(
 
     let destination_plan = writable.iter().find(|plan| plan.rel_path == new_rel);
     // A document a lock held back has said so already.
-    let left_in_documents = nodex_core::citations::left_in_documents(
+    let mut left_in_documents = nodex_core::citations::left_in_documents(
         &before.graph,
         old_path,
         (before.graph.citations().documents.iter()).filter_map(|path| {
@@ -424,6 +447,17 @@ pub fn run(
             Some((nodex_core::path_guard::forward_string(stands), text))
         }),
     )?;
+    // What a document writes beside the references it keeps is of the same day.
+    left_in_documents.retain(|citation| {
+        let source = before.graph.node_by_path(Path::new(&citation.path));
+        let keeps = source
+            .zip(kept_references.as_ref())
+            .is_some_and(|(source, kept)| kept.keeps_mention(source, old_path));
+        if keeps && !kept.contains_key(&citation.path) {
+            kept.insert(citation.path.clone(), vec![citation.cites.clone()]);
+        }
+        !kept.contains_key(&citation.path)
+    });
     let mut stability = moved.as_ref().map_or(IdStability::Unchanged, |document| {
         document.stability.clone()
     });
@@ -543,6 +577,21 @@ pub fn run(
         ));
     }
     let completion = nodex_core::WriteCompletion::of(!args.dry_run, !skipped.is_empty());
+    warnings.extend(kept.iter().map(|(path, references)| {
+        let spelled: BTreeSet<&String> = references.iter().collect();
+        nodex_core::Warning::new(
+            nodex_core::WarningCode::ReferenceKept,
+            format!(
+                "{path} keeps {} as written, by the rename = \"keep\" of the \
+                 detection.unresolved_policy row that claims it",
+                spelled
+                    .iter()
+                    .map(|spelled| format!("{spelled:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )
+    }));
     warnings.extend(
         skipped
             .into_iter()
@@ -759,7 +808,7 @@ enum PlanKind {
 /// does not parse, appends its warning to `skipped` — never an abort, since the
 /// rest of the batch is unaffected and the caller judges the whole.
 #[allow(clippy::too_many_arguments)]
-fn plan_all_references(
+fn plan_all_references<'a>(
     root: &Path,
     config: &Config,
     old_rel: &Path,
@@ -767,6 +816,13 @@ fn plan_all_references(
     destination: &str,
     post_move_scope: &BTreeSet<String>,
     worlds: nodex_core::builder::resolver::Worlds<'_>,
+    keeping: impl Fn(
+        &Path,
+    ) -> Option<(
+        &'a nodex_core::model::Node,
+        &'a nodex_core::query::issues::KeptReferences<'a>,
+    )>,
+    kept: &mut BTreeMap<String, Vec<String>>,
     skipped: &mut Vec<String>,
 ) -> Result<Vec<(nodex_core::Planned, PlanKind)>> {
     let new_rel_forward = nodex_core::path_guard::forward_string(new_rel);
@@ -785,9 +841,15 @@ fn plan_all_references(
         let mut unsplittable: Option<String> = None;
         let mut rebound: Vec<nodex_core::reference_rewrite::Rebound> = Vec::new();
         let mut refused: Vec<String> = Vec::new();
+        let rewriting = match keeping(rel_path) {
+            Some((source, kept)) => {
+                nodex_core::reference_rewrite::Rewriting::KeepingReferrer { source, kept }
+            }
+            None => nodex_core::reference_rewrite::Rewriting::Referrer(source_dir),
+        };
         let rewrite = |content: &str| match nodex_core::reference_rewrite::rewrite_for_move(
             content,
-            nodex_core::reference_rewrite::Rewriting::Referrer(source_dir),
+            rewriting,
             old_rel,
             new_rel,
             worlds,
@@ -796,6 +858,9 @@ fn plan_all_references(
             Ok(change) => {
                 rebound = change.rebound;
                 refused = change.refused;
+                if !change.kept.is_empty() {
+                    kept.insert(rel.clone(), change.kept);
+                }
                 Ok(change.content)
             }
             Err(_) => {

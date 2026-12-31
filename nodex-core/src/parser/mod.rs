@@ -400,7 +400,7 @@ mod tests {
 #[cfg(test)]
 mod relation_cache_tests {
     use super::*;
-    use crate::config::{FrontmatterRelation, RetargetPolicy};
+    use crate::config::{FrontmatterRelation, RepointPolicy};
 
     #[test]
     fn relation_parsing_inputs_invalidate_cache_but_retarget_policy_does_not() {
@@ -412,11 +412,11 @@ mod relation_cache_tests {
             .push(FrontmatterRelation {
                 field: "sources".into(),
                 relation: None,
-                retarget: RetargetPolicy::Keep,
+                retarget: RepointPolicy::Keep,
             });
         let declared = ParseConfig::new(&config).cache_key();
         assert_ne!(original, declared);
-        config.parser.frontmatter_relations[0].retarget = RetargetPolicy::Repoint;
+        config.parser.frontmatter_relations[0].retarget = RepointPolicy::Repoint;
         assert_eq!(declared, ParseConfig::new(&config).cache_key());
         config.parser.frontmatter_relations[0].relation = Some("derived_from".into());
         assert_ne!(declared, ParseConfig::new(&config).cache_key());

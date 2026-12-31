@@ -201,20 +201,7 @@ pub fn find_unresolved_edges(
 ) -> Vec<UnresolvedEdge> {
     let probe = crate::builder::file_probe::FileProbe::default();
     let files = files.with_probe(&probe);
-    let policy: Vec<(&UnresolvedPolicyRuleConfig, Option<GlobMatcher>)> = config
-        .detection
-        .unresolved_policy
-        .iter()
-        .map(|row| {
-            let matcher = row.glob.as_deref().map(|glob| {
-                globset::Glob::new(glob)
-                    .expect("validated by Config::load")
-                    .compile_matcher()
-            });
-            (row, matcher)
-        })
-        .collect();
-
+    let policy = Policy::of(config);
     let mut locks =
         crate::rules::reference_protection::ReferenceLocks::new(graph, config, diff, steps);
     let mut entries: Vec<UnresolvedEdge> = graph
@@ -249,16 +236,68 @@ fn unresolved_from(
     config: &Config,
     files: crate::builder::scanner::ProjectFiles<'_>,
     recorded: Option<&crate::builder::resolver::Bindings>,
-    policy: &[(&UnresolvedPolicyRuleConfig, Option<GlobMatcher>)],
+    policy: &Policy<'_>,
     locks: &mut crate::rules::reference_protection::ReferenceLocks<'_>,
 ) -> Option<UnresolvedEdge> {
-    let ResolvedTarget::Unresolved { raw, cause } = &edge.target else {
-        return None;
-    };
     let source_node = graph.nodes().get(&edge.source);
+    let Classified {
+        raw,
+        sought,
+        cause,
+        history,
+        row,
+    } = classify(edge, source_node, config, files, recorded, policy)?;
     let source_path = source_node
         .map(|n| crate::path_guard::forward_string(&n.path))
         .unwrap_or_default();
+    let sources = locks.sources(edge);
+    let source_protection = crate::rules::reference_protection::protection(&sources);
+    let severity = row.map_or_else(
+        || match crate::rules::unresolved_reference::unmatched_severity(config) {
+            crate::rules::Severity::Error => UnresolvedSeverity::Error,
+            crate::rules::Severity::Warning => UnresolvedSeverity::Warning,
+        },
+        |row| row.severity,
+    );
+    Some(UnresolvedEdge {
+        syntax: edge.syntax(),
+        sought: sought.names().to_vec(),
+        source: edge.source.clone(),
+        source_path,
+        relation: edge.relation.clone(),
+        raw_target: raw.to_string(),
+        reason: cause.to_string(),
+        location: edge.location.clone(),
+        cause,
+        source_protection,
+        sources,
+        history,
+        severity,
+        policy_name: row.map(|row| row.name.clone()),
+    })
+}
+
+/// What an unresolved edge is, and the policy row that claims it.
+struct Classified<'a> {
+    raw: &'a str,
+    sought: crate::builder::resolver::Sought,
+    cause: UnresolvedCause,
+    history: Option<TargetRecord>,
+    row: Option<&'a UnresolvedPolicyRuleConfig>,
+}
+
+/// `None` where `edge` resolves.
+fn classify<'a>(
+    edge: &'a Edge,
+    source_node: Option<&Node>,
+    config: &Config,
+    files: crate::builder::scanner::ProjectFiles<'_>,
+    recorded: Option<&crate::builder::resolver::Bindings>,
+    policy: &Policy<'a>,
+) -> Option<Classified<'a>> {
+    let ResolvedTarget::Unresolved { raw, cause } = &edge.target else {
+        return None;
+    };
     let (sought, cause) = refine_unresolved(edge, raw, *cause, source_node, config, files);
     // Whether the build's own lookup, run against every binding a recorded
     // revision offered, would have bound the reference.
@@ -278,74 +317,143 @@ fn unresolved_from(
             ResolvedTarget::Unresolved { .. } => TargetRecord::Unrecorded,
         }
     });
-    let sources = locks.sources(edge);
-    let source_protection = crate::rules::reference_protection::protection(&sources);
-    let (mut severity, policy_name) = assign_policy(
+    let row = policy.claiming(
         cause,
         &edge.relation,
         sought.names(),
         source_node,
         history.as_ref().map(TargetRecord::history),
-        policy,
     );
-    if policy_name.is_none() {
-        severity = match crate::rules::unresolved_reference::unmatched_severity(config) {
-            crate::rules::Severity::Error => UnresolvedSeverity::Error,
-            crate::rules::Severity::Warning => UnresolvedSeverity::Warning,
-        };
-    }
-    Some(UnresolvedEdge {
-        syntax: edge.syntax(),
-        sought: sought.names().to_vec(),
-        source: edge.source.clone(),
-        source_path,
-        relation: edge.relation.clone(),
-        raw_target: raw.clone(),
-        reason: cause.to_string(),
-        location: edge.location.clone(),
+    Some(Classified {
+        raw,
+        sought,
         cause,
-        source_protection,
-        sources,
         history,
-        severity,
-        policy_name,
+        row,
     })
 }
 
-/// First-match-wins policy assignment over the axes a row can narrow on,
-/// each of which must admit the edge: `cause` (why the lookup failed),
-/// `relations` (which relation carries the reference — empty admits every
-/// one), `glob` (which name the resolution sought, matching any of them;
-/// load-time validation confines a glob to causes that sought a name at
-/// all), `source_kinds` and `source_statuses` (the kind
-/// and status of the document holding the reference), and `history` (what the
-/// project's history holds of a target the project holds nowhere). The
-/// fallthrough is `warning`, unattributed.
-fn assign_policy(
-    cause: UnresolvedCause,
-    relation: &str,
-    sought: &[String],
-    source: Option<&Node>,
-    history: Option<TargetHistory>,
-    policy: &[(&UnresolvedPolicyRuleConfig, Option<GlobMatcher>)],
-) -> (UnresolvedSeverity, Option<String>) {
-    for (row, matcher) in policy {
-        if row.cause != cause
-            || !row.matches_relation(relation)
-            || !row.admits_source_kind(source.map(|node| node.kind.as_str()))
-            || !row.admits_source_status(source.map(|node| node.status.as_str()))
-            || !row.admits_history(history)
-        {
-            continue;
-        }
-        if let Some(matcher) = matcher
-            && !sought.iter().any(|name| matcher.is_match(name))
-        {
-            continue;
-        }
-        return (row.severity, Some(row.name.clone()));
+/// The `[[detection.unresolved_policy]]` rows in declared order, each with its
+/// glob compiled.
+struct Policy<'a>(Vec<(&'a UnresolvedPolicyRuleConfig, Option<GlobMatcher>)>);
+
+impl<'a> Policy<'a> {
+    fn of(config: &'a Config) -> Self {
+        let rows = config.detection.unresolved_policy.iter();
+        Self(
+            rows.map(|row| {
+                let matcher = row.glob.as_deref().map(|glob| {
+                    globset::Glob::new(glob)
+                        .expect("validated by Config::load")
+                        .compile_matcher()
+                });
+                (row, matcher)
+            })
+            .collect(),
+        )
     }
-    (UnresolvedSeverity::Warning, None)
+
+    /// The first row every axis of which admits the edge: `cause` (why the
+    /// lookup failed), `relations` (which relation carries the reference —
+    /// empty admits every one), `glob` (which name the resolution sought,
+    /// matching any of them; load-time validation confines a glob to causes
+    /// that sought a name at all), `source_kinds` and `source_statuses` (the
+    /// kind and status of the document holding the reference), and `history`
+    /// (what the project's history holds of a target the project holds
+    /// nowhere).
+    fn claiming(
+        &self,
+        cause: UnresolvedCause,
+        relation: &str,
+        sought: &[String],
+        source: Option<&Node>,
+        history: Option<TargetHistory>,
+    ) -> Option<&'a UnresolvedPolicyRuleConfig> {
+        self.0.iter().find_map(|(row, matcher)| {
+            (row.cause == cause
+                && row.matches_relation(relation)
+                && row.admits_source_kind(source.map(|node| node.kind.as_str()))
+                && row.admits_source_status(source.map(|node| node.status.as_str()))
+                && row.admits_history(history)
+                && matcher
+                    .as_ref()
+                    .is_none_or(|matcher| sought.iter().any(|name| matcher.is_match(name))))
+            .then_some(*row)
+        })
+    }
+}
+
+/// The references a move leaves as they are written: those that, left, a row
+/// saying `rename = "keep"` claims in the project the move makes. Asked of the
+/// classification `check` reports by, so a reference is kept exactly where the
+/// row then speaks for it.
+pub struct KeptReferences<'a> {
+    config: &'a Config,
+    policy: Policy<'a>,
+    history: &'a crate::history::ProjectHistory,
+    files: crate::builder::scanner::ProjectFiles<'a>,
+    after: &'a crate::builder::resolver::Bindings,
+}
+
+impl<'a> KeptReferences<'a> {
+    /// `files` and `after` are the project the move makes, and what it offers
+    /// a reference to bind to.
+    pub fn new(
+        config: &'a Config,
+        history: &'a crate::history::ProjectHistory,
+        files: crate::builder::scanner::ProjectFiles<'a>,
+        after: &'a crate::builder::resolver::Bindings,
+    ) -> Self {
+        Self {
+            config,
+            policy: Policy::of(config),
+            history,
+            files,
+            after,
+        }
+    }
+
+    /// Whether the text of `source` stays naming `path`: a path no syntax makes
+    /// a reference is asked about as the plainest one.
+    pub fn keeps_mention(&self, source: &Node, path: &str) -> bool {
+        let relation = crate::model::edge::BODY_REFERENCE_RELATION.to_string();
+        self.keeps(
+            source,
+            crate::model::RawEdge {
+                syntax: crate::model::edge::ReferenceSyntax::Pattern,
+                target_path: path.to_string(),
+                location: crate::model::ReferenceLocation::Frontmatter {
+                    field: relation.clone(),
+                },
+                relation,
+            },
+        )
+    }
+
+    /// Whether `reference`, written in `source`, stays as it is.
+    pub(crate) fn keeps(&self, source: &Node, reference: crate::model::RawEdge) -> bool {
+        crate::builder::resolver::resolve_edges(
+            &source.id,
+            vec![reference],
+            &source.path,
+            self.after,
+            &self.config.parser.extensions,
+        )
+        .iter()
+        .filter_map(|edge| {
+            classify(
+                edge,
+                Some(source),
+                self.config,
+                self.files,
+                self.history.recorded(),
+                &self.policy,
+            )?
+            .row
+            .map(|row| row.rename)
+        })
+        .any(|rename| rename == crate::config::RepointPolicy::Keep)
+    }
 }
 
 /// What the resolution of `edge`, a reference to `raw` left unresolved with
@@ -512,6 +620,7 @@ mod tests {
             source_kinds: Vec::new(),
             source_statuses: Vec::new(),
             history: None,
+            rename: Default::default(),
             severity,
         }
     }

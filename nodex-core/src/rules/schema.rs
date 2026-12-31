@@ -989,7 +989,7 @@ mod tests {
             let relations = [crate::config::FrontmatterRelation {
                 field: "consumes".into(),
                 relation: None,
-                retarget: crate::config::RetargetPolicy::Keep,
+                retarget: crate::config::RepointPolicy::Keep,
             }];
             crate::parser::frontmatter::parse_frontmatter_with_relations(
                 std::path::Path::new("a.md"),

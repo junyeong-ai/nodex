@@ -73,6 +73,7 @@ pub fn rewrite_for_move(
     let parent = |path: &'_ Path| path.parent().unwrap_or(Path::new("")).to_path_buf();
     let (from_dir, to_dir) = match rewriting {
         Rewriting::Referrer(dir) => (dir.to_path_buf(), dir.to_path_buf()),
+        Rewriting::KeepingReferrer { source, .. } => (parent(&source.path), parent(&source.path)),
         Rewriting::Moved => (parent(old_path), parent(new_path)),
     };
     let moving = Moving {
@@ -84,6 +85,7 @@ pub fn rewrite_for_move(
     };
     let (from_dir, to_dir) = (moving.from_dir, moving.to_dir);
     let References { frontmatter, spans } = references(&content, parser)?;
+    let mut kept: Vec<String> = Vec::new();
     let proposals: Vec<Proposal> = spans
         .into_iter()
         .map(|span| {
@@ -93,7 +95,14 @@ pub fn rewrite_for_move(
                 &moving,
                 worlds,
                 &parser.extensions,
-            );
+            )
+            .filter(|_| {
+                let keeps = moving.keeps(span.form.syntax(), &span.relation, &span.target);
+                if keeps {
+                    kept.push(span.target.clone());
+                }
+                !keeps
+            });
             Proposal {
                 binds: binding(
                     span.form.syntax(),
@@ -111,7 +120,9 @@ pub fn rewrite_for_move(
     let names = |text: &str, syntax| binding(syntax, text, to_dir, worlds.after, parser);
     let was = |text: &str, syntax| binding(syntax, text, from_dir, worlds.before, parser);
     let rewritten = apply_proposals(&content, frontmatter, proposals, parser, &names, &was);
-    move_covers(&content, rewritten, &moving, worlds)
+    let mut rewritten = move_covers(&content, rewritten, &moving, worlds)?;
+    rewritten.kept.extend(kept);
+    Ok(rewritten)
 }
 
 /// `rewritten` with the document's `covers` moved too. The field is the one
@@ -156,6 +167,17 @@ fn move_covers(
     let mut written = Vec::with_capacity(values.len());
     for value in &values {
         let repoint = moved_cover(value, moving, worlds);
+        if repoint.is_some()
+            && moving.keeps(
+                ReferenceSyntax::Frontmatter,
+                crate::model::edge::PATH_ONLY_RELATION,
+                value,
+            )
+        {
+            rewritten.kept.push(value.clone());
+            written.push(value.clone());
+            continue;
+        }
         if let Some(spelling) = repoint.as_ref().and_then(|repoint| {
             repoint.spellings.iter().find(|spelling| {
                 names(spelling, moving.to_dir, worlds.after).as_deref()
@@ -252,6 +274,26 @@ struct Moving<'a> {
     new_norm: &'a str,
 }
 
+impl Moving<'_> {
+    /// Whether the project keeps a reference the move would repoint.
+    fn keeps(&self, syntax: ReferenceSyntax, relation: &str, target: &str) -> bool {
+        let Rewriting::KeepingReferrer { source, kept } = self.rewriting else {
+            return false;
+        };
+        kept.keeps(
+            source,
+            crate::model::RawEdge {
+                syntax,
+                target_path: target.to_string(),
+                relation: relation.to_string(),
+                location: crate::model::ReferenceLocation::Frontmatter {
+                    field: relation.to_string(),
+                },
+            },
+        )
+    }
+}
+
 /// Which document of a move a rewrite is reading.
 ///
 /// The two stand in different places before and after, and one of them
@@ -265,6 +307,12 @@ pub enum Rewriting<'a> {
     /// A document the move leaves where it is, standing in this
     /// directory.
     Referrer(&'a Path),
+    /// Such a document, `source`, in a project that keeps some references as
+    /// they are written.
+    KeepingReferrer {
+        source: &'a crate::model::Node,
+        kept: &'a crate::query::issues::KeptReferences<'a>,
+    },
     /// The document the move carries.
     Moved,
 }
@@ -295,6 +343,9 @@ pub struct Rewritten {
     /// thing that can say it *declined* to repoint it, and the only place
     /// that is known.
     pub refused: Vec<String>,
+    /// References to the moved document left as they are written, because the
+    /// project keeps them so.
+    pub kept: Vec<String>,
 }
 
 /// A reference the move left spelled as it was, which names a different
@@ -1379,6 +1430,7 @@ fn apply_proposals(
         content: content_out,
         rebound,
         refused: dedup(refused, String::as_str),
+        kept: Vec::new(),
     }
 }
 

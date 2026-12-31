@@ -1163,6 +1163,7 @@ mod tests {
             source_kinds: Vec::new(),
             source_statuses: Vec::new(),
             history: Some(crate::model::TargetHistory::Recorded),
+            rename: Default::default(),
             severity: crate::config::UnresolvedSeverity::Info,
         }];
         let rebound = |config: &Config, id: Option<&str>, path: &str| {

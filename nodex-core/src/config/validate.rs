@@ -1346,6 +1346,17 @@ impl Config {
                     name = row.name,
                 )));
             }
+            if row.rename == RepointPolicy::Keep
+                && (row.cause != crate::model::UnresolvedCause::Missing
+                    || row.severity == UnresolvedSeverity::Error)
+            {
+                return Err(Error::Config(format!(
+                    "detection.unresolved_policy[{idx}] ({name:?}) says rename = \"keep\", which \
+                     takes cause \"missing\", the one a reference a move leaves behind has, and a \
+                     severity below \"error\", which would refuse the move",
+                    name = row.name,
+                )));
+            }
             if let Some(claimants) = claimants(
                 row,
                 &self.detection.unresolved_policy[..idx],

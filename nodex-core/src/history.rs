@@ -853,6 +853,7 @@ mod tests {
             source_kinds: Vec::new(),
             source_statuses: Vec::new(),
             history: Some(crate::model::TargetHistory::Recorded),
+            rename: Default::default(),
             severity: crate::config::UnresolvedSeverity::Info,
         }];
         config

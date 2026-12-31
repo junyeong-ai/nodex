@@ -2035,7 +2035,7 @@ exit: 0
                 ]
               },
               "retarget": {
-                "$ref": "#/$defs/RetargetPolicy"
+                "$ref": "#/$defs/RepointPolicy"
               }
             },
             "required": [
@@ -2199,7 +2199,8 @@ exit: 0
             },
             "type": "object"
           },
-          "RetargetPolicy": {
+          "RepointPolicy": {
+            "description": "What a command that takes a name away from a document does to a reference\nwritten with it.",
             "enum": [
               "keep",
               "repoint"
