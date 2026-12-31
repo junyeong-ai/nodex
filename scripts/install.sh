@@ -695,9 +695,6 @@ main() {
         local skill_src=""
         # Declining a reinstall or a downgrade leaves the binary that was
         # already there, and the skill describes the binary on disk — not the
-        # one that was asked for.
-        # Declining a reinstall or a downgrade leaves the binary that was
-        # already there, and the skill describes the binary on disk — not the
         # one that was asked for. A checkout build is its own case: when the
         # binary on disk is this checkout's, the checkout's skill is the
         # matching half, and a re-run that changes nothing has nothing to do.

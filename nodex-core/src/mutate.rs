@@ -557,40 +557,23 @@ impl BaselineProbe {
         &self.advisories
     }
 
-    /// The lock that freezes whatever record the baseline holds at `rel_path`,
-    /// when one does.
+    /// The lock on the record the baseline holds at `rel_path`, when a write
+    /// there would lose that record: `None` where it is not frozen, or where
+    /// its id still stands somewhere in `present`.
     ///
     /// The one question the rules cannot be asked. Replacing a record with a
     /// *different* one — a `--force` overwrite, or re-creating a deleted
     /// document under a new id — is a removal plus an addition to `check`, and
-    /// no rule consumes either, so there is nothing to run. What the baseline
-    /// can still be asked is whether what stands there is frozen at all, which
-    /// is a property of the baseline node alone: an armed lock of either
-    /// family covering its kind — a `body_immutable` block, or, on a record
-    /// already terminal there, a `frontmatter_immutable` block. Destroying
-    /// such a record is the write to refuse regardless of what replaces it,
-    /// and a project that froze only frontmatter has frozen records too.
-    ///
-    /// Addressed by path, deliberately: an overwrite shares no id to pair on.
-    /// Whether a creation that *keeps* the record's id may proceed is a
-    /// different question, and [`refusals`](Self::refusals) answers that one
-    /// by asking the rules.
-    pub fn frozen_at(&self, rel_path: &Path, config: &Config) -> Option<String> {
-        let before = self.baseline.as_ref()?.node_by_path(rel_path)?;
-        Self::frozen(before, config)
-    }
-
-    /// [`frozen_at`](Self::frozen_at) narrowed to a record that would actually
-    /// be lost: `None` when the frozen record's id still stands somewhere in
-    /// `present`.
+    /// no rule consumes either, so there is nothing to run. Addressed by path,
+    /// because such a write shares no id to pair on. Whether a creation that
+    /// *keeps* the record's id may proceed is a different question, and
+    /// [`refusals`](Self::refusals) answers that one by asking the rules.
     ///
     /// A record travels under its id, not under its path — that is why
     /// `rename` anchors one. So a frozen record whose id moved on has left its
     /// path free, and refusing a write there would refuse a mutation `check`
-    /// reads as nothing at all: the id is present before and after, and no
-    /// rule mentions where it sits. The path-only reading is what
-    /// [`destroyed`](Refusals::destroyed) already avoids on the other side of
-    /// the same question, by asking whether the id survives the proposal.
+    /// reads as nothing at all. [`destroyed`](Refusals::destroyed) asks the
+    /// same of a proposal.
     pub fn frozen_record_lost(
         &self,
         rel_path: &Path,
@@ -602,7 +585,7 @@ impl BaselineProbe {
         present.node(&before.id).is_none().then_some(lock)
     }
 
-    /// [`frozen_at`](Self::frozen_at) for a baseline node already in hand.
+    /// The armed lock of either family that holds a baseline node, if any.
     ///
     /// Whether a block holds the record comes from `rules::lock_holds`, the
     /// seam both rules read, so the guard against destroying a record and
@@ -2479,48 +2462,6 @@ mod tests {
             refusals.refusing(Path::new("a.md")).map(Refusal::lock),
             Some("frontmatter_immutable/status-locked")
         );
-    }
-
-    /// A project that froze only frontmatter has frozen records too. The path
-    /// address is the only thing that can guard them against destruction: an
-    /// overwrite landing a different id shares no join key, so no rule fires.
-    #[test]
-    fn frozen_at_sees_a_record_frozen_only_by_its_frontmatter() {
-        let terminal = "---\nid: a\ntitle: A\nkind: generic\nstatus: superseded\n---\n# A\n";
-        let (dir, config, probe) = gated_project(&[("a.md", terminal)], |config| {
-            config.rules.frontmatter_immutable =
-                vec![crate::config::FrontmatterImmutableRuleConfig {
-                    name: "owner-locked".into(),
-                    except: Vec::new(),
-                    fields: vec!["owner".into()],
-                    trigger: crate::config::ImmutableTrigger::Terminal,
-                    kinds: vec![],
-                    statuses: vec![],
-                }];
-        });
-        let _ = dir;
-        assert_eq!(
-            probe.frozen_at(Path::new("a.md"), &config).as_deref(),
-            Some("frontmatter_immutable/owner-locked"),
-            "a terminal record under a frontmatter lock is frozen history"
-        );
-
-        // The same record before it is terminal is not frozen: the rule arms on
-        // the terminal boundary, and so does this.
-        let active = "---\nid: a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n";
-        let (dir2, config2, probe2) = gated_project(&[("a.md", active)], |config| {
-            config.rules.frontmatter_immutable =
-                vec![crate::config::FrontmatterImmutableRuleConfig {
-                    name: "owner-locked".into(),
-                    except: Vec::new(),
-                    fields: vec!["owner".into()],
-                    trigger: crate::config::ImmutableTrigger::Terminal,
-                    kinds: vec![],
-                    statuses: vec![],
-                }];
-        });
-        let _ = dir2;
-        assert_eq!(probe2.frozen_at(Path::new("a.md"), &config2), None);
     }
 
     /// With no baseline bound, the rules the gate consults cannot fire at

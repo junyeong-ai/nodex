@@ -154,12 +154,6 @@ impl ScopeConfig {
     pub fn include_globs(&self) -> Vec<String> {
         globs(&self.include)
     }
-
-    /// The exclude globs in declaration order, under the same discipline as
-    /// [`Self::include_globs`].
-    pub fn exclude_globs(&self) -> Vec<String> {
-        globs(&self.exclude)
-    }
 }
 
 pub(crate) fn globs(patterns: &[ScopePattern]) -> Vec<String> {
