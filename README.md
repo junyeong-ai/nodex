@@ -297,7 +297,7 @@ A warning says what the answer does not cover. The command still ran.
 | `gate_suppression` | The list is filtered; `has_errors` and the exit code still count everything judged |
 | `history_rebound` | A new document took over references that meant a deleted one |
 | `history_unread` | Some commits could not be read, so their status moves are not judged |
-| `id_changed` | A renamed document without frontmatter got a new id; references to the old one broke |
+| `id_changed` | A renamed document without frontmatter got a new id; references that use the old id broke |
 | `ranking_unscored` | Candidates without a score were left out of a ranking |
 | `reference_kept` | A reference was left alone, by policy or because it would point at itself |
 | `scope_coverage` | A glob matched nothing, a file was not read or did not parse, or a document has no kind rule |
