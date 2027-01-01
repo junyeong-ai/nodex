@@ -1,9 +1,11 @@
 use crate::model::Graph;
 use schemars::JsonSchema;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::NodeRef;
 use crate::citations::Citation;
+use crate::config::Config;
 
 /// The inclusive file lines returned, and the file lines the body spans.
 #[derive(Debug, serde::Serialize, JsonSchema)]
@@ -189,9 +191,12 @@ pub struct ChainEntry {
 }
 
 /// Find a node's full detail with incoming and outgoing edges,
-/// or `None` if the id is not in the graph.
-pub fn find_node_entry(graph: &Graph, id: &str) -> Option<NodeEntry> {
+/// or `None` if the id is not in the graph. The project at `root` is probed
+/// for the file an unresolved edge names, as [`super::issues::find_issues`]
+/// probes it.
+pub fn find_node_entry(graph: &Graph, config: &Config, root: &Path, id: &str) -> Option<NodeEntry> {
     let node = graph.node(id)?;
+    let files = crate::builder::scanner::ProjectFiles::working_tree(root);
 
     let incoming: Vec<IncomingEdgeRef> = graph
         .incoming_edges(id)
@@ -206,13 +211,21 @@ pub fn find_node_entry(graph: &Graph, id: &str) -> Option<NodeEntry> {
     let outgoing: Vec<OutgoingEdgeRef> = graph
         .outgoing_edges(id)
         .iter()
-        .map(|e| OutgoingEdgeRef {
-            target: match &e.target {
-                crate::model::ResolvedTarget::Resolved { id } => id.clone(),
-                crate::model::ResolvedTarget::Unresolved { raw, .. } => raw.clone(),
-            },
-            relation: e.relation.clone(),
-            references: e.references.clone(),
+        .map(|e| {
+            let (target, cause) = match &e.target {
+                crate::model::ResolvedTarget::Resolved { id } => (id.clone(), None),
+                crate::model::ResolvedTarget::Unresolved { raw, cause } => {
+                    let (_, cause) =
+                        super::issues::refine_unresolved(e, raw, *cause, Some(node), config, files);
+                    (raw.clone(), Some(cause))
+                }
+            };
+            OutgoingEdgeRef {
+                target,
+                cause,
+                relation: e.relation.clone(),
+                references: e.references.clone(),
+            }
         })
         .collect();
 
@@ -269,6 +282,10 @@ pub struct IncomingEdgeRef {
 pub struct OutgoingEdgeRef {
     pub references: Vec<crate::model::edge::Reference>,
     pub target: String,
+    /// Why `target` names no document of the graph. Absent where it is the
+    /// id of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<crate::model::UnresolvedCause>,
     pub relation: String,
 }
 
@@ -404,7 +421,7 @@ pub struct CoveredByEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Edge, Kind, Node, ResolvedTarget, Status};
+    use crate::model::{Edge, Kind, Node, ResolvedTarget, Status, UnresolvedCause};
     use indexmap::IndexMap;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
@@ -462,14 +479,36 @@ mod tests {
                 relation: "references".into(),
                 location: "L2".into(),
             },
+            Edge {
+                references: Vec::new(),
+                source: "x".into(),
+                target: ResolvedTarget::unresolved("gone", UnresolvedCause::IdNotFound),
+                relation: "related".into(),
+                location: "frontmatter:related".into(),
+            },
+            Edge {
+                references: Vec::new(),
+                source: "x".into(),
+                target: ResolvedTarget::unresolved("lib.rs", UnresolvedCause::Missing),
+                relation: "covers".into(),
+                location: "frontmatter:covers".into(),
+            },
         ];
+        let root = tempfile::TempDir::new().unwrap();
+        std::fs::write(root.path().join("lib.rs"), "").unwrap();
         let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
-        let detail = find_node_entry(&graph, "x").unwrap();
+        let detail = find_node_entry(&graph, &Config::default(), root.path(), "x").unwrap();
         let json = serde_json::to_value(&detail).unwrap();
         assert_eq!(json["incoming"][0]["source"], "z");
         assert!(json["incoming"][0].get("target").is_none());
         assert_eq!(json["outgoing"][0]["target"], "y");
         assert!(json["outgoing"][0].get("source").is_none());
+        // An id reads the same whether or not a document answers to it.
+        assert!(json["outgoing"][0].get("cause").is_none());
+        assert_eq!(json["outgoing"][1]["target"], "gone");
+        assert_eq!(json["outgoing"][1]["cause"], "id_not_found");
+        // A source file that is there is not a broken reference.
+        assert_eq!(json["outgoing"][2]["cause"], "excluded_from_scope");
     }
 
     /// `supersedes`-authored chains must traverse identically to

@@ -85,7 +85,7 @@ pub(crate) fn run_node(
         _ => unreachable!("clap ArgGroup enforces exactly one of <id> or --path"),
     };
 
-    let mut detail = nodex_core::query::traverse::find_node_entry(&graph, &node.id)
+    let mut detail = nodex_core::query::traverse::find_node_entry(&graph, &config, root, &node.id)
         .expect("the node is this graph's own");
 
     if with_body {

@@ -42,6 +42,7 @@ exit: 0
     },
     "outgoing": [
       {
+        "cause": "excluded_from_scope",
         "references": [
           {
             "location": {

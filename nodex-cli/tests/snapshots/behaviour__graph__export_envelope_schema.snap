@@ -5562,6 +5562,17 @@ exit: 0
           "OutgoingEdgeRef": {
             "description": "One edge originating **from** the queried node. `target` is the\nresolved node id when the edge points into the graph, or the raw\nuser string for out-of-graph references (e.g. `covers` pointing at\nsource files).",
             "properties": {
+              "cause": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UnresolvedCause"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Why `target` names no document of the graph. Absent where it is the\nid of one."
+              },
               "references": {
                 "items": {
                   "$ref": "#/$defs/Reference"
@@ -5664,6 +5675,41 @@ exit: 0
           "Status": {
             "description": "Lifecycle status. Config-driven — no hardcoded variants.\n\nDeliberately does not implement [`Default`]: the canonical\nproject-wide default lives in [`crate::config::Config::initial_status`]\nand depends on the document's kind. A blanket `Default` here would\nhardcode a status string the user's config might not even allow,\nre-introducing exactly the kind of out-of-vocabulary write the\nconfig validator is built to prevent.",
             "type": "string"
+          },
+          "UnresolvedCause": {
+            "description": "Why a reference target could not be resolved. Stable JSON surface so\nexternal tooling can branch on the cause without string-matching\n`reason` strings — and the typed vocabulary\n`[[detection.unresolved_policy]]` rows declare their `cause` in.\n\nThe resolver records a cause on every [`ResolvedTarget::Unresolved`]\nat the refusal site; the unresolved-edge classifier\n(`query::issues`) refines the path-shaped [`Self::Missing`] into\n[`Self::TargetUnparsed`] / [`Self::ExcludedFromScope`] through its\n`Graph::parse_failures` and disk probes. [`Display`] renders each\ncause's one human prose line — the single source every `reason`\nstring derives from.\n\n[`Display`]: std::fmt::Display",
+            "oneOf": [
+              {
+                "const": "id_not_found",
+                "description": "An id relation (`supersedes` / `superseded_by` / `implements` /\n`related`) whose value isn't a known node id.",
+                "type": "string"
+              },
+              {
+                "const": "missing",
+                "description": "A document reference no rung of the ladder bound — neither a path\nin scope nor a node id. The build records every unbound reference\nwith this cause but one naming a document it could not graph\n(`TargetUnparsed`), and never stats the disk; a *reported* `Missing`\nhas additionally survived the classifier's disk probe, so no file on\ndisk under the project root answers it either.",
+                "type": "string"
+              },
+              {
+                "const": "target_unparsed",
+                "description": "A reference whose file is in scope but failed to parse and so has\nno node — the path is recorded in\n[`crate::model::Graph::parse_failures`]. The reference is not\nexcluded-by-design and not missing: fixing the target document\nresolves it.",
+                "type": "string"
+              },
+              {
+                "const": "excluded_from_scope",
+                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
+                "type": "string"
+              },
+              {
+                "const": "escapes_source",
+                "description": "A path that walks above the source file's directory via `..`\nsegments. Refused as a security guard, never resolved.",
+                "type": "string"
+              },
+              {
+                "const": "absolute",
+                "description": "A path opening with `/` in a wikilink, a link pattern or a `covers`\nentry. A Markdown link's is read from the project root instead.",
+                "type": "string"
+              }
+            ]
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
