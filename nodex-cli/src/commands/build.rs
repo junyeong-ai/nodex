@@ -18,7 +18,9 @@ pub fn run(root: &Path, args: BuildArgs, pretty: bool) -> Result<()> {
     let config = nodex_core::load_project(root).context("failed to load config")?;
     let start = Instant::now();
 
-    let result = nodex_core::builder::build(root, &config, full).context("graph build failed")?;
+    let result = nodex_core::builder::build(root, &config, full)
+        .context("graph build failed")?
+        .listing_parse_failures();
 
     let duration_ms = start.elapsed().as_millis() as u64;
 

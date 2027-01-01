@@ -102,10 +102,10 @@ fn report_god_nodes_exclude_self_loops_matching_query_backlinks() {
         .expect("output_dir");
     let md = fs::read_to_string(std::path::Path::new(out_dir).join("GRAPH.md")).expect("GRAPH.md");
     let god = md
-        .split("## Most Referenced Documents")
+        .split("## Most Referenced Live Documents")
         .nth(1)
         .and_then(|s| s.split("\n## ").next())
-        .expect("Most Referenced Documents section");
+        .expect("Most Referenced Live Documents section");
     assert!(
         !god.contains("selfonly"),
         "a self-loop-only node must not appear as a god node:\n{god}"

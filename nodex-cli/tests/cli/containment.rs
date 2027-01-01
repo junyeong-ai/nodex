@@ -351,11 +351,7 @@ fn migrate_warns_on_bare_symlinked_file() {
 }
 
 #[test]
-fn migrate_tolerates_dangling_symlink_and_silences_anchored_ones() {
-    // A dangling symlink in scope must neither abort the batch nor
-    // warn (it is not a migration target); a symlinked file that
-    // already carries frontmatter is equally not a target and stays
-    // silent — only *bare* symlinked files warn.
+fn migrate_goes_on_past_links_it_has_nothing_to_write_through() {
     use std::os::unix::fs as unix_fs;
     let tmp = scratch();
     let outside = scratch();
@@ -374,15 +370,19 @@ fn migrate_tolerates_dangling_symlink_and_silences_anchored_ones() {
     unix_fs::symlink(&anchored, tmp.path().join("anchored-link.md")).unwrap();
 
     let envelope = run_envelope(nodex(tmp.path()).args(["migrate", "--apply"]));
-    if let Some(warnings) = envelope.get("warnings").and_then(Value::as_array) {
-        assert!(
-            !warnings.iter().any(|w| w
-                .get("message")
-                .and_then(Value::as_str)
-                .is_some_and(|s| s.contains("ghost.md") || s.contains("anchored-link.md"))),
-            "dangling / frontmatter-carrying symlinks must not warn: {warnings:?}"
-        );
-    }
+    let said: Vec<&str> = (envelope["warnings"].as_array().into_iter().flatten())
+        .filter_map(warning_msg)
+        .collect();
+    assert!(
+        said.iter().any(|message| message.contains("ghost.md")),
+        "a link leading nowhere is named, since nothing was read there: {said:?}"
+    );
+    assert!(
+        !said
+            .iter()
+            .any(|message| message.contains("anchored-link.md")),
+        "a document that has its frontmatter needs nothing from migrate: {said:?}"
+    );
 }
 
 #[test]

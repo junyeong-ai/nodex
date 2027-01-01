@@ -39,14 +39,15 @@ fn symlink_skip_note(rel_path: &Path) -> String {
     )
 }
 
-/// `FileSkipped` note for a file whose frontmatter cannot be told from its
-/// text: a fence left open, or a block that does not open the file.
-fn unreadable_block_skip_note(rel_path: &Path, error: &ParseError) -> String {
+/// `FileSkipped` note for a file left as it stands, and `why`.
+fn not_migrated_note(rel_path: &Path, why: &dyn std::fmt::Display) -> String {
     format!(
-        "{} was not migrated: {error}",
+        "{} was not migrated: {why}",
         nodex_core::path_guard::forward_string(rel_path)
     )
 }
+
+const HAS_FRONTMATTER: &str = "it has frontmatter already";
 
 /// One planned migration: a bare file plus the frontmatter that
 /// would be injected. Built up-front so we can detect id collisions
@@ -140,10 +141,7 @@ pub fn run(
         warnings.extend(nodex_core::builder::scanner::coverage_warning(
             &scan, "migrate",
         ));
-        warnings.extend(nodex_core::builder::scanner::boundary_warning(
-            &scan.unfollowed_in_scope,
-            "migrate",
-        ));
+        warnings.extend(scan.unread_warnings("migrate"));
     }
     let paths = scan.paths;
 
@@ -185,8 +183,11 @@ pub fn run(
                 let content = frontmatter::canonicalize(&raw);
                 match frontmatter::split_frontmatter(&content) {
                     Ok((None, _)) => skip(symlink_skip_note(rel_path)),
+                    Ok((Some(_), _)) if named.contains(rel_path) => {
+                        skip(not_migrated_note(rel_path, &HAS_FRONTMATTER));
+                    }
                     Ok((Some(_), _)) => {}
-                    Err(error) => skip(unreadable_block_skip_note(rel_path, &error)),
+                    Err(error) => skip(not_migrated_note(rel_path, &error)),
                 }
             }
             continue;
@@ -217,7 +218,7 @@ pub fn run(
         let (yaml_opt, body) = match frontmatter::split_frontmatter(&content) {
             Ok(split) => split,
             Err(error) => {
-                skip(unreadable_block_skip_note(rel_path, &error));
+                skip(not_migrated_note(rel_path, &error));
                 continue;
             }
         };
@@ -226,13 +227,22 @@ pub fn run(
             Some(_) => {
                 // Has frontmatter — never written by migrate. Record the id
                 // the build gives it so a bare file in the same batch can be
-                // checked against it; one that does not parse holds none.
-                if let Ok((mut node, _)) = frontmatter::parse_frontmatter(rel_path, &content) {
-                    completion.resolve_identity(&mut node, rel_path);
-                    existing.push(ExistingId {
-                        rel_path: rel_path.clone(),
-                        id: node.id,
-                    });
+                // checked against it.
+                match frontmatter::parse_frontmatter(rel_path, &content) {
+                    Ok((mut node, _)) => {
+                        completion.resolve_identity(&mut node, rel_path);
+                        existing.push(ExistingId {
+                            rel_path: rel_path.clone(),
+                            id: node.id,
+                        });
+                        if named.contains(rel_path) {
+                            skip(not_migrated_note(rel_path, &HAS_FRONTMATTER));
+                        }
+                    }
+                    Err(error) => skip(not_migrated_note(
+                        rel_path,
+                        &nodex_core::error::chain(&error),
+                    )),
                 }
             }
             None => {

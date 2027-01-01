@@ -85,6 +85,9 @@ impl Rule for OrphanRule {
     /// pass counted.
     fn check(&self, ctx: &RuleContext<'_>) -> RuleRun {
         let outcome = crate::query::detect::find_orphans(ctx.graph, ctx.config, ctx.today);
+        let unparsed: Vec<String> = (ctx.graph.parse_failures().iter())
+            .map(|failure| failure.path.clone())
+            .collect();
         let violations = outcome
             .entries
             .into_iter()
@@ -101,6 +104,7 @@ impl Rule for OrphanRule {
                     Some(entry.node.path),
                     ViolationDetails::Orphan {
                         supersedes: Evidence(supersedes),
+                        unparsed: Evidence(unparsed.clone()),
                     },
                 )
             })
@@ -231,7 +235,7 @@ mod tests {
         let supersedes = |id: &str| {
             let found = run.violations.iter().find(|v| subject(v) == id);
             match &found.expect("nothing names it").details {
-                ViolationDetails::Orphan { supersedes } => supersedes.0.clone(),
+                ViolationDetails::Orphan { supersedes, .. } => supersedes.0.clone(),
                 other => panic!("the orphan rule emitted {other:?}"),
             }
         };

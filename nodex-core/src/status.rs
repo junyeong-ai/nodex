@@ -300,10 +300,7 @@ pub fn compute_status(root: &Path, config: &Config) -> Result<(StatusReport, Vec
             "report on",
         ));
     }
-    warnings.extend(crate::builder::scanner::boundary_warning(
-        &scan.unfollowed_in_scope,
-        "report on",
-    ));
+    warnings.extend(scan.unread_warnings("report on"));
     Ok((report, warnings))
 }
 

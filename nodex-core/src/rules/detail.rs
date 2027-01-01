@@ -281,6 +281,9 @@ pub enum ViolationDetails {
         /// it is one way out of the finding, not what the finding is.
         #[serde(default, skip_serializing_if = "Evidence::is_empty")]
         supersedes: Evidence<Vec<String>>,
+        /// The documents that did not parse, whose references are unread.
+        #[serde(default, skip_serializing_if = "Evidence::is_empty")]
+        unparsed: Evidence<Vec<String>>,
     },
     /// A file outside the graph names a document by an id or a path the
     /// project no longer answers to.
@@ -744,7 +747,17 @@ impl ViolationDetails {
             Self::CrossField { when, require } => {
                 format!("when {when}, field {require:?} is required")
             }
-            Self::Orphan { supersedes } => {
+            Self::Orphan {
+                supersedes,
+                unparsed,
+            } => {
+                let unread = match unparsed.len() {
+                    0 => String::new(),
+                    unread => format!(
+                        "; {unread} document(s) did not parse and may reference it, so fix those \
+                         first"
+                    ),
+                };
                 let (one_sided, complete) = match supersedes.as_slice() {
                     [] => (String::new(), ""),
                     ids => (
@@ -757,7 +770,7 @@ impl ViolationDetails {
                 };
                 format!(
                     "no document references this one{one_sided}; {complete}link it, set \
-                     `orphan_ok: true`, or add its kind to [detection].orphan_ok_kinds"
+                     `orphan_ok: true`, or add its kind to [detection].orphan_ok_kinds{unread}"
                 )
             }
             Self::RemovedCitation {
@@ -1106,6 +1119,7 @@ mod tests {
             },
             ViolationDetails::Orphan {
                 supersedes: Evidence(vec!["adr-1".to_string()]),
+                unparsed: Evidence(vec![]),
             },
             ViolationDetails::RemovedCitation {
                 line: Evidence(3),

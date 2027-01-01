@@ -910,6 +910,13 @@ exit: 0
                   "type": {
                     "const": "orphan",
                     "type": "string"
+                  },
+                  "unparsed": {
+                    "description": "The documents that did not parse, whose references are unread.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -3670,6 +3677,13 @@ exit: 0
                   "type": {
                     "const": "orphan",
                     "type": "string"
+                  },
+                  "unparsed": {
+                    "description": "The documents that did not parse, whose references are unread.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -5809,6 +5823,13 @@ exit: 0
                   "type": {
                     "const": "orphan",
                     "type": "string"
+                  },
+                  "unparsed": {
+                    "description": "The documents that did not parse, whose references are unread.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [

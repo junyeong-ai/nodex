@@ -5,6 +5,7 @@ use std::fmt::Write;
 use crate::config::Config;
 use crate::hash;
 use crate::model::Graph;
+use crate::warning::{Warning, WarningCode};
 
 /// Collapse any interpolated field to a single line for safe insertion
 /// into the report: any whitespace run — crucially a newline — becomes
@@ -19,8 +20,14 @@ fn inline(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Render a deterministic GRAPH.md report.
-pub fn render_markdown(graph: &Graph, config: &Config, today: Date) -> String {
+/// Render a deterministic GRAPH.md report. `warnings` are the build's: what it
+/// could not read is absent from everything below.
+pub fn render_markdown(
+    graph: &Graph,
+    config: &Config,
+    warnings: &[Warning],
+    today: Date,
+) -> String {
     let mut out = String::new();
 
     // Title
@@ -28,7 +35,8 @@ pub fn render_markdown(graph: &Graph, config: &Config, today: Date) -> String {
     writeln!(out).unwrap();
 
     // Summary
-    render_summary(&mut out, graph, config);
+    render_summary(&mut out, graph);
+    render_coverage(&mut out, warnings);
 
     render_god_nodes(&mut out, graph, config);
 
@@ -48,12 +56,19 @@ pub fn render_markdown(graph: &Graph, config: &Config, today: Date) -> String {
     out
 }
 
-fn render_summary(out: &mut String, graph: &Graph, _config: &Config) {
+fn render_summary(out: &mut String, graph: &Graph) {
     writeln!(out, "## Summary").unwrap();
     writeln!(out).unwrap();
+    let unresolved = (graph.edges().iter())
+        .filter(|edge| edge.target.id().is_none())
+        .count();
+    let unresolved = match unresolved {
+        0 => String::new(),
+        edges => format!(", {edges} of them unresolved"),
+    };
     writeln!(
         out,
-        "**{} nodes** · **{} edges**",
+        "**{} nodes** · **{} edges**{unresolved}",
         graph.node_count(),
         graph.edge_count()
     )
@@ -71,6 +86,35 @@ fn render_summary(out: &mut String, graph: &Graph, _config: &Config) {
         writeln!(out, "Kind: {}", format_tally(&kind_counts)).unwrap();
     }
     writeln!(out).unwrap();
+}
+
+/// What the build says it could not read or was not told to, where it says so.
+fn render_coverage(out: &mut String, warnings: &[Warning]) {
+    let unread: Vec<&Warning> = (warnings.iter())
+        .filter(|warning| warning.code == WarningCode::ScopeCoverage)
+        .collect();
+    if unread.is_empty() {
+        return;
+    }
+    writeln!(out, "## Not Covered").unwrap();
+    writeln!(out).unwrap();
+    for warning in unread {
+        writeln!(out, "- {}", inline(&warning.message)).unwrap();
+    }
+    writeln!(out).unwrap();
+}
+
+/// How many of the live documents a section judged, and why not the rest.
+fn render_reach(out: &mut String, graph: &Graph, config: &Config, judged: usize, rest: &str) {
+    let live = (graph.nodes().values())
+        .filter(|node| !config.is_terminal(node.status.as_str()))
+        .count();
+    let rest = match live > judged {
+        true => format!(": {rest}"),
+        false => String::new(),
+    };
+    writeln!(out).unwrap();
+    writeln!(out, "Judged {judged} of {live} live documents{rest}.").unwrap();
 }
 
 /// Count nodes by the category returned from `key`.
@@ -100,7 +144,7 @@ fn format_tally(counts: &BTreeMap<&str, usize>) -> String {
 fn render_god_nodes(out: &mut String, graph: &Graph, config: &Config) {
     writeln!(
         out,
-        "## Most Referenced Documents (top-{} by backlinks)",
+        "## Most Referenced Live Documents (top-{} by backlinks)",
         config.report.god_node_display_limit
     )
     .unwrap();
@@ -174,7 +218,8 @@ fn render_orphans(out: &mut String, graph: &Graph, config: &Config, today: Date)
     writeln!(out, "## Orphans").unwrap();
     writeln!(out).unwrap();
 
-    let orphans = crate::query::detect::find_orphans(graph, config, today).entries;
+    let outcome = crate::query::detect::find_orphans(graph, config, today);
+    let orphans = outcome.entries;
 
     if orphans.is_empty() {
         writeln!(out, "_None_").unwrap();
@@ -198,6 +243,8 @@ fn render_orphans(out: &mut String, graph: &Graph, config: &Config, today: Date)
             .unwrap();
         }
     }
+    let rest = "`orphan_ok`, `orphan_ok_kinds` or `orphan_grace_days` exempts the rest";
+    render_reach(out, graph, config, outcome.subjects, rest);
     writeln!(out).unwrap();
 }
 
@@ -234,6 +281,8 @@ fn render_stale(out: &mut String, graph: &Graph, config: &Config, today: Date) {
             .unwrap();
         }
     }
+    let rest = "the rest have no `reviewed` date";
+    render_reach(out, graph, config, outcome.subjects, rest);
     writeln!(out).unwrap();
 }
 

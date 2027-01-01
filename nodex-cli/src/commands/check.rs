@@ -350,7 +350,9 @@ fn resolve_target(
         return Ok((config, target));
     }
 
-    let outcome = nodex_core::builder::build(root, &config, false).context("graph build failed")?;
+    let outcome = nodex_core::builder::build(root, &config, false)
+        .context("graph build failed")?
+        .listing_parse_failures();
     let current = outcome.graph;
     let (baseline, steps, change, carried, baseline_warnings) = resolve_diff(
         root,

@@ -345,6 +345,7 @@ fn build_inner(
         dangling,
         unfollowed,
         unfollowed_in_scope,
+        dangling_in_scope,
         escaping,
         aliases,
         excludes_applied,
@@ -508,6 +509,7 @@ fn build_inner(
             &escaping,
             &unfollowed,
             &unfollowed_in_scope,
+            &dangling_in_scope,
             &aliases,
             &excludes_applied,
         ))
@@ -786,7 +788,12 @@ fn build_inner(
     // behind such a link otherwise validates green against a corpus that no
     // longer holds them, with nothing on the validation surface to say so.
     warnings.extend(scanner::boundary_warning(&unfollowed_in_scope, "graph"));
-    if answers_only && !parse_failures.is_empty() {
+    // A ref's are named by who compares it, against the side they are missing
+    // from.
+    if !matches!(mode, BuildMode::Ref { .. }) {
+        warnings.extend(scanner::dangling_warning(&dangling_in_scope));
+    }
+    if !matches!(mode, BuildMode::Ref { .. }) && !parse_failures.is_empty() {
         let paths: Vec<String> = parse_failures.iter().map(|f| f.path.clone()).collect();
         let message = format!(
             "{} document(s) did not parse, so no answer holds them ({}); `nodex check` says why",
@@ -869,6 +876,18 @@ fn build_inner(
 }
 
 impl BuildOutcome {
+    /// This outcome for an answer that lists each parse failure itself, without
+    /// the warning that there are some.
+    pub fn listing_parse_failures(mut self) -> Self {
+        self.warnings.retain(|warning| {
+            !matches!(
+                warning.details,
+                Some(WarningDetails::UnparsedDocuments { .. })
+            )
+        });
+        self
+    }
+
     /// Read what cites the documents of a ref checked out at `checkout`, with
     /// the project at `root` in it. A ref is graphed to be compared, and only
     /// one judged as a project of its own is asked who cites it.
@@ -2085,15 +2104,6 @@ mod tests {
             crate::hash::sha256_hex(bad_bytes),
             "the digest matches the bytes the failed parse consumed"
         );
-        assert!(
-            !outcome
-                .warnings
-                .iter()
-                .any(|w| w.message.contains("bad.md")),
-            "the drop is typed data, not a warning string: {:?}",
-            outcome.warnings
-        );
-
         // A warm rebuild reports the same failure (failed docs are never
         // cached) and keeps the good doc served from the cache.
         let warm = build(dir.path(), &config, false).expect("warm build");
@@ -2136,15 +2146,6 @@ mod tests {
             crate::hash::sha256_hex(raw_bytes),
             "the digest covers the raw bytes the read delivered"
         );
-        assert!(
-            !outcome
-                .warnings
-                .iter()
-                .any(|w| w.message.contains("raw.md")),
-            "the failure is typed data, not a warning string: {:?}",
-            outcome.warnings
-        );
-
         // The recorded failure feeds every downstream channel like a
         // YAML failure: an Error-severity `parse_failure` violation…
         let report = crate::rules::check(
@@ -2216,15 +2217,6 @@ mod tests {
             failures[0].content_hash, "",
             "no bytes to hash — the empty-string sentinel, never a real digest"
         );
-        assert!(
-            !outcome
-                .warnings
-                .iter()
-                .any(|w| w.message.contains("blocked.md")),
-            "the failure is typed data, not a warning string: {:?}",
-            outcome.warnings
-        );
-
         // The recorded failure feeds check as a node-less Error-severity
         // parse_failure violation…
         let report = crate::rules::check(

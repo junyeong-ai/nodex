@@ -13,12 +13,15 @@ pub fn run(root: &Path, pretty: bool, today: Date) -> Result<()> {
 
     let output_dir = root.join(&config.output.dir);
 
-    let md = nodex_core::output::markdown::render_markdown(&result.graph, &config, today);
+    let md = nodex_core::output::markdown::render_markdown(
+        &result.graph,
+        &config,
+        &result.warnings,
+        today,
+    );
     nodex_core::path_guard::write_atomic_in_root(root, &output_dir.join("GRAPH.md"), &md)
         .context("failed to write Markdown report")?;
 
-    // The graph these artefacts render carries what the walk could not read,
-    // so a report of a partial corpus says which part it is missing.
     emit_read_with(
         ReportResult {
             generated: vec!["GRAPH.md".into()],
@@ -28,7 +31,7 @@ pub fn run(root: &Path, pretty: bool, today: Date) -> Result<()> {
             // reconcile two separators.
             output_dir: nodex_core::path_guard::forward_string(&output_dir),
         },
-        result.warnings.clone(),
+        result.warnings,
         &config,
         pretty,
     );

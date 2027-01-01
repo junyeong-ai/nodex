@@ -708,7 +708,7 @@ fn staleness_asked_without_a_horizon_says_it_is_not_tracked() {
             "[detection]\nstale_days = 90\n",
             1,
             false,
-            "- a — reviewed 2020-01-01 (2192 days ago)",
+            "- a — reviewed 2020-01-01 (2192 days ago)\n\nJudged 1 of 1 live documents.",
         ),
     ] {
         fs::write(root.join("nodex.toml"), config).unwrap();

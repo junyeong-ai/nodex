@@ -563,8 +563,8 @@ fn sequence_maximum(graph: &Graph, matcher: &globset::GlobMatcher, pattern: &str
     let mut max_seen: u64 = 0;
     let mut width: usize = 4; // sensible default for ADR-style numbering
 
-    for node in graph.nodes().values() {
-        let path_str = crate::path_guard::forward_string(&node.path);
+    for (_, path) in graph.files() {
+        let path_str = crate::path_guard::forward_string(path);
         if !matcher.is_match(&path_str) {
             continue;
         }
@@ -572,7 +572,7 @@ fn sequence_maximum(graph: &Graph, matcher: &globset::GlobMatcher, pattern: &str
         // exact helper, so the number `scaffold` writes is the number `check`
         // validates — one definition of "what is the number".
         if let Some((n, w)) =
-            crate::rules::naming::numbering_sequence(&node.path, &pattern_re, &digits_re)
+            crate::rules::naming::numbering_sequence(path, &pattern_re, &digits_re)
         {
             max_seen = max_seen.max(n);
             width = width.max(w);

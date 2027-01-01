@@ -123,20 +123,20 @@ impl Rule for FilenamePatternRule {
                 .compile_matcher();
             let re = Regex::new(&rule.pattern).expect("validated by Config::load");
 
-            for node in graph.nodes().values() {
-                let path_str = crate::path_guard::forward_string(&node.path);
+            for (id, path) in graph.files() {
+                let path_str = crate::path_guard::forward_string(path);
                 if !matcher.is_match(&path_str) {
                     continue;
                 }
                 subjects += 1;
 
-                let filename = node.path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                let filename = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
                 if !re.is_match(filename) {
                     violations.push(Violation::new(
                         self.id(),
                         self.severity(),
-                        Some(node.id.clone()),
+                        id.map(str::to_string),
                         Some(path_str),
                         ViolationDetails::FilenamePattern {
                             filename: Evidence(filename.to_string()),
@@ -193,8 +193,8 @@ impl Rule for SequentialNumberingRule {
 
             let mut numbers: Vec<(u64, String)> = Vec::new();
 
-            for node in graph.nodes().values() {
-                let path_str = crate::path_guard::forward_string(&node.path);
+            for (_, path) in graph.files() {
+                let path_str = crate::path_guard::forward_string(path);
                 if !matcher.is_match(&path_str) {
                     continue;
                 }
@@ -202,7 +202,7 @@ impl Rule for SequentialNumberingRule {
                 // the numbering domain — the same filter `scaffold` applies when
                 // it computes the next number, so a date-prefixed sibling the
                 // pattern rejects is never mistaken for a sequence member.
-                if let Some((n, _)) = numbering_sequence(&node.path, &pattern_re, &digits_re) {
+                if let Some((n, _)) = numbering_sequence(path, &pattern_re, &digits_re) {
                     subjects += 1;
                     numbers.push((n, path_str));
                 }
@@ -284,8 +284,8 @@ impl Rule for UniqueNumberingRule {
 
             let mut seen: BTreeMap<u64, Vec<(String, String)>> = BTreeMap::new();
 
-            for node in graph.nodes().values() {
-                let path_str = crate::path_guard::forward_string(&node.path);
+            for (id, path) in graph.files() {
+                let path_str = crate::path_guard::forward_string(path);
                 if !matcher.is_match(&path_str) {
                     continue;
                 }
@@ -293,9 +293,10 @@ impl Rule for UniqueNumberingRule {
                 // as numbered files — a date-prefixed sibling the pattern
                 // rejects is out of the numbering domain (and, if in scope,
                 // already flagged by `filename_pattern`).
-                if let Some((n, _)) = numbering_sequence(&node.path, &pattern_re, &digits_re) {
+                if let Some((n, _)) = numbering_sequence(path, &pattern_re, &digits_re) {
                     subjects += 1;
-                    seen.entry(n).or_default().push((node.id.clone(), path_str));
+                    let member = id.map_or_else(|| path_str.clone(), str::to_string);
+                    seen.entry(n).or_default().push((member, path_str));
                 }
             }
 

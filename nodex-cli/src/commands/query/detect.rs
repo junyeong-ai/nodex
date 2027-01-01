@@ -90,7 +90,7 @@ pub(crate) fn run_issues(
         graph,
         mut warnings,
         ..
-    } = builder::read_with_citations(root, &config)?;
+    } = builder::read_with_citations(root, &config)?.listing_parse_failures();
 
     // The same diff context a default `check` runs under — the
     // configured `rules.immutable_baseline`, resolved through the one

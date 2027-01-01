@@ -176,10 +176,15 @@ template = "{kind}-{stem}"
 }
 
 #[test]
-fn migrate_refuses_a_named_path_that_is_no_document() {
+fn migrate_says_why_it_left_a_named_path() {
     let tmp = scratch();
     init_project(tmp.path());
     write_doc(tmp.path(), "docs/a.md", "# A\n");
+    write_doc(tmp.path(), "docs/b.md", "---\nid: b\n---\n# B\n");
+
+    let env = run_envelope(nodex(tmp.path()).args(["migrate", "docs/b.md"]));
+    assert_eq!(env["data"]["total"], 0, "{env}");
+    assert_eq!(env["warnings"][0]["code"], "file_skipped", "{env}");
 
     let output = nodex(tmp.path())
         .args(["migrate", "--apply", "docs/a.md", "docs/typo.md"])

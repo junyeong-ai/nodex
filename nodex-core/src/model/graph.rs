@@ -110,7 +110,14 @@ impl Graph {
         self.node(id)
             .ok_or_else(|| crate::error::Error::MissingNode {
                 asked: crate::error::Lookup::Id(id.to_string()),
-                corpus: self.corpus(),
+                corpus: match self.corpus() {
+                    crate::error::Corpus::Documents if !self.parse_failures.is_empty() => {
+                        crate::error::Corpus::Unparsed(
+                            self.parse_failures.iter().map(|f| f.path.clone()).collect(),
+                        )
+                    }
+                    corpus => corpus,
+                },
             })
     }
 
@@ -147,6 +154,19 @@ impl Graph {
             .find(|n| crate::path_guard::forward_string(&n.path) == needle)
     }
 
+    /// Every file the build took for a document, with the id of the one it
+    /// became: a file that did not parse is there under its name all the same.
+    pub(crate) fn files(&self) -> impl Iterator<Item = (Option<&str>, &std::path::Path)> {
+        self.nodes
+            .values()
+            .map(|node| (Some(node.id.as_str()), node.path.as_path()))
+            .chain(
+                self.parse_failures
+                    .iter()
+                    .map(|failure| (None, std::path::Path::new(&failure.path))),
+            )
+    }
+
     /// Like [`Self::node_by_path`] but returns a typed
     /// [`crate::error::Error::MissingNode`] for the not-found case —
     /// symmetric with [`Self::require_node`]. CLI handlers consume
@@ -156,7 +176,15 @@ impl Graph {
         self.node_by_path(path)
             .ok_or_else(|| crate::error::Error::MissingNode {
                 asked: crate::error::Lookup::Path(path.to_path_buf()),
-                corpus: self.corpus(),
+                corpus: {
+                    let asked = crate::path_guard::forward_string(path);
+                    match self.parse_failures.iter().find(|f| f.path == asked) {
+                        Some(failure) => {
+                            crate::error::Corpus::AskedUnparsed(failure.message.clone())
+                        }
+                        None => self.corpus(),
+                    }
+                },
             })
     }
 

@@ -29,10 +29,14 @@ pub enum Lookup {
 /// derived from the graph the lookup was made against, so the seam that
 /// reports the absence states the remedy that can actually succeed rather than
 /// the one that usually does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Corpus {
     /// Documents the lookup could have matched. The id is simply not one.
     Documents,
+    /// Documents, and these files, which did not parse and may hold the id.
+    Unparsed(Vec<String>),
+    /// The very file asked for, which did not parse, and why.
+    AskedUnparsed(String),
     /// No node, and every document the build attempted failed to parse.
     OnlyParseFailures,
     /// No node and no parse failure: the scan selected nothing.
@@ -43,6 +47,13 @@ impl std::fmt::Display for Corpus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Documents => Ok(()),
+            Self::Unparsed(paths) => write!(
+                f,
+                "; {} document(s) did not parse, and one may hold it ({})",
+                paths.len(),
+                paths.join(", ")
+            ),
+            Self::AskedUnparsed(why) => write!(f, " — the file is there and did not parse: {why}"),
             Self::OnlyParseFailures => write!(
                 f,
                 " — every document the build read failed to parse, so nothing resolves; \

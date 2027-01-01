@@ -85,9 +85,7 @@ pub fn classify(
         .collect::<Result<Vec<_>>>()?;
     Ok(ClassifyOutcome {
         items,
-        warnings: scanner::boundary_warning(&scan.unfollowed_in_scope, "admit")
-            .into_iter()
-            .collect(),
+        warnings: scan.unread_warnings("admit"),
     })
 }
 

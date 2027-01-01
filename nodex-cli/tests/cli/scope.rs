@@ -787,11 +787,12 @@ fn the_validation_surface_states_what_the_walk_did_not_read() {
 
 #[cfg(unix)]
 #[test]
-fn every_command_built_on_the_graph_states_what_the_walk_did_not_read() {
-    // A link the walk declines bounds the corpus every one of these commands
-    // reasons about: a rewrite skips a reference behind it, a plan omits a
-    // document, a report renders a partial graph. Each carries its own
-    // warnings to the envelope, so this is where the set is kept complete.
+fn every_command_built_on_the_graph_states_what_was_not_read() {
+    // A link the walk declines, one that leads nowhere and a document that
+    // does not parse all bound the corpus every one of these commands reasons
+    // about: a rewrite skips a reference behind it, a plan omits a document, a
+    // report renders a partial graph. Each carries its own warnings to the
+    // envelope, so this is where the set is kept complete.
     //
     // The set is closed against the CLI's own grammar rather than
     // hand-maintained: every leaf `nodex export commands` reports is either
@@ -803,11 +804,12 @@ fn every_command_built_on_the_graph_states_what_the_walk_did_not_read() {
     // otherwise decide the state the next one is asked about.
     use std::os::unix::fs as unix_fs;
 
-    /// `docs/` holds two documents and a link out of the project the walk
-    /// does not descend — a corpus with something in it and a boundary
-    /// around it. With `populated = false` the two documents live behind
-    /// the link instead, so the graph is empty *because* of the boundary:
-    /// the shape where "no nodes" reads as "new project" and is not.
+    /// `docs/` holds two documents beside a link out of the project the walk
+    /// does not descend, a link that leads nowhere and a document that does
+    /// not parse: a corpus with something in it and a boundary around it. With
+    /// `populated = false` the two documents live behind the link instead, so
+    /// the graph is empty *because* of what was not read: the shape where "no
+    /// nodes" reads as "new project" and is not.
     fn fixture(populated: bool) -> (TempDir, TempDir) {
         let tmp = scratch();
         let outside = scratch();
@@ -833,6 +835,8 @@ fn every_command_built_on_the_graph_states_what_the_walk_did_not_read() {
         );
         fs::create_dir_all(root.join("docs")).unwrap();
         unix_fs::symlink(outside.path(), root.join("docs/linked")).unwrap();
+        unix_fs::symlink(root.join("absent.md"), root.join("docs/gone.md")).unwrap();
+        write_doc(root, "docs/broken.md", "---\nid: [broken\n---\n# B\n");
         nodex(root).arg("build").assert().success();
         (tmp, outside)
     }
@@ -868,6 +872,8 @@ fn every_command_built_on_the_graph_states_what_the_walk_did_not_read() {
         ("scaffold", scaffold.clone()),
         ("classify", vec!["classify", "docs/linked/old.md"]),
         ("history", vec!["history", "old"]),
+        ("query.node", vec!["query", "node", "old"]),
+        ("query.issues", vec!["query", "issues"]),
     ];
     // Every other leaf, with why the working tree's boundary is not its
     // answer to give. A leaf that fits none of these has not been decided
@@ -940,8 +946,9 @@ fn every_command_built_on_the_graph_states_what_the_walk_did_not_read() {
     let mut classified: std::collections::BTreeSet<String> =
         driven.iter().map(|(id, _)| id.to_string()).collect();
     classified.extend(standing_outside.iter().map(|(id, _)| id.to_string()));
-    // `query *` reads `graph.json` and carries the membership-divergence
-    // advisory instead — one decision covering the whole family.
+    // `query *` graphs through one read, so two of the family stand for it:
+    // one that answers from the graph and the one that lists what did not
+    // parse itself.
     let unclassified: Vec<&String> = leaves
         .iter()
         .filter(|leaf| !leaf.starts_with("query.") && !classified.contains(*leaf))
@@ -965,13 +972,15 @@ fn every_command_built_on_the_graph_states_what_the_walk_did_not_read() {
             git_runner(tmp.path())(&["init", "-q"]);
         }
         let env = envelope_of(nodex(tmp.path()).args(command));
-        assert!(
-            names_the_boundary(&env),
-            "{id} names the boundary it reasoned across: {env}"
-        );
+        // What `classify` says of a path it takes from the path alone.
+        let unread: &[&str] = match *id {
+            "classify" => &["docs/broken.md"],
+            _ => &[],
+        };
+        assert_eq!(unnamed(&env), unread, "{id} reasoned across it: {env}");
     }
 
-    // The corpus is empty *because* the walk stopped at the link. A command
+    // The corpus is empty *because* of what was not read. A command
     // that reads "no nodes" as "nothing to report" would go silent exactly
     // where nothing else has told the operator yet.
     for command in [
@@ -990,25 +999,26 @@ fn every_command_built_on_the_graph_states_what_the_walk_did_not_read() {
             Some(0),
             "the fixture's graph is empty"
         );
-        assert!(
-            names_the_boundary(&env),
-            "{command:?} names the boundary that emptied the corpus: {env}"
-        );
+        assert_eq!(unnamed(&env), [""; 0], "{command:?} found nothing: {env}");
     }
 }
 
-/// Whether an envelope names the undescended link the walk stopped at.
+/// Which of the entries nothing was read from an envelope does not name, as a
+/// warning or as a finding of its own.
 #[cfg(unix)]
-fn names_the_boundary(env: &Value) -> bool {
-    env.get("warnings")
-        .and_then(Value::as_array)
-        .is_some_and(|ws| {
-            ws.iter().any(|w| {
-                w["code"] == "scope_coverage"
-                    && w["message"]
-                        .as_str()
-                        .unwrap_or("")
-                        .contains("not descended")
-            })
-        })
+fn unnamed(env: &Value) -> Vec<&'static str> {
+    let said: Vec<&str> = (env["warnings"].as_array().into_iter().flatten())
+        .chain(
+            env["data"]["parse_failures"]
+                .as_array()
+                .into_iter()
+                .flatten(),
+        )
+        .chain(env["data"]["violations"].as_array().into_iter().flatten())
+        .filter_map(|entry| entry["message"].as_str())
+        .collect();
+    ["docs/linked", "docs/gone.md", "docs/broken.md"]
+        .into_iter()
+        .filter(|entry| !said.iter().any(|message| message.contains(entry)))
+        .collect()
 }

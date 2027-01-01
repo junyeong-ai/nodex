@@ -284,6 +284,9 @@ pub struct ScopeScan {
     /// narrower — the document globs cannot judge an entry whose type is
     /// unknowable.
     pub dangling: Vec<PathBuf>,
+    /// The subset of [`Self::dangling`] a `scope.include` pattern could select,
+    /// or reach below.
+    pub dangling_in_scope: Vec<PathBuf>,
     /// Directory symlinks the walk did not descend, because
     /// `scope.follow_symlinks` is off. Documents below them are not graphed,
     /// which is a decline to yield and so is reported like every other.
@@ -309,6 +312,15 @@ pub struct ScopeScan {
 }
 
 impl ScopeScan {
+    /// Everything that kept this scan from a document it may have been meant
+    /// to hold, for `action`: [`boundary_warning`] and [`dangling_warning`].
+    pub fn unread_warnings(&self, action: &str) -> Vec<crate::Warning> {
+        boundary_warning(&self.unfollowed_in_scope, action)
+            .into_iter()
+            .chain(dangling_warning(&self.dangling_in_scope))
+            .collect()
+    }
+
     /// Whether this scan holds a document at `path`, a normalized project path.
     ///
     /// A path naming a document the scan holds under another name is refused,
@@ -349,6 +361,29 @@ pub fn boundary_warning(unfollowed_in_scope: &[PathBuf], action: &str) -> Option
              set scope.follow_symlinks to {action} documents that live behind a link, or name the \
              link in scope.exclude to leave them out",
             names.len(),
+            names.join(", ")
+        ),
+    ))
+}
+
+/// The entries a document may have been meant to stand at and nothing could be
+/// read from. A submodule that was not fetched leaves every link into it so.
+pub fn dangling_warning(dangling_in_scope: &[PathBuf]) -> Option<crate::Warning> {
+    if dangling_in_scope.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = dangling_in_scope
+        .iter()
+        .map(|p| crate::path_guard::forward_string(p))
+        .collect();
+    Some(crate::Warning::new(
+        crate::WarningCode::ScopeCoverage,
+        format!(
+            "{} entr{} in scope lead{} nowhere, so nothing was read there ({}); restore what each \
+             points at, a submodule not fetched among them, or name it in scope.exclude",
+            names.len(),
+            if names.len() == 1 { "y" } else { "ies" },
+            if names.len() == 1 { "s" } else { "" },
             names.join(", ")
         ),
     ))
@@ -603,6 +638,7 @@ fn scan(
     let WalkFindings {
         mut paths,
         mut dangling,
+        mut dangling_in_scope,
         mut unfollowed,
         mut unfollowed_in_scope,
         undescended,
@@ -650,12 +686,14 @@ fn scan(
     // Sort for deterministic processing order
     paths.sort();
     dangling.sort();
+    dangling_in_scope.sort();
     unfollowed.sort();
     unfollowed_in_scope.sort();
     escaping.sort();
     let scan = ScopeScan {
         paths,
         dangling,
+        dangling_in_scope,
         unfollowed,
         unfollowed_in_scope,
         escaping,
@@ -864,6 +902,8 @@ impl Judged {
 struct WalkFindings {
     paths: Vec<PathBuf>,
     dangling: Vec<PathBuf>,
+    /// [`ScopeScan::dangling_in_scope`].
+    dangling_in_scope: Vec<PathBuf>,
     escaping: Vec<PathBuf>,
     unfollowed: Vec<PathBuf>,
     /// The subset of `unfollowed` an `scope.include` pattern could reach below.
@@ -1375,6 +1415,9 @@ fn walk_dir(
                 // saying so is how a baseline loses one whose lock then never
                 // fires, with an empty warnings array.
                 found.dangling.push(rel.to_path_buf());
+                if policy.admits(rel) || policy.could_admit_below(&rel_str, &segments) {
+                    found.dangling_in_scope.push(rel.to_path_buf());
+                }
             }
         }
     }

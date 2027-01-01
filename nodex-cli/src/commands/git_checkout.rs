@@ -1606,8 +1606,8 @@ impl Sides {
             .and_then(|config| nodex_core::binary_compat_warning(&config))
             .into_iter()
             .collect();
-        warnings.extend(ref_omissions(before.name(), &before_build));
-        warnings.extend(ref_omissions(after.name(), &after_build));
+        warnings.extend(ref_omissions(before.name(), &before_build, &after_build));
+        warnings.extend(ref_omissions(after.name(), &after_build, &before_build));
         Ok(Self {
             config,
             before: before_build,
@@ -1624,14 +1624,53 @@ impl Sides {
 /// invisible in the report itself: a document absent from one side reads as
 /// added or removed, and one absent from both reads as no change at all. The
 /// build's own advisories (a boundary the walk did not cross, a coverage gap)
-/// travel with the ref name prefixed; the paths the ref does not record, and
-/// the claimants of a duplicate id graphed under none of their paths, are
-/// named here, because nothing else reports them.
+/// travel with the ref name prefixed; the paths the ref does not record, the
+/// documents and values that did not parse, and the claimants of a duplicate
+/// id graphed under none of their paths, are named here, because nothing else
+/// reports them. What `other`, the side it is compared with, holds byte for
+/// byte hides no change and is not named.
 ///
 /// The baseline plane ([`baseline_graph`]) enumerates the same causes in its
 /// own words: there an omission means a lock did not engage, here it means a
 /// comparison lost one side.
-fn ref_omissions(git_ref: &str, build: &BuildOutcome) -> Vec<Warning> {
+fn ref_omissions(git_ref: &str, build: &BuildOutcome, other: &BuildOutcome) -> Vec<Warning> {
+    let unparsed =
+        (build.graph.parse_failures().iter())
+            .filter(|failure| {
+                !other.graph.parse_failures().iter().any(|held| {
+                    held.path == failure.path && held.content_hash == failure.content_hash
+                })
+            })
+            .map(|failure| {
+                format!(
+                    "{git_ref}: {} — it is absent from that side of the comparison, and reads as \
+                 added or removed where the other holds it",
+                    failure.message
+                )
+            });
+    let unread_values = (build.graph.nodes().values())
+        .filter(|node| {
+            !node.parse_issues.is_empty()
+                && (other.graph.node(&node.id))
+                    .is_none_or(|held| held.content_hash != node.content_hash)
+        })
+        .map(|node| {
+            let fields: Vec<String> = (node.parse_issues.iter())
+                .map(|issue| {
+                    let (field, expected, found) = (&issue.field, &issue.expected, &issue.found);
+                    format!("{field:?} expected {expected}, got {found}")
+                })
+                .collect();
+            format!(
+                "{git_ref}: {} holds a value that was not read ({}), which reads as unset",
+                nodex_core::path_guard::forward_string(&node.path),
+                fields.join("; ")
+            )
+        });
+    let unread: Vec<Warning> = unparsed
+        .chain(unread_values)
+        .map(|message| Warning::new(WarningCode::ScopeCoverage, message))
+        .collect();
     build
         .warnings
         .iter()
@@ -1675,5 +1714,6 @@ fn ref_omissions(git_ref: &str, build: &BuildOutcome) -> Vec<Warning> {
                 },
             )
         }))
+        .chain(unread)
         .collect()
 }
