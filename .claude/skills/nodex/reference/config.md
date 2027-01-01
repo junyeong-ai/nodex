@@ -57,7 +57,7 @@ A `history` row needs `fetch-depth: 0`: in a shallow clone `check`, `query issue
 
 ## Detection thresholds
 
-`stale_review` and `git_drift` judge only documents that author `reviewed`. One without it adds to `unjudged` (`stale_review`) or is not counted at all (`git_drift`), so put `reviewed` in `schema.required`.
+`stale_review` and `git_drift` judge only documents that author `reviewed`. One without it adds to `unjudged`, under `git_drift` only where it has a link to count, so put `reviewed` in `schema.required`.
 
 ## Diff-aware rules
 

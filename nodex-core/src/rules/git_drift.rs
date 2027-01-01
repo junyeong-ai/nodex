@@ -131,7 +131,11 @@ impl Rule for GitDriftRule {
             if ctx.config.is_terminal(node.status.as_str()) {
                 continue;
             }
+            let targets = drift_targets(ctx.graph, ctx.config, ctx.files, node);
+            // Drift is counted from a review. A document that offers something
+            // to count and dates none is not gated, which the reach says.
             let Some(reviewed) = node.reviewed else {
+                unjudged += usize::from(!targets.is_empty());
                 continue;
             };
             let mut countable = false;
@@ -150,7 +154,7 @@ impl Rule for GitDriftRule {
             // what a repair edits.
             let mut unmeasured: Vec<String> = Vec::new();
 
-            for target in drift_targets(ctx.graph, ctx.config, ctx.files, node) {
+            for target in targets {
                 offered += 1;
                 let (path, label) = match target {
                     DriftTarget::Resolved { path, label } => (path, label),
@@ -974,14 +978,20 @@ mod tests {
             inferred_fields: vec![],
         };
         let mut nodes = IndexMap::new();
-        // Two of them offer nothing, so the two counters differ: read the
+        // Three of them offer nothing, so the two counters differ: read the
         // same, a fixture holding one of each cannot tell which is which.
         for id in [
             "doc-offers",
             "doc-offers-nothing",
             "doc-offers-nothing-either",
+            "doc-offers-nothing-at-all",
         ] {
             nodes.insert(id.to_string(), node(id));
+        }
+        for id in ["doc-offers-undated", "doc-undated"] {
+            let mut undated = node(id);
+            undated.reviewed = None;
+            nodes.insert(id.to_string(), undated);
         }
         let graph = Graph::new(
             nodes,
@@ -1003,6 +1013,13 @@ mod tests {
                     relation: relation.to_string(),
                     location: format!("frontmatter:{relation}"),
                 })
+                .chain([Edge {
+                    references: Vec::new(),
+                    source: "doc-offers-undated".to_string(),
+                    target: crate::model::ResolvedTarget::resolved("doc-offers"),
+                    relation: "references".to_string(),
+                    location: "L1".to_string(),
+                }])
                 .collect(),
             Vec::new(),
             GraphMeta::default(),
@@ -1019,8 +1036,15 @@ mod tests {
             external: &crate::rules::UNASKED,
             broken_citations: None,
         });
-        assert_eq!(run.subjects, 2, "the nodes with nothing to measure");
-        assert_eq!(run.unjudged, 1, "the node whose measurements all failed");
+        assert_eq!(
+            run.subjects, 3,
+            "the reviewed nodes with nothing to measure"
+        );
+        assert_eq!(
+            run.unjudged, 2,
+            "the node whose measurements all failed, and the one with a target and no review to \
+             count from"
+        );
         let named: Vec<_> = run
             .violations
             .iter()
