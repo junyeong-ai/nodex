@@ -30,7 +30,7 @@ pub(crate) fn trim_span(content: &str, start: usize, end: usize) -> Option<(usiz
 
 /// Every reference the body makes: a Markdown link or image, or the URL of an
 /// HTML tag, that names a file with a configured extension; then each wikilink
-/// and custom pattern [`ProtectedSurfaces`] admits — the verdict the reference
+/// and custom pattern `ProtectedSurfaces` admits — the verdict the reference
 /// rewriter consults, so the two never disagree.
 pub fn extract_links(body: &str, config: &ParserConfig) -> Vec<RawEdge> {
     extract_links_prepared(body, config, &compile_patterns(&config.link_patterns))

@@ -214,7 +214,8 @@ pub struct UnresolvedSuccession {
     pub cause: crate::model::UnresolvedCause,
 }
 
-/// [`find_chain`], with every record in it that reaches no document.
+/// The supersession chain `start_id` is part of, with every record in it that
+/// reaches no document.
 pub fn find_lineage(graph: &Graph, start_id: &str) -> Lineage {
     let chain = find_chain(graph, start_id);
     let unresolved = chain

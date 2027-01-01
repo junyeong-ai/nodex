@@ -116,7 +116,7 @@ pub(crate) fn collapse(path: &Path) -> String {
 /// file the graph addresses under a different key — then read a path
 /// anchored at the project's own root from there, and refuse traversal and
 /// any other absolute form, then collapse `.` segments, then
-/// take each name as the project knows it ([`entry_name`]) and
+/// take each name as the project knows it (`entry_name`) and
 /// refuse a spelling the filesystem does not use. Every downstream consumer (id
 /// inference, scope probes, reference rewriting, the write itself)
 /// keys on the result, so the probe verdict, the written artifact,

@@ -152,8 +152,8 @@ pub(crate) const AUTHORED_RELATIONS: &[&str] = &[
     "covers",
 ];
 
-/// The built-in relations an edge runs along: [`AUTHORED_RELATIONS`] less
-/// [`SUPERSEDED_BY_RELATION`], whose edge runs as its successor's
+/// The built-in relations an edge runs along: `AUTHORED_RELATIONS` less
+/// `SUPERSEDED_BY_RELATION`, whose edge runs as its successor's
 /// `supersedes`. A setting that reads edges takes these and no more
 /// (`Config::edge_relations`): one naming the other would load, match nothing
 /// and report a clean run over it.
