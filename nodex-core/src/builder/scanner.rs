@@ -346,7 +346,8 @@ pub fn boundary_warning(unfollowed_in_scope: &[PathBuf], action: &str) -> Option
         crate::WarningCode::ScopeCoverage,
         format!(
             "{} directory symlink(s) were not descended, so nothing below them was read ({}); \
-             set scope.follow_symlinks to {action} documents that live behind a link",
+             set scope.follow_symlinks to {action} documents that live behind a link, or name the \
+             link in scope.exclude to leave them out",
             names.len(),
             names.join(", ")
         ),
@@ -598,6 +599,7 @@ fn scan(
     let policy = spelling.policy(follow_symlinks, confine, output.as_deref());
     let mut found = WalkFindings::default();
     walk_dir(root, root, &policy, ignored, &mut found);
+    found.keep_links_hiding_documents(root, &policy, ignored);
     let WalkFindings {
         mut paths,
         mut dangling,
@@ -871,7 +873,8 @@ struct WalkFindings {
     /// *document corpus*, which is what a validation run has to say out loud:
     /// a link no include pattern can reach below holds nothing the scan would
     /// have admitted, and announcing it on every run would be a warning no
-    /// configuration can clear.
+    /// configuration can clear. Nor does one whose documents the walk reached
+    /// where they are.
     unfollowed_in_scope: Vec<PathBuf>,
     /// Every directory the walk declined to enter because of where it leads —
     /// an undescended symlink, or the output directory reached under any name.
@@ -902,6 +905,42 @@ struct WalkFindings {
     excluded: BTreeSet<usize>,
     /// Directories whose entries could not all be listed.
     unreadable: Vec<(PathBuf, std::io::Error)>,
+}
+
+impl WalkFindings {
+    /// Leave [`Self::unfollowed_in_scope`] the links behind which stands a
+    /// document this walk did not reach. One leading to a directory of the
+    /// project the walk read anyway hides nothing, and following it would only
+    /// give its documents other names.
+    fn keep_links_hiding_documents(
+        &mut self,
+        root: &Path,
+        policy: &WalkPolicy<'_>,
+        ignored: &Ignored,
+    ) {
+        let links = std::mem::take(&mut self.unfollowed_in_scope);
+        if links.is_empty() {
+            return;
+        }
+        let reached: BTreeSet<&PathBuf> = self.paths.iter().chain(&self.unfollowed).collect();
+        let hides = |link: &PathBuf| {
+            let here = std::fs::canonicalize(root)
+                .ok()
+                .zip(std::fs::canonicalize(root.join(link)).ok())
+                .and_then(|(root, target)| Some(target.strip_prefix(root).ok()?.to_path_buf()));
+            let Some(here) = here else {
+                return true;
+            };
+            let mut below = WalkFindings::default();
+            walk_dir(root, &root.join(link), policy, ignored, &mut below);
+            below
+                .paths
+                .iter()
+                .chain(&below.unfollowed_in_scope)
+                .any(|named| !reached.contains(&here.join(named.trim_prefix(link))))
+        };
+        self.unfollowed_in_scope = links.into_iter().filter(hides).collect();
+    }
 }
 
 /// The overlay bytes for `rel_path`, when the path is overlaid.
@@ -1975,19 +2014,20 @@ mod tests {
     /// directory, so every rule that keys on a path has one path to key on.
     #[test]
     #[cfg(unix)]
-    fn only_a_link_an_include_could_reach_below_bounds_the_corpus() {
+    fn only_a_link_hiding_a_document_bounds_the_corpus() {
         // The accounting names every reachable link the walk declined. What a validation
         // run says out loud is the part that bounds the *documents*: a link no
         // include pattern can reach below holds nothing the scan would have
         // admitted, and nodex's own output directory holds none under any
         // configuration — announcing either is a warning no configuration can
-        // clear.
+        // clear. One whose documents are graphed where they stand hides none.
         let dir = TempDir::new().unwrap();
         let root = dir.path();
         fs::create_dir_all(root.join("docs")).unwrap();
         fs::create_dir_all(root.join("real")).unwrap();
         fs::create_dir_all(root.join("_index")).unwrap();
         fs::write(root.join("docs/own.md"), "# Own").unwrap();
+        fs::write(root.join("real/r.md"), "# R").unwrap();
         std::os::unix::fs::symlink("../real", root.join("docs/reachable")).unwrap();
         std::os::unix::fs::symlink("real", root.join("elsewhere")).unwrap();
         std::os::unix::fs::symlink("_index", root.join("mirror")).unwrap();
@@ -2007,12 +2047,15 @@ mod tests {
             "only the one an include pattern could reach below"
         );
 
-        // A pattern that spells nothing literally could reach anywhere, so
-        // reachability stops narrowing — the output directory still does.
+        // A pattern reaching the document where it stands leaves the links to
+        // it nothing to hide, until one of its own is excluded there.
         config.scope.include = vec!["**/*.md".into()];
         let greedy = scan_scope(root, &config).unwrap();
+        assert!(greedy.unfollowed_in_scope.is_empty());
+        config.scope.exclude = vec!["real/**".into()];
+        let excluded = scan_scope(root, &config).unwrap();
         assert_eq!(
-            greedy.unfollowed_in_scope,
+            excluded.unfollowed_in_scope,
             vec![PathBuf::from("docs/reachable"), PathBuf::from("elsewhere")]
         );
     }
