@@ -17,6 +17,7 @@ thiserror = { workspace = true }
 pulldown-cmark = { workspace = true }
 fluent-uri = { workspace = true }
 percent-encoding = { workspace = true }
+unicode-normalization = { workspace = true }
 globset = { workspace = true }
 aho-corasick = { workspace = true }
 regex = { workspace = true }

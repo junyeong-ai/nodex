@@ -4,6 +4,8 @@ use std::fs::FileType;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::path_guard::entry_name;
+
 /// Directory names and terminal types observed during one evaluation.
 #[derive(Default)]
 pub(crate) struct FileProbe {
@@ -49,7 +51,7 @@ impl FileProbe {
                         std::fs::read_dir(&at)
                             .into_iter()
                             .flatten()
-                            .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
+                            .filter_map(|entry| Some(entry_name(&at, entry.ok()?.file_name())))
                             .collect()
                     });
                     if !names.contains(name) {

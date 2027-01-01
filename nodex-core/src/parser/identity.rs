@@ -1,5 +1,6 @@
 use globset::Glob;
 use std::path::Path;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::config::IdentityConfig;
 use crate::model::Kind;
@@ -105,6 +106,9 @@ fn expand_template(
 /// Convert a string to a slug: Unicode alphanumerics lowercased and kept,
 /// every other run collapsed to a single `-`, no leading/trailing `-`.
 ///
+/// Composed (NFC) first, so a name a volume keeps decomposed gives the id its
+/// readers can type.
+///
 /// Alphanumeric is Unicode-wide (`char::is_alphanumeric`), so non-ASCII
 /// filenames — 한글, 世界, Кириллица — keep their content and stay
 /// distinct instead of collapsing to an empty, colliding slug. A string
@@ -118,7 +122,7 @@ pub(crate) fn slugify(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
     let mut prev_hyphen = true; // leading separators produce no hyphen
 
-    for c in s.chars() {
+    for c in s.nfc() {
         if c.is_alphanumeric() {
             result.extend(c.to_lowercase());
             prev_hyphen = false;

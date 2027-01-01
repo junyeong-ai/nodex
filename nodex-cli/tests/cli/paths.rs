@@ -384,3 +384,42 @@ fn a_document_whose_name_holds_a_backslash_is_graphed_where_it_lives() {
         "{issues}"
     );
 }
+
+/// macOS keeps a file name as the program that created it spelled it, and
+/// Hangul reaches the disk decomposed from many, while git records and a
+/// keyboard types the composed one.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_document_filed_under_a_decomposed_name_is_known_by_the_composed_one() {
+    let (composed, decomposed) = ("정책", "\u{110c}\u{1165}\u{11bc}\u{110e}\u{1162}\u{11a8}");
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{stem}\"\n\
+         [rules]\nimmutable_baseline = \"HEAD\"\n\
+         [[rules.body_immutable]]\nname = \"frozen\"\nmode = \"frozen\"\ntrigger = \"creation\"\n",
+    )
+    .unwrap();
+    write_doc(root, &format!("docs/{decomposed}.md"), "# Policy\n");
+    write_doc(root, "docs/guide.md", &format!("[policy]({composed}.md)\n"));
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "init"]);
+
+    for spelled in [composed, decomposed] {
+        let path = format!("docs/{spelled}.md");
+        let node = run_json(nodex(root).args(&["query", "node", "--path", &path]));
+        assert_eq!(node["node"]["id"], composed);
+        let classified = run_json(nodex(root).args(&["classify", &path]));
+        assert_eq!(classified["items"][0]["in_scope"], true, "{classified}");
+    }
+    let backlinks = run_json(nodex(root).args(&["query", "backlinks", composed]));
+    assert_eq!(backlinks["total"], 1, "{backlinks}");
+
+    write_doc(root, &format!("docs/{decomposed}.md"), "# Policy, edited\n");
+    let output = nodex(root).arg("check").output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("body_immutable/frozen"));
+}

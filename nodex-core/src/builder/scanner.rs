@@ -1247,7 +1247,7 @@ fn walk_dir(
                     continue;
                 }
             };
-            let path = entry.path();
+            let path = dir.join(crate::path_guard::entry_name(&dir, entry.file_name()));
 
             let rel = path.trim_prefix(base);
             let rel_str = crate::path_guard::forward_string(rel);

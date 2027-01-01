@@ -6,7 +6,9 @@
 //! be able to make `nodex` scaffold/rename/migrate write into
 //! `/etc/passwd` or a sibling project by crafting `../../...` paths.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::error::{Error, Result};
 
@@ -45,6 +47,39 @@ pub fn forward_str(s: &str) -> String {
     s.replace('\\', "/")
 }
 
+/// The name the project knows the entry `name` of `dir` by: its composed (NFC)
+/// spelling, which git records and keyboards type, wherever that spelling opens
+/// the same entry. macOS lists a name as the program that created it spelled it,
+/// decomposed for many, and opens it under either. A volume that keeps the two
+/// apart holds two names, and each stays itself. A name nothing is filed under
+/// yet is composed.
+pub(crate) fn entry_name(dir: &Path, name: OsString) -> OsString {
+    let Some(composed) = name
+        .to_str()
+        .filter(|name| !is_nfc(name))
+        .map(|name| OsString::from(name.nfc().collect::<String>()))
+    else {
+        return name;
+    };
+    let location = |name: &OsStr| std::fs::canonicalize(dir.join(name)).ok();
+    match location(&name) {
+        Some(listed) if location(&composed) != Some(listed.clone()) => name,
+        _ => composed,
+    }
+}
+
+/// `rel` with each component under the name the project knows it by.
+fn project_spelling(root: &Path, rel: String) -> String {
+    if is_nfc(&rel) {
+        return rel;
+    }
+    let mut spelled = PathBuf::new();
+    for name in Path::new(&rel).iter() {
+        spelled.push(entry_name(&root.join(&spelled), name.to_os_string()));
+    }
+    forward_string(&spelled)
+}
+
 /// Lexically resolve `.` / `..` / empty segments in a relative path
 /// without touching the filesystem, returning the forward-slashed
 /// remainder — or `None` when a `..` walks above the start (an escape).
@@ -74,6 +109,7 @@ pub fn normalize_relative(path: &Path) -> Option<String> {
 /// fold already, and a write seam that doesn't would materialize a
 /// file the graph addresses under a different key — then refuse
 /// traversal / absolute forms, then collapse `.` segments, then
+/// take each name as the project knows it ([`entry_name`]) and
 /// refuse a spelling the filesystem does not use. Every downstream consumer (id
 /// inference, scope probes, reference rewriting, the write itself)
 /// keys on the result, so the probe verdict, the written artifact,
@@ -94,13 +130,12 @@ pub fn normalize_doc_path(root: &Path, input: &str) -> Result<String> {
         .components()
         .filter(|c| !matches!(c, Component::CurDir))
         .collect();
-    let normalized = forward_string(&collapsed);
+    let normalized = project_spelling(root, forward_string(&collapsed));
     if let Some(spelling) = filesystem_spelling(root, &normalized)? {
         return Err(Error::InvalidArgument(format!(
             "path {normalized:?} is spelled differently from the filesystem's own \
-             {spelling:?} — this filesystem folds letter case or unicode normalization, and \
-             nodex addresses a document by the spelling the scan reads from disk; use \
-             {spelling:?}"
+             {spelling:?} — this filesystem folds letter case, and nodex addresses a document \
+             by the spelling the scan reads from disk; use {spelling:?}"
         )));
     }
     Ok(normalized)
@@ -109,10 +144,9 @@ pub fn normalize_doc_path(root: &Path, input: &str) -> Result<String> {
 /// The filesystem's own spelling of `rel`, when it differs from how
 /// `rel` spells it — otherwise `None`.
 ///
-/// A case-insensitive (APFS, NTFS) or normalization-insensitive
-/// (HFS+, NFC/NFD) volume resolves two distinct spellings to one
-/// directory entry, so a path can name an existing document while
-/// sharing no byte string with it. Every comparison nodex makes is
+/// A case-insensitive volume (APFS, NTFS) resolves two distinct
+/// spellings to one directory entry, so a path can name an existing
+/// document while sharing no byte string with it. Every comparison nodex makes is
 /// exact — the scan's path index, the id-collision probe, the
 /// immutability lock's baseline lookup, the resolution of a rewritten
 /// link — so a folded spelling addresses a document that no lookup
@@ -151,14 +185,11 @@ fn filesystem_spelling(root: &Path, rel: &str) -> Result<Option<String>> {
             path: at.clone(),
             source,
         })? {
-            entries.push(
-                entry
-                    .map_err(|source| Error::Io {
-                        path: at.clone(),
-                        source,
-                    })?
-                    .file_name(),
-            );
+            let entry = entry.map_err(|source| Error::Io {
+                path: at.clone(),
+                source,
+            })?;
+            entries.push(entry_name(&at, entry.file_name()));
         }
         if entries.iter().any(|name| name.as_os_str() == *segment) {
             spelled.push((*segment).to_string());
@@ -277,6 +308,7 @@ pub fn normalize_for_lookup(input: &str, root: &Path) -> Result<String> {
     // is honoured so a reverse lookup accepts any equivalent form an
     // editor / IDE produces.
     normalize_relative(Path::new(&forward_str(&rel.to_string_lossy())))
+        .map(|rel| project_spelling(root, rel))
         .ok_or_else(|| Error::OutsideRoot(p.to_path_buf()))
 }
 
