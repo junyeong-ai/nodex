@@ -62,6 +62,12 @@ exit: 1
         "unjudged": 0
       },
       {
+        "rule_id": "unfinished_supersession",
+        "subjects": 1,
+        "unit": "nodes",
+        "unjudged": 0
+      },
+      {
         "rule_id": "unresolved_reference",
         "subjects": 7,
         "unit": "edges",

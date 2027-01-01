@@ -85,6 +85,15 @@ exit: 0
         "source": "builtin"
       },
       {
+        "description": "A superseded document must not hold the live status its successor holds",
+        "diff_aware": false,
+        "id": "unfinished_supersession",
+        "judges_steps": false,
+        "params": {},
+        "severity": "warning",
+        "source": "builtin"
+      },
+      {
         "description": "Unresolved references classified by this policy rule",
         "diff_aware": false,
         "id": "unresolved_reference",

@@ -106,7 +106,7 @@ fn uncarried<'a>(
 }
 
 /// The moves `statuses.flow` declares out of `from`.
-fn declared<'a>(flow: &'a StatusFlowConfig, from: &str) -> &'a [String] {
+pub(super) fn declared<'a>(flow: &'a StatusFlowConfig, from: &str) -> &'a [String] {
     flow.transitions.get(from).map_or(&[][..], Vec::as_slice)
 }
 

@@ -16,6 +16,7 @@ pub mod removed_citation;
 pub mod schema;
 pub mod status_flow;
 pub mod superseded_reference;
+pub mod unfinished_supersession;
 pub mod unresolved_reference;
 
 use jiff::civil::Date;
@@ -932,6 +933,11 @@ fn rules_with_classification(
     }
     rules.push(Box::new(orphan::OrphanRule));
     rules.push(Box::new(superseded_reference::SupersededReferenceRule));
+    if !config.statuses.terminal.is_empty() {
+        rules.push(Box::new(
+            unfinished_supersession::UnfinishedSupersessionRule,
+        ));
+    }
     if !config.citations.include.is_empty() {
         rules.push(Box::new(removed_citation::RemovedCitationRule));
     }

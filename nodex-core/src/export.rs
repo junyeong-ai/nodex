@@ -2054,6 +2054,7 @@ mod tests {
                 "orphan",
                 "parse_failure",
                 "superseded_reference",
+                "unfinished_supersession",
                 "unresolved_reference",
             ]
         );

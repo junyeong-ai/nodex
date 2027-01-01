@@ -492,6 +492,13 @@ pub enum ViolationDetails {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         history: Option<Evidence<crate::model::TargetRecord>>,
     },
+    /// A superseded document at the live status its successor holds.
+    UnfinishedSupersession {
+        /// Evidence: whichever live status the two hold.
+        status: Evidence<String>,
+        /// Evidence: who holds it too, where the finding is that one does.
+        successors: Evidence<Vec<String>>,
+    },
     /// A live document cites `target`, a retired document whose lineage
     /// continues in a live one.
     SupersededReference {
@@ -561,7 +568,8 @@ impl ViolationDetails {
             | Self::StatusEntry { .. }
             | Self::Cycle { .. }
             | Self::UnresolvedReference { .. }
-            | Self::SupersededReference { .. } => {}
+            | Self::SupersededReference { .. }
+            | Self::UnfinishedSupersession { .. } => {}
         }
     }
 
@@ -605,7 +613,8 @@ impl ViolationDetails {
             | Self::StatusTransition { .. }
             | Self::StatusEntry { .. }
             | Self::BodyImmutable { .. }
-            | Self::UnresolvedReference { .. } => {}
+            | Self::UnresolvedReference { .. }
+            | Self::UnfinishedSupersession { .. } => {}
         }
     }
 
@@ -656,7 +665,8 @@ impl ViolationDetails {
             | Self::External { .. }
             | Self::Cycle { .. }
             | Self::UnresolvedReference { .. }
-            | Self::SupersededReference { .. } => None,
+            | Self::SupersededReference { .. }
+            | Self::UnfinishedSupersession { .. } => None,
         }
     }
 
@@ -691,7 +701,8 @@ impl ViolationDetails {
             | Self::External { .. }
             | Self::Cycle { .. }
             | Self::UnresolvedReference { .. }
-            | Self::SupersededReference { .. } => false,
+            | Self::SupersededReference { .. }
+            | Self::UnfinishedSupersession { .. } => false,
         }
     }
 
@@ -1039,14 +1050,20 @@ impl ViolationDetails {
             } => format!(
                 "reference to {target:?} at {location} ({relation}) names a retired document \
                  another supersedes; cite {} instead",
-                current
-                    .iter()
-                    .map(|id| format!("{id:?}"))
-                    .collect::<Vec<_>>()
-                    .join(" or ")
+                quoted(current).join(" or ")
+            ),
+            Self::UnfinishedSupersession { status, successors } => format!(
+                "superseded by {}, yet at the same status, {status:?}; give this document a terminal one, as \
+                 `nodex retarget <this> <successor> --supersede` does, or drop the field that says \
+                 it was replaced",
+                quoted(successors).join(" and ")
             ),
         }
     }
+}
+
+fn quoted(ids: &[String]) -> Vec<String> {
+    ids.iter().map(|id| format!("{id:?}")).collect()
 }
 
 /// Where in history a flow finding's step was taken, as the message says it:
@@ -1235,6 +1252,10 @@ mod tests {
                 location: Evidence("L1".to_string()),
                 current: Evidence(vec!["adr-2".to_string()]),
                 sources: Evidence(Vec::new()),
+            },
+            ViolationDetails::UnfinishedSupersession {
+                status: Evidence("active".to_string()),
+                successors: Evidence(vec!["adr-2".to_string()]),
             },
         ]
     }

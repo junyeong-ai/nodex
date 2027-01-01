@@ -43,7 +43,7 @@ use super::{
     detail::Evidence,
 };
 
-const SUCCESSION: &str = "supersedes";
+pub(super) const SUCCESSION: &str = "supersedes";
 
 /// What makes a citation a record of its day rather than a claim about what
 /// is current, so that no succession asks it to move.

@@ -62,8 +62,11 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 - `scaffold`, `rename`, `retarget`: run `--dry-run` first and read `warnings`.
 - `scaffold` and `migrate` leave out a required field they do not know, and `check` reports
   it missing. Ask for the value; a made-up one passes.
-- Supersede: create the successor, then `nodex retarget <old> <new> --supersede`.
-  `lifecycle supersede` leaves every citation on the old document.
+- Supersede: create the successor without `supersedes`, set the status it holds once
+  accepted, then `nodex retarget <old> <new> --supersede`, which records the succession on
+  the old document. Retiring `<old>` first leaves nothing in force until the successor is
+  accepted, and no command reports it. `lifecycle supersede` leaves every citation on the
+  old document.
 
 ## A batch that stopped halfway
 

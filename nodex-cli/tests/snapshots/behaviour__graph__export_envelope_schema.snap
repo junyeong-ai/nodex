@@ -1506,6 +1506,32 @@ exit: 0
                 "type": "object"
               },
               {
+                "description": "A superseded document at the live status its successor holds.",
+                "properties": {
+                  "status": {
+                    "description": "Evidence: whichever live status the two hold.",
+                    "type": "string"
+                  },
+                  "successors": {
+                    "description": "Evidence: who holds it too, where the finding is that one does.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "unfinished_supersession",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "status",
+                  "successors"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "A live document cites `target`, a retired document whose lineage\ncontinues in a live one.",
                 "properties": {
                   "current": {
@@ -4357,6 +4383,32 @@ exit: 0
                 "type": "object"
               },
               {
+                "description": "A superseded document at the live status its successor holds.",
+                "properties": {
+                  "status": {
+                    "description": "Evidence: whichever live status the two hold.",
+                    "type": "string"
+                  },
+                  "successors": {
+                    "description": "Evidence: who holds it too, where the finding is that one does.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "unfinished_supersession",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "status",
+                  "successors"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "A live document cites `target`, a retired document whose lineage\ncontinues in a live one.",
                 "properties": {
                   "current": {
@@ -6601,6 +6653,32 @@ exit: 0
                   "cause",
                   "sources",
                   "source_protection"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A superseded document at the live status its successor holds.",
+                "properties": {
+                  "status": {
+                    "description": "Evidence: whichever live status the two hold.",
+                    "type": "string"
+                  },
+                  "successors": {
+                    "description": "Evidence: who holds it too, where the finding is that one does.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "unfinished_supersession",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "status",
+                  "successors"
                 ],
                 "type": "object"
               },
