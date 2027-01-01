@@ -21,7 +21,9 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
-use crate::builder::resolver::{Bindings, Frame, PathBinding, Worlds, path_binding};
+use crate::builder::file_probe::FileProbe;
+use crate::builder::resolver::{Bindings, Frame, PathBinding, Worlds, file_binding, path_binding};
+use crate::builder::scanner::ProjectFiles;
 use crate::config::ParserConfig;
 use crate::model::edge::ReferenceSyntax;
 use crate::parser::body;
@@ -32,18 +34,21 @@ use crate::parser::body::trim_span;
 /// `None` when nothing changed.
 ///
 /// One rule covers the whole move, because there is only one thing a
-/// rename owes a reference: **it must go on naming the document it named**.
-/// Which of the two files moved is not a second question — a reference
-/// names a document, the move gives that document a new path or gives the
-/// referring file a new vantage point, and either way the spelling is
-/// recomputed from what it named. Split in two, the moved document's own
-/// references were rewritten twice over one buffer, and the second pass
-/// read the first's output as the text its author had written.
+/// rename owes a reference: **it must go on naming what it named**.
+/// Which of the two files moved is not a second question — the move gives
+/// what the reference names a new path or gives the referring file a new
+/// vantage point, and either way the spelling is recomputed from what it
+/// named. Split in two, the moved document's own references were rewritten
+/// twice over one buffer, and the second pass read the first's output as the
+/// text its author had written.
+///
+/// Nor is whether the graph carries what it names. An image, a source file
+/// or a directory is no document, and a link to one breaks as any link does.
 ///
 /// `rewriting` says which document of the move this content is, which is
 /// where it stood when its text was written and where it stands after.
 /// `old_path` / `new_path` are the project-root-relative paths of the
-/// document the move carries.
+/// file the move carries.
 ///
 /// Markdown links, `[[wikilinks]]` (when enabled), and
 /// `[[parser.link_patterns]]` custom references are all handled. The
@@ -51,8 +56,8 @@ use crate::parser::body::trim_span;
 /// (and is move-invariant unless what it named moved), a source-relative
 /// one is recomputed from `to_dir`, and an extension-less reference (a
 /// wikilink resolved by appending a configured extension) stays
-/// extension-less. Left alone, deliberately: a reference that binds no
-/// document (already dangling — a rewrite must never fabricate a
+/// extension-less. Left alone, deliberately: a reference that names
+/// nothing (already dangling — a rewrite must never fabricate a
 /// resolution), a bare-id reference, and anything inside code blocks,
 /// inline code spans, or frontmatter.
 pub fn rewrite_for_move(
@@ -73,53 +78,48 @@ pub fn rewrite_for_move(
     let (from_dir, to_dir) = match rewriting {
         Rewriting::Referrer(dir) => (dir.to_path_buf(), dir.to_path_buf()),
         Rewriting::KeepingReferrer { source, .. } => (parent(&source.path), parent(&source.path)),
-        Rewriting::Moved => (parent(old_path), parent(new_path)),
+        Rewriting::Moved(_) => (parent(old_path), parent(new_path)),
     };
+    let probe = FileProbe::default();
     let moving = Moving {
         rewriting,
+        files: match rewriting {
+            Rewriting::Moved(files) => Some(files.with_probe(&probe)),
+            _ => None,
+        },
         from_dir: from_dir.as_path(),
         to_dir: to_dir.as_path(),
         old_norm: &old_norm,
         new_norm: &new_norm,
+        worlds,
+        extensions: &parser.extensions,
     };
-    let (from_dir, to_dir) = (moving.from_dir, moving.to_dir);
+    let relation = crate::model::edge::BODY_REFERENCE_RELATION;
+    let on = |side, text: &str, syntax| Some(moving.named(side, syntax, relation, text)?.referent);
+    let was = |text: &str, syntax| on(Side::Before, text, syntax);
+    let names = |text: &str, syntax| on(Side::After, text, syntax);
     let References { frontmatter, spans } = references(&content, parser)?;
     let mut kept: Vec<String> = Vec::new();
     let proposals: Vec<Proposal> = spans
         .into_iter()
         .map(|span| {
-            let repoint = moved_target(
-                &span.target,
-                &span.form,
-                &moving,
-                worlds,
-                &parser.extensions,
-            )
-            .filter(|_| {
-                let keeps = moving.keeps(span.form.syntax(), &span.relation, &span.target);
+            let syntax = span.form.syntax();
+            let repoint = moved_target(syntax, relation, &span.target, &moving).filter(|_| {
+                let keeps = moving.keeps(syntax, &span.relation, &span.target);
                 if keeps {
                     kept.push(span.target.clone());
                 }
                 !keeps
             });
             Proposal {
-                binds: binding(
-                    span.form.syntax(),
-                    &span.target,
-                    from_dir,
-                    worlds.before,
-                    parser,
-                )
-                .is_some(),
+                binds: was(&span.target, syntax).is_some(),
                 repoint,
                 span,
             }
         })
         .collect();
-    let names = |text: &str, syntax| binding(syntax, text, to_dir, worlds.after, parser);
-    let was = |text: &str, syntax| binding(syntax, text, from_dir, worlds.before, parser);
     let rewritten = apply_proposals(&content, frontmatter, proposals, parser, &names, &was);
-    let mut rewritten = move_covers(&content, rewritten, &moving, worlds)?;
+    let mut rewritten = move_covers(&content, rewritten, &moving)?;
     rewritten.kept.extend(kept);
     Ok(rewritten)
 }
@@ -130,16 +130,14 @@ pub fn rewrite_for_move(
 ///
 /// Each value is read on the ladder the build binds `covers` with — a path,
 /// with no extension and no id to fall back on — and answered for as a body
-/// reference is: one that named a document is written in a spelling that,
-/// read from where the file stands after the move, names that document, or
-/// is left and named in [`Rewritten::refused`]; one the move leaves naming a
-/// different document is named in [`Rewritten::rebound`]. A value naming no
-/// document, a code path, is left as a body link to one is.
+/// reference is: one that named something is written in a spelling that,
+/// read from where the file stands after the move, names it still, or is left
+/// and named in [`Rewritten::refused`]; one the move leaves naming something
+/// else is named in [`Rewritten::rebound`].
 fn move_covers(
     original: &str,
     mut rewritten: Rewritten,
     moving: &Moving<'_>,
-    worlds: Worlds<'_>,
 ) -> std::result::Result<Rewritten, crate::error::ParseError> {
     let working = rewritten
         .content
@@ -151,54 +149,34 @@ fn move_covers(
     let Some(values) = crate::parser::frontmatter::authored_covers(yaml) else {
         return Ok(rewritten);
     };
-    let names = |value: &str, dir: &Path, world: &Bindings| {
-        crate::builder::resolver::resolve_target(
-            ReferenceSyntax::Frontmatter,
-            value,
-            crate::model::edge::PATH_ONLY_RELATION,
-            dir,
-            world,
-            &[],
-        )
-        .id()
-        .map(str::to_string)
-    };
+    let (syntax, covers) = (
+        ReferenceSyntax::Frontmatter,
+        crate::model::edge::PATH_ONLY_RELATION,
+    );
+    let names = |side, value: &str| Some(moving.named(side, syntax, covers, value)?.referent);
     let mut written = Vec::with_capacity(values.len());
     for value in &values {
-        let repoint = moved_cover(value, moving, worlds);
-        if repoint.is_some()
-            && moving.keeps(
-                ReferenceSyntax::Frontmatter,
-                crate::model::edge::PATH_ONLY_RELATION,
-                value,
-            )
-        {
+        let repoint = moved_target(syntax, covers, value, moving);
+        if repoint.is_some() && moving.keeps(syntax, covers, value) {
             rewritten.kept.push(value.clone());
             written.push(value.clone());
             continue;
         }
         if let Some(spelling) = repoint.as_ref().and_then(|repoint| {
-            repoint.spellings.iter().find(|spelling| {
-                names(spelling, moving.to_dir, worlds.after).as_deref()
-                    == Some(repoint.intends.as_str())
-            })
+            (repoint.spellings.iter())
+                .find(|spelling| names(Side::After, spelling).as_ref() == Some(&repoint.intends))
         }) {
             written.push(spelling.clone());
             continue;
         }
         written.push(value.clone());
-        let was = names(value, moving.from_dir, worlds.before);
-        match names(value, moving.to_dir, worlds.after) {
-            Some(now) if was.as_deref() != Some(now.as_str()) => {
-                rewritten.rebound.push(Rebound {
-                    reference: value.clone(),
-                    was,
-                    now,
-                });
-            }
-            None if repoint.is_some() => rewritten.refused.push(value.clone()),
-            _ => {}
+        let now = names(Side::After, value);
+        if now.is_none() && repoint.is_some() {
+            rewritten.refused.push(value.clone());
         }
+        rewritten
+            .rebound
+            .extend(Rebound::of(value, names(Side::Before, value), now));
     }
     if written == values {
         return Ok(rewritten);
@@ -212,66 +190,111 @@ fn move_covers(
     Ok(rewritten)
 }
 
-/// [`moved_target`] for a `covers` value: the spellings naming, from where the
-/// document stands after the move, the document the value named — on the
-/// path-only ladder, so a spelling keeps its extension and never falls back
-/// to an id. `None` where the value goes on naming it as written, or named
-/// no document.
-fn moved_cover(value: &str, moving: &Moving<'_>, worlds: Worlds<'_>) -> Option<Repoint> {
-    let forward = crate::path_guard::forward_str(value);
-    let bound = |dir: &Path, world: &Bindings| match path_binding(
-        ReferenceSyntax::Frontmatter,
-        &forward,
-        dir,
-        world,
-        &[],
-        false,
-    ) {
-        PathBinding::Bound(bound) => Some(bound),
-        _ => None,
-    };
-    let named = bound(moving.from_dir, worlds.before)?;
-    let stands = if named.path == moving.old_norm {
-        moving.new_norm
-    } else {
-        named.path.as_str()
-    };
-    if bound(moving.to_dir, worlds.after).is_some_and(|after| after.path == stands) {
-        return None;
-    }
-    let own = named.frame == Frame::Relative;
-    let rendered = render_target(
-        Path::new(stands),
-        named.frame,
-        moving.to_dir,
-        true,
-        forward.starts_with("./"),
-        &[],
-    );
-    let says_frame = (own && !rendered.starts_with('.')).then(|| format!("./{rendered}"));
-    let spellings: Vec<String> = [Some(rendered), says_frame]
-        .into_iter()
-        .flatten()
-        .filter(|spelling| spelling != value)
-        .collect();
-    (!spellings.is_empty()).then_some(Repoint {
-        spellings,
-        intends: named.id,
-    })
-}
-
 /// The move one document's references are read against: which of the two
-/// documents this is, where it stands before and after, and the paths the
-/// move carries a document between.
+/// files this is, where it stands before and after, the paths the move
+/// carries a file between, and what the project offers on either side.
 struct Moving<'a> {
     rewriting: Rewriting<'a>,
+    /// The project's files, where the document is the one that moves. A move
+    /// takes no other file, so what a referrer names beside documents changes
+    /// only where it names the one moved.
+    files: Option<ProjectFiles<'a>>,
     from_dir: &'a Path,
     to_dir: &'a Path,
     old_norm: &'a str,
     new_norm: &'a str,
+    worlds: Worlds<'a>,
+    extensions: &'a [String],
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Before,
+    After,
+}
+
+/// What a reference names: a document by its id, or a path of the project that
+/// is none.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Referent {
+    Document(String),
+    File(String),
+}
+
+impl std::fmt::Display for Referent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Document(id) => write!(f, "the document `{id}`"),
+            Self::File(path) => write!(f, "`{path}`"),
+        }
+    }
+}
+
+/// What a reference names in one reading, and the path and frame it does so by
+/// where it is not by id.
+struct Named {
+    referent: Referent,
+    by_path: Option<(String, Frame)>,
 }
 
 impl Moving<'_> {
+    /// What `target` names on one side of the move. Both sides state the moved
+    /// file by where it ends up, so one answer names one thing.
+    fn named(
+        &self,
+        side: Side,
+        syntax: ReferenceSyntax,
+        relation: &str,
+        target: &str,
+    ) -> Option<Named> {
+        let target = crate::path_guard::forward_str(target);
+        let document_ref = crate::model::edge::is_document_ref_relation(relation);
+        let extensions = if document_ref { self.extensions } else { &[] };
+        let (dir, bindings) = match side {
+            Side::Before => (self.from_dir, self.worlds.before),
+            Side::After => (self.to_dir, self.worlds.after),
+        };
+        let stands = |path: String| match side {
+            Side::Before if path == self.old_norm => self.new_norm.to_string(),
+            _ => path,
+        };
+        if let PathBinding::Bound(bound) =
+            path_binding(syntax, &target, dir, bindings, extensions, document_ref)
+        {
+            return Some(Named {
+                referent: Referent::Document(bound.id),
+                by_path: Some((stands(bound.path), bound.frame)),
+            });
+        }
+        if let Some(id) = crate::builder::resolver::resolve_target(
+            syntax, &target, relation, dir, bindings, extensions,
+        )
+        .id()
+        {
+            return Some(Named {
+                referent: Referent::Document(id.to_string()),
+                by_path: None,
+            });
+        }
+        let holds = |path: &str, admit_dirs| {
+            let (arrives, leaves) = match side {
+                Side::Before => (self.old_norm, self.new_norm),
+                Side::After => (self.new_norm, self.old_norm),
+            };
+            path == arrives
+                || path != leaves
+                    && self
+                        .files
+                        .is_some_and(|files| files.holds(Path::new(path), admit_dirs))
+        };
+        let (path, frame) = file_binding(syntax, &target, relation, dir, extensions, &holds)?;
+        let path = stands(path);
+        Some(Named {
+            referent: Referent::File(path.clone()),
+            by_path: Some((path, frame)),
+        })
+    }
+
     /// Whether the project keeps a reference the move would repoint.
     fn keeps(&self, syntax: ReferenceSyntax, relation: &str, target: &str) -> bool {
         let Rewriting::KeepingReferrer { source, kept } = self.rewriting else {
@@ -304,8 +327,8 @@ pub enum Rewriting<'a> {
         source: &'a crate::model::Node,
         kept: &'a crate::query::issues::KeptReferences<'a>,
     },
-    /// The document the move carries.
-    Moved,
+    /// The file the move carries, in the project as it stands.
+    Moved(ProjectFiles<'a>),
 }
 
 /// What a rewrite did to one document.
@@ -326,21 +349,18 @@ pub struct Rewritten {
     /// so one that was refused either comes to name somebody else — which
     /// is a [`Rebound`] — or comes to name nothing at all.
     ///
-    /// Which is to say it will surface as an unresolved edge, on the next
-    /// build, at whatever severity the project's
-    /// `[[detection.unresolved_policy]]` gives that cause. That is a
-    /// report about the project, arriving later and phrased as a fact
-    /// about a document; the command that left the reference is the only
-    /// thing that can say it *declined* to repoint it, and the only place
-    /// that is known.
+    /// A reference the graph holds then surfaces as an unresolved edge on
+    /// the next build, as a fact about the document; a link to an image or to
+    /// code never does. The command that left the reference is the only thing
+    /// that can say it *declined* to repoint it.
     pub refused: Vec<String>,
     /// References to the moved document left as they are written, because the
     /// project keeps them so.
     pub kept: Vec<String>,
 }
 
-/// A reference the move left spelled as it was, which names a different
-/// document read from where the file now sits.
+/// A reference the move left spelled as it was, which names something else
+/// read from where the file now sits.
 ///
 /// Leaving a reference alone is safe when what it named moved: it comes to
 /// dangle, and `check` reports it. It is not safe when the *referring*
@@ -353,12 +373,27 @@ pub struct Rewritten {
 pub struct Rebound {
     /// The reference as it is spelled.
     pub reference: String,
-    /// The document it named before the move, by the id it has after, or
+    /// What it named before the move, by the id or path that has after, or
     /// `None` where it named nothing — a dangling reference the move makes bind, which clears
     /// the very unresolved edge that would otherwise have reported it.
-    pub was: Option<String>,
-    /// The document it names now.
-    pub now: String,
+    pub was: Option<Referent>,
+    /// What it names now.
+    pub now: Referent,
+}
+
+impl Rebound {
+    /// The change `reference` underwent, where it underwent one. A link that
+    /// named nothing and now leads to a file the graph does not carry cleared
+    /// no finding and lost nothing.
+    fn of(reference: &str, was: Option<Referent>, now: Option<Referent>) -> Option<Self> {
+        let now = now?;
+        let arrived = was.is_none() && matches!(now, Referent::File(_));
+        (!arrived && was.as_ref() != Some(&now)).then(|| Self {
+            reference: reference.to_string(),
+            was,
+            now,
+        })
+    }
 }
 
 /// One rewritable reference: the slice to replace, the target the builder
@@ -393,11 +428,13 @@ struct ReferenceSpan {
 /// answer its own defect had taught it, and the halves kept being the
 /// same half.
 enum ReferenceForm {
-    /// A standard markdown link destination. Its bytes *spell* the path,
-    /// so the target arrives decoded, the `#fragment` rides along, and
-    /// the replacement is chosen from the spellings the parser reads
-    /// back.
-    Destination { suffix: String },
+    /// A link's destination. Its bytes *spell* the path, so the target
+    /// arrives decoded, the `#fragment` rides along, and the replacement is
+    /// chosen from the spellings the parser reads back.
+    Destination {
+        suffix: String,
+        spelled: body::Spelled,
+    },
     /// A `[[wikilink]]` or `[[parser.link_patterns]]` capture in prose.
     /// The surrounding syntax is the document's own, so the target is
     /// written as it reads and the pattern has to re-capture exactly it:
@@ -424,7 +461,9 @@ impl ReferenceForm {
     /// form is written as the target reads.
     fn spellings(&self, target: &str) -> Vec<String> {
         match self {
-            Self::Destination { suffix } => destination_spellings(target, suffix).to_vec(),
+            Self::Destination { suffix, spelled } => {
+                destination_spellings(*spelled, target, suffix)
+            }
             Self::Capture(_) | Self::Citation(_) => vec![target.to_string()],
         }
     }
@@ -448,7 +487,7 @@ impl ReferenceForm {
             // or wider than them (padding the author left inside the
             // brackets). Destinations never overlap each other, so overlap
             // names this one.
-            Self::Destination { suffix } => reading.destinations().iter().any(|destination| {
+            Self::Destination { suffix, .. } => reading.destinations().iter().any(|destination| {
                 destination.start < written.end
                     && destination.end > written.start
                     && names(&destination.path)
@@ -633,7 +672,7 @@ struct Repoint {
     /// first, so a reference that would go on naming what it named never
     /// changes how it is spelled.
     spellings: Vec<String>,
-    intends: String,
+    intends: Referent,
 }
 
 /// The rewritable references of one document, and the frontmatter
@@ -644,9 +683,8 @@ struct References {
 }
 
 /// Every rewritable body reference in `content`, extracted exactly as the
-/// builder does (`parser::body::extract_links`): standard markdown link
-/// destinations via pulldown-cmark (so pointy `<url>` and titled
-/// `(url "t")` forms are handled identically), plus `[[wikilink]]` and
+/// builder does (`parser::body::extract_links`): the destinations of its
+/// links, images and HTML tags, plus `[[wikilink]]` and
 /// `parser.link_patterns` captures scanned per line, plus each
 /// `code_spans` pattern's whole-span citations. The frontmatter block is
 /// excluded outright, and code is judged by the shared
@@ -675,24 +713,11 @@ fn references(
             .filter(|&(s, e)| !overlaps(s, e, &frontmatter) && protected.in_prose(s, e))
     };
 
-    // Markdown links: same pulldown-cmark token stream the builder uses,
-    // so the two agree on every inline-link form (plain / pointy /
-    // titled) and never on code-span contents. A standard markdown link
-    // is an edge only when its target already carries a configured
-    // extension (the builder's `process_link_target` guard) — it never
-    // extension-appends a bare path the way a wikilink does — so the
-    // rewriter applies the same filter and leaves `[x](docs/old)`
-    // (no extension, not an edge) untouched. The extension is read off the
-    // decoded path, because that is the string the builder reads it off:
-    // `[x](old&#x2e;md)` names a `.md` file and carries an edge, while the
-    // bytes spelling it end in `;md`.
+    // Every destination, the ones no configured extension makes an edge
+    // included: an image is no edge, and a move breaks the link to it all the
+    // same.
     for destination in body::Destination::in_document(content) {
-        if parser
-            .extensions
-            .iter()
-            .any(|ext| destination.path.ends_with(ext.as_str()))
-            && let Some((start, end)) = admit(destination.start, destination.end)
-        {
+        if let Some((start, end)) = admit(destination.start, destination.end) {
             spans.push(ReferenceSpan {
                 start,
                 end,
@@ -700,6 +725,7 @@ fn references(
                 relation: crate::model::edge::BODY_REFERENCE_RELATION.to_string(),
                 form: ReferenceForm::Destination {
                     suffix: destination.suffix,
+                    spelled: destination.spelled,
                 },
             });
         }
@@ -904,7 +930,7 @@ pub fn rewrite_references(
                 }
                 Some(Repoint {
                     spellings: paths,
-                    intends: new_id.to_string(),
+                    intends: Referent::Document(new_id.to_string()),
                 })
             } else {
                 None
@@ -916,7 +942,9 @@ pub fn rewrite_references(
             }
         })
         .collect();
-    let names = |text: &str, syntax| binding(syntax, text, source_dir, bound, parser);
+    let names = |text: &str, syntax| {
+        binding(syntax, text, source_dir, bound, parser).map(Referent::Document)
+    };
     Ok(apply_proposals(
         content,
         frontmatter,
@@ -931,68 +959,46 @@ pub fn rewrite_references(
 /// when the move leaves it naming what it already named.
 ///
 /// Asked of the ladder the graph binds edges with, so which rung wins is
-/// the build's answer and not a second one: a candidate that is a *file*
-/// but carries no document (one whose parse failed) is not a binding, and
-/// the ladder goes on past it exactly as the resolver does. Read against
-/// a set of scanned paths instead, a reference the graph bound to a
-/// document lower down read as an edge to that file, and the move left it
-/// behind reporting success.
+/// the build's answer and not a second one, and only what that ladder leaves
+/// unbound is looked for among the files the graph does not carry.
 ///
-/// The document it named is then followed rather than the path: what
-/// moved gets the path the move leaves it standing on, what did not keep
-/// theirs, and the spelling is re-rendered in the frame that read it —
-/// one read from the root stays so, with the `/` it opened with, and a
-/// source-relative one is recomputed from `to_dir`. A reference the same spelling still names from there is left
-/// alone, so a move writes only what it has to.
+/// What it named is then followed rather than the path: what moved gets the
+/// path the move leaves it standing on, what did not keep theirs, and the
+/// spelling is re-rendered in the frame that read it — one read from the root
+/// stays so, with the `/` it opened with, and a source-relative one is
+/// recomputed from where the document ends up. A reference the same spelling
+/// still names from there is left alone, so a move writes only what it has to.
 fn moved_target(
+    syntax: ReferenceSyntax,
+    relation: &str,
     target: &str,
-    form: &ReferenceForm,
     moving: &Moving<'_>,
-    worlds: Worlds<'_>,
-    extensions: &[String],
 ) -> Option<Repoint> {
-    let &Moving {
-        from_dir,
-        to_dir,
-        old_norm,
-        new_norm,
-        ..
-    } = moving;
-    let forward = crate::path_guard::forward_str(target);
-    // The ladder is asked about the reference as it is written, `./` and
-    // all: the marker names the frame, and taking it off first is asking
-    // about a reference the document does not hold.
-    let normalized = forward.trim_prefix("./");
-    let PathBinding::Bound(named) = path_binding(
-        form.syntax(),
-        &forward,
-        from_dir,
-        worlds.before,
-        extensions,
-        true,
-    ) else {
-        return None;
-    };
-    // Where the document it named stands once the move has happened.
-    let stands = if named.path == old_norm {
-        new_norm
-    } else {
-        named.path.as_str()
-    };
-    if let PathBinding::Bound(after) = path_binding(
-        form.syntax(),
-        &forward,
-        to_dir,
-        worlds.after,
-        extensions,
-        true,
-    ) && after.path == stands
-    {
+    let named = moving.named(Side::Before, syntax, relation, target)?;
+    let (stands, frame) = named.by_path?;
+    let after = moving.named(Side::After, syntax, relation, target);
+    if (after.and_then(|after| after.by_path)).is_some_and(|(path, _)| path == stands) {
         return None;
     }
-    let keep_extension = extensions
-        .iter()
-        .any(|ext| normalized.ends_with(ext.as_str()));
+    let forward = crate::path_guard::forward_str(target);
+    let document_ref = crate::model::edge::is_document_ref_relation(relation);
+    let keep_extension = !document_ref
+        || (moving.extensions.iter()).any(|extension| forward.ends_with(extension.as_str()));
+    let render = |frame, here| {
+        let rendered = render_target(
+            Path::new(&stands),
+            frame,
+            moving.to_dir,
+            keep_extension,
+            here,
+            moving.extensions,
+        );
+        // A directory named as one stays so.
+        match forward.ends_with('/') {
+            true => format!("{rendered}/"),
+            false => rendered,
+        }
+    };
     // Rendered in the frame that read it, and then — where that frame is
     // the document's own — a second spelling that says which frame it is,
     // for the reference a document arriving at the root would otherwise
@@ -1015,30 +1021,15 @@ fn moved_target(
     // A spelling that comes out as it went in is not a rewrite and is
     // dropped; where both do, the reference is one the move rebound and
     // the caller says so.
-    let own = named.frame == Frame::Relative;
-    let here = forward.starts_with("./");
-    let rendered = render_target(
-        Path::new(stands),
-        named.frame,
-        to_dir,
-        keep_extension,
-        here,
-        extensions,
-    );
-    let says_frame = match form {
-        ReferenceForm::Destination { .. } => {
+    let own = frame == Frame::Relative;
+    let rendered = render(frame, forward.starts_with("./"));
+    let says_frame = match syntax {
+        ReferenceSyntax::Markdown | ReferenceSyntax::Frontmatter => {
             (own && !rendered.starts_with('.')).then(|| format!("./{rendered}"))
         }
-        ReferenceForm::Capture(_) | ReferenceForm::Citation(_) => own.then(|| {
-            render_target(
-                Path::new(stands),
-                Frame::Root,
-                to_dir,
-                keep_extension,
-                false,
-                extensions,
-            )
-        }),
+        ReferenceSyntax::Wikilink | ReferenceSyntax::Pattern => {
+            own.then(|| render(Frame::Root, false))
+        }
     };
     let spellings: Vec<String> = [Some(rendered), says_frame]
         .into_iter()
@@ -1047,7 +1038,7 @@ fn moved_target(
         .collect();
     (!spellings.is_empty()).then_some(Repoint {
         spellings,
-        intends: named.id,
+        intends: named.referent,
     })
 }
 
@@ -1222,14 +1213,14 @@ fn apply_proposals(
     frontmatter: Option<(usize, usize)>,
     mut proposals: Vec<Proposal>,
     parser: &ParserConfig,
-    names: &dyn Fn(&str, ReferenceSyntax) -> Option<String>,
-    named_before: &dyn Fn(&str, ReferenceSyntax) -> Option<String>,
+    names: &dyn Fn(&str, ReferenceSyntax) -> Option<Referent>,
+    named_before: &dyn Fn(&str, ReferenceSyntax) -> Option<Referent>,
 ) -> Rewritten {
     proposals.sort_by_key(|proposal| proposal.span.start);
     // What each reference names where the document now stands, read out
     // of its own bytes. Constant across trials: the bytes a trial does not
     // rewrite are the bytes its author wrote.
-    let stands: Vec<Option<String>> = proposals
+    let stands: Vec<Option<Referent>> = proposals
         .iter()
         .map(|proposal| names(&proposal.span.target, proposal.span.form.syntax()))
         .collect();
@@ -1239,7 +1230,7 @@ fn apply_proposals(
     // repoint carries the answer already; for the moved document's own
     // self-reference it carries a different one, which is why it is asked
     // first.
-    let meant: Vec<Option<String>> = proposals
+    let meant: Vec<Option<Referent>> = proposals
         .iter()
         .map(|proposal| {
             proposal
@@ -1384,13 +1375,12 @@ fn apply_proposals(
         (0..proposals.len())
             .filter_map(|at| {
                 let reference = left(at)?;
-                let was = named_before(&reference, proposals[at].span.form.syntax());
-                let now = names(&reference, proposals[at].span.form.syntax())?;
-                (was.as_deref() != Some(now.as_str())).then_some(Rebound {
-                    reference,
-                    was,
-                    now,
-                })
+                let syntax = proposals[at].span.form.syntax();
+                Rebound::of(
+                    &reference,
+                    named_before(&reference, syntax),
+                    names(&reference, syntax),
+                )
             })
             .collect(),
         |one| one.reference.as_str(),
@@ -1402,9 +1392,9 @@ fn apply_proposals(
     // its bare id, having lost nothing and needing no repoint at all.
     let refused = (0..proposals.len())
         .filter_map(|at| {
-            let meant = proposals[at].repoint.as_ref()?.intends.as_str();
+            let meant = &proposals[at].repoint.as_ref()?.intends;
             let reference = left(at)?;
-            (names(&reference, proposals[at].span.form.syntax()).as_deref() != Some(meant))
+            (names(&reference, proposals[at].span.form.syntax()).as_ref() != Some(meant))
                 .then_some(reference)
         })
         .filter(|reference| !rebound.iter().any(|one| one.reference == *reference))
@@ -1469,14 +1459,14 @@ fn apply_proposals(
 /// would be the first place it came back.
 fn mints_nothing(
     candidate: &str,
-    account: &std::collections::BTreeSet<(&str, &str)>,
+    account: &std::collections::BTreeSet<(&str, &Referent)>,
     parser: &ParserConfig,
-    names: &dyn Fn(&str, ReferenceSyntax) -> Option<String>,
+    names: &dyn Fn(&str, ReferenceSyntax) -> Option<Referent>,
 ) -> bool {
     references(candidate, parser).is_ok_and(|found| {
         found.spans.iter().all(|span| {
             names(&span.target, span.form.syntax())
-                .is_none_or(|held| account.contains(&(span.relation.as_str(), held.as_str())))
+                .is_none_or(|held| account.contains(&(span.relation.as_str(), &held)))
         })
     })
 }
@@ -1506,9 +1496,9 @@ fn account<'a>(
     proposals: &'a [Proposal],
     chosen: &[Option<&str>],
     landings: &[Option<Landing>],
-    meant: &'a [Option<String>],
-    stands: &'a [Option<String>],
-) -> std::collections::BTreeSet<(&'a str, &'a str)> {
+    meant: &'a [Option<Referent>],
+    stands: &'a [Option<Referent>],
+) -> std::collections::BTreeSet<(&'a str, &'a Referent)> {
     (0..proposals.len())
         .filter_map(|index| {
             let Proposal { span, repoint, .. } = &proposals[index];
@@ -1516,16 +1506,16 @@ fn account<'a>(
                 chosen[index].and(repoint.as_ref()),
                 landings[index].as_ref()?,
             ) {
-                (Some(repoint), _) => repoint.intends.as_str(),
-                (None, Landing::Within(_)) => match meant[index].as_deref() {
+                (Some(repoint), _) => &repoint.intends,
+                (None, Landing::Within(_)) => match meant[index].as_ref() {
                     Some(document) => document,
                     // It named none, so there is no document to hold it
                     // to and its spelling is all it has — and a spelling
                     // the write left saying what its author wrote names
                     // whatever it names, which the write did not do.
-                    None => stands[index].as_deref()?,
+                    None => stands[index].as_ref()?,
                 },
-                (None, Landing::At(_)) => stands[index].as_deref()?,
+                (None, Landing::At(_)) => stands[index].as_ref()?,
                 (None, Landing::Severed) => return None,
             };
             Some((span.relation.as_str(), reaches))
@@ -1631,8 +1621,8 @@ fn take(
     spellings: &[Option<String>],
     subsumed: &mut [bool],
     index: usize,
-    meant: &[Option<String>],
-    names: &dyn Fn(&str, ReferenceSyntax) -> Option<String>,
+    meant: &[Option<Referent>],
+    names: &dyn Fn(&str, ReferenceSyntax) -> Option<Referent>,
 ) {
     let rewritten = &proposals[index].span;
     let enclosed: Vec<usize> = (0..proposals.len())
@@ -1792,9 +1782,9 @@ fn reads(
     chosen: &[Option<&str>],
     index: usize,
     landings: &[Option<Landing>],
-    meant: &[Option<String>],
+    meant: &[Option<Referent>],
     reading: &Reading<'_>,
-    names: &dyn Fn(&str, ReferenceSyntax) -> Option<String>,
+    names: &dyn Fn(&str, ReferenceSyntax) -> Option<Referent>,
 ) -> bool {
     let Some(at) = landings[index].as_ref() else {
         return true;
@@ -1806,7 +1796,7 @@ fn reads(
         // rendering — asked what that rendering *names*, because a frame
         // it did not intend can be shadowing the one it did.
         (Some(repoint), _) => span.form.reads_back(reading, at, &|says: &str| {
-            names(says, span.form.syntax()).as_deref() == Some(repoint.intends.as_str())
+            names(says, span.form.syntax()).as_ref() == Some(&repoint.intends)
         }),
         // The bytes are somebody else's rendering, and a path has more
         // than one: read out of `../docs2/a.md`, a capture of
@@ -1815,11 +1805,11 @@ fn reads(
         // the spelling — and what it has to say is the document it named,
         // never merely what its own old spelling has come to name.
         (None, Landing::Within(_)) => {
-            let carried = meant[index].as_deref();
+            let carried = meant[index].as_ref();
             span.form.reads_back(reading, at, &|says: &str| {
                 says == own
                     || carried.is_some_and(|document| {
-                        names(says, span.form.syntax()).as_deref() == Some(document)
+                        names(says, span.form.syntax()).as_ref() == Some(document)
                     })
             })
         }
@@ -1829,18 +1819,26 @@ fn reads(
     }
 }
 
-/// Try the author's readable path first, then Markdown escapes and angle
-/// brackets, then URI encoding. The round-trip guard chooses only a
+/// The author's readable path first, then what the grammar escapes — for
+/// Markdown its backslashes and angle brackets, for HTML its character
+/// references — then URI encoding. The round-trip guard chooses only a
 /// spelling that resolves to the intended file and preserves other references.
-fn destination_spellings(path: &str, fragment: &str) -> [String; 4] {
+fn destination_spellings(spelled: body::Spelled, path: &str, fragment: &str) -> Vec<String> {
     let plain = format!("{path}{fragment}");
-    let escaped = escape_destination(&plain);
-    let pointy = format!("<{escaped}>");
-    let encoded = escape_destination(&format!(
+    let encoded = format!(
         "{}{fragment}",
         crate::parser::destination::encode_path(path)
-    ));
-    [plain, escaped, pointy, encoded]
+    );
+    match spelled {
+        body::Spelled::Markdown => {
+            let escaped = escape_destination(&plain);
+            let pointy = format!("<{escaped}>");
+            vec![plain, escaped, pointy, escape_destination(&encoded)]
+        }
+        body::Spelled::Html => [plain, encoded]
+            .map(|url| crate::parser::html::escape(&url))
+            .to_vec(),
+    }
 }
 
 fn escape_destination(destination: &str) -> String {
@@ -1888,6 +1886,15 @@ mod tests {
     use crate::config::LinkPattern;
     use std::collections::BTreeSet;
 
+    /// A project holding nothing beside its documents.
+    fn no_files() -> ProjectFiles<'static> {
+        ProjectFiles::working_tree(Path::new("/nonexistent"))
+    }
+
+    fn document(id: &str) -> Option<Referent> {
+        Some(Referent::Document(id.to_string()))
+    }
+
     fn parser() -> ParserConfig {
         ParserConfig::default()
     }
@@ -1928,6 +1935,7 @@ mod tests {
                 relation: relation.to_string(),
                 form: ReferenceForm::Destination {
                     suffix: String::new(),
+                    spelled: body::Spelled::Markdown,
                 },
             },
             repoint: None,
@@ -1943,11 +1951,11 @@ mod tests {
             // bytes are gone and what is left no longer joins up.
             Some(Landing::Severed),
         ];
-        let stands = [Some("alpha".to_string()), Some("beta".to_string())];
+        let stands = [document("alpha"), document("beta")];
         let account = account(&proposals, &[None, None], &landings, &[None, None], &stands);
         assert_eq!(
             account,
-            std::collections::BTreeSet::from([("kept", "alpha")]),
+            std::collections::BTreeSet::from([("kept", &Referent::Document("alpha".into()))]),
             "the severed reference says nothing, so nothing may arrive under `cut`"
         );
     }
@@ -2429,7 +2437,7 @@ mod tests {
     ) -> std::result::Result<Rewritten, crate::error::ParseError> {
         rewrite_for_move(
             content,
-            Rewriting::Moved,
+            Rewriting::Moved(no_files()),
             &Path::new(old_dir).join("moved.md"),
             &Path::new(new_dir).join("moved.md"),
             Worlds {
@@ -2506,8 +2514,8 @@ mod tests {
         let rebound = &moved.rebound;
         assert_eq!(rebound.len(), 1, "{rebound:?}");
         assert_eq!(
-            (rebound[0].was.as_deref(), rebound[0].now.as_str()),
-            (None, "b/x.md")
+            (&rebound[0].was, Some(&rebound[0].now)),
+            (&None, document("b/x.md").as_ref())
         );
     }
 
@@ -2532,8 +2540,8 @@ mod tests {
         let rebound = &moved.rebound;
         assert_eq!(rebound.len(), 1, "{rebound:?}");
         assert_eq!(rebound[0].reference, "x");
-        assert_eq!(rebound[0].was.as_deref(), Some("a/x.md"));
-        assert_eq!(rebound[0].now, "b/x.md");
+        assert_eq!(rebound[0].was, document("a/x.md"));
+        assert_eq!(Some(rebound[0].now.clone()), document("b/x.md"));
     }
 
     #[test]
@@ -2546,7 +2554,7 @@ mod tests {
         p.wikilink_enabled = true;
         let moved = rewrite_for_move(
             "[[x]]",
-            Rewriting::Moved,
+            Rewriting::Moved(no_files()),
             Path::new("docs/mover.md"),
             Path::new("b/mover.md"),
             Worlds {
@@ -2559,7 +2567,7 @@ mod tests {
         let rebound = &moved.rebound;
         assert_eq!(rebound.len(), 1, "{rebound:?}");
         assert_eq!(rebound[0].was, None);
-        assert_eq!(rebound[0].now, "doc-bx");
+        assert_eq!(Some(rebound[0].now.clone()), document("doc-bx"));
     }
 
     #[test]
@@ -2597,8 +2605,8 @@ mod tests {
         assert_eq!(rewritten.content, None, "no spelling of it reads back");
         let rebound = &rewritten.rebound;
         assert_eq!(rebound.len(), 1, "{rebound:?}");
-        assert_eq!(rebound[0].was.as_deref(), Some("root-a"));
-        assert_eq!(rebound[0].now, "shadow");
+        assert_eq!(rebound[0].was, document("root-a"));
+        assert_eq!(Some(rebound[0].now.clone()), document("shadow"));
     }
 
     #[test]
@@ -2642,7 +2650,7 @@ mod tests {
         ]);
         let moved = rewrite_for_move(
             "[[../../docs/sub/x]]",
-            Rewriting::Moved,
+            Rewriting::Moved(no_files()),
             Path::new("a/b/mover.md"),
             Path::new("docs/mover.md"),
             Worlds {
@@ -2668,7 +2676,7 @@ mod tests {
         let world = Bindings::of([(Path::new("docs/sub/x.md"), "desired")]);
         let moved = rewrite_for_move(
             "[[../../docs/sub/x]]",
-            Rewriting::Moved,
+            Rewriting::Moved(no_files()),
             Path::new("a/b/mover.md"),
             Path::new("c/mover.md"),
             Worlds {
@@ -2702,7 +2710,7 @@ mod tests {
         ];
         let moved = rewrite_for_move(
             "@ref(x)",
-            Rewriting::Moved,
+            Rewriting::Moved(no_files()),
             Path::new("a/mover.md"),
             Path::new("b/mover.md"),
             Worlds {
@@ -2714,8 +2722,8 @@ mod tests {
         .unwrap();
         let rebound = &moved.rebound;
         assert_eq!(rebound.len(), 1, "{rebound:?}");
-        assert_eq!(rebound[0].was.as_deref(), Some("x"));
-        assert_eq!(rebound[0].now, "path-x");
+        assert_eq!(rebound[0].was, document("x"));
+        assert_eq!(Some(rebound[0].now.clone()), document("path-x"));
     }
 
     #[test]
@@ -2735,7 +2743,7 @@ mod tests {
         };
         let moved = rewrite_for_move(
             "@ref(x)",
-            Rewriting::Moved,
+            Rewriting::Moved(no_files()),
             Path::new("a/x.md"),
             Path::new("b/y2.md"),
             Worlds {
@@ -2753,8 +2761,8 @@ mod tests {
         .unwrap();
         let rebound = &moved.rebound;
         assert_eq!(rebound.len(), 1, "{rebound:?}");
-        assert_eq!(rebound[0].was.as_deref(), Some("self"));
-        assert_eq!(rebound[0].now, "other");
+        assert_eq!(rebound[0].was, document("self"));
+        assert_eq!(Some(rebound[0].now.clone()), document("other"));
     }
 
     #[test]
@@ -4719,12 +4727,12 @@ mod tests {
                     &parser,
                 ) else { return Ok(()) };
                 let Some(rewritten) = rewrite.content.as_deref() else { return Ok(()) };
-                let announced: BTreeSet<&str> =
-                    rewrite.rebound.iter().map(|one| one.now.as_str()).collect();
+                let announced: BTreeSet<&Referent> =
+                    rewrite.rebound.iter().map(|one| &one.now).collect();
                 for (relation, document) in reached(rewritten, worlds.after) {
                     prop_assert!(
                         before.contains(&(relation.clone(), document.clone()))
-                            || announced.contains(document.as_str()),
+                            || announced.contains(&Referent::Document(document.clone())),
                         "{relation} -> {document} arrived unannounced; held {before:?}, \
                          said {announced:?}\n{rewritten:?}"
                     );

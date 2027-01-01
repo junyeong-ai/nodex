@@ -87,18 +87,24 @@ fn project_spelling(root: &Path, rel: String) -> String {
 /// unresolved-edge disk probe, so both reject the same escaping paths
 /// (symmetric guards) rather than each re-deriving containment.
 pub fn normalize_relative(path: &Path) -> Option<String> {
+    Some(collapse(path)).filter(|path| path.split('/').next() != Some(".."))
+}
+
+/// `path`, forward-slashed, with every `.`, `..` and empty segment resolved
+/// lexically. What climbs above the start keeps the `..` it climbs by.
+pub(crate) fn collapse(path: &Path) -> String {
     let forward = forward_string(path);
     let mut parts: Vec<&str> = Vec::new();
     for component in forward.split('/') {
         match component {
             "." | "" => {}
-            ".." => {
-                parts.pop()?;
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
             }
             other => parts.push(other),
         }
     }
-    Some(parts.join("/"))
+    parts.join("/")
 }
 
 /// Canonicalize a user-supplied document path for a mutation, a

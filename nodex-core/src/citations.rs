@@ -440,6 +440,7 @@ impl<'a> Proposal<'a> {
                     let file = files_at(files.root(), paths).remove(0).0.file;
                     contents.insert(file, text.as_str());
                 }
+                Proposed::Opaque => {}
                 // What goes is the entry named, be it a link or the file.
                 Proposed::Absent => {
                     removed.insert(entry_of(files.root(), path));

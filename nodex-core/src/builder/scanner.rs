@@ -103,8 +103,9 @@ fn with_output_dir(mut exclude: Vec<String>, output_dir: &str) -> Vec<String> {
     exclude
 }
 
-/// What a proposal says about one path: the bytes it would hold, or that it
-/// would hold nothing at all.
+/// What a proposal says about one path: the text it would hold, that it would
+/// hold something no document is read from, or that it would hold nothing at
+/// all.
 ///
 /// Absence is a distinct answer from empty bytes, and conflating them is a
 /// real bug: an empty document still parses into a node, while a path a
@@ -114,6 +115,8 @@ fn with_output_dir(mut exclude: Vec<String>, output_dir: &str) -> Vec<String> {
 #[derive(Debug, Clone)]
 pub enum Proposed {
     Content(String),
+    /// A file that is not text.
+    Opaque,
     Absent,
 }
 
@@ -236,16 +239,16 @@ impl<'a> ProjectFiles<'a> {
     /// documents. The proposal answers first where it speaks at all.
     pub(crate) fn holds(&self, rel: &Path, admit_dirs: bool) -> bool {
         match self.overlay.iter().find(|(path, _)| path == rel) {
-            Some((_, Proposed::Content(_))) => true,
+            Some((_, Proposed::Content(_) | Proposed::Opaque)) => true,
             Some((_, Proposed::Absent)) => false,
-            // A proposal that puts a document somewhere puts every directory
+            // A proposal that puts a file somewhere puts every directory
             // on the way there too — the write makes them before it makes the
             // file. Only a path-only target asks about a directory, and it is
             // exactly the caller that would otherwise read the tree's answer
             // for a directory the proposal is about to create.
             None if admit_dirs
                 && self.overlay.iter().any(|(path, proposed)| {
-                    matches!(proposed, Proposed::Content(_))
+                    !matches!(proposed, Proposed::Absent)
                         && path.parent().is_some_and(|parent| parent.starts_with(rel))
                 }) =>
             {
@@ -621,7 +624,7 @@ fn scan(
     // resolves to wherever the walk found more than one name for anything.
     for (rel_path, proposed) in overlay {
         match proposed {
-            Proposed::Content(_) => {
+            Proposed::Content(_) | Proposed::Opaque => {
                 for candidate in proposal_names(root, rel_path, &dir_names) {
                     if !paths.contains(&candidate)
                         && policy.admits(&candidate)
@@ -954,7 +957,7 @@ pub(crate) fn proposed_document_content<'a>(
     };
     match proposed {
         Proposed::Content(content) => Some(content.as_str()),
-        Proposed::Absent => None,
+        Proposed::Opaque | Proposed::Absent => None,
     }
 }
 

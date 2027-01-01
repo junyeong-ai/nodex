@@ -215,7 +215,7 @@ flowchart LR
 | `nodex history [<id>]` | List deleted documents, or read one as it last stood; `--body` prints its text |
 | **Change documents** | |
 | `nodex scaffold` | Create a document with valid frontmatter |
-| `nodex rename <old> <new>` | Move a file and fix the links to it, in code too |
+| `nodex rename <old> <new>` | Move a file and fix the links to and from it, in code too |
 | `nodex retarget <old> <new>` | Point references at another document; `--supersede` also retires the old one |
 | `nodex lifecycle supersede <id>` | Mark it replaced, `--to` its successor |
 | `nodex lifecycle set <id>` | Change its `--status` |

@@ -1,5 +1,7 @@
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use regex::Regex;
+use std::mem;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use crate::config::ParserConfig;
@@ -26,12 +28,10 @@ pub(crate) fn trim_span(content: &str, start: usize, end: usize) -> Option<(usiz
     Some((start + offset, start + offset + trimmed.len()))
 }
 
-/// Extract links from markdown body. Standard markdown links come from
-/// pulldown-cmark's token stream (naturally fence-aware — the parser
-/// never emits `Tag::Link` inside a `CodeBlock`); wikilink and custom
-/// regex captures are emitted per match and kept only when
-/// `ProtectedSurfaces::admits` says so — the same verdict the
-/// reference rewriter consults, so the two never disagree.
+/// Every reference the body makes: a Markdown link or image, or the URL of an
+/// HTML tag, that names a file with a configured extension; then each wikilink
+/// and custom pattern [`ProtectedSurfaces`] admits — the verdict the reference
+/// rewriter consults, so the two never disagree.
 pub fn extract_links(body: &str, config: &ParserConfig) -> Vec<RawEdge> {
     extract_links_prepared(body, config, &compile_patterns(&config.link_patterns))
 }
@@ -44,50 +44,18 @@ pub(crate) fn extract_links_prepared(
     let mut edges = Vec::new();
     let line_offsets = compute_line_offsets(body);
 
-    // Pass 1: standard markdown links via pulldown-cmark. Naturally
-    // fence-aware — `Tag::Link` events never fire inside a code block.
-    //
-    // An autolink is not one of them. `<foo:old.md>` is a URI by the
-    // grammar that admits it — CommonMark requires the scheme — and it has
-    // no destination to rewrite, only its own text, so binding it claimed
-    // an edge `rename` could never follow and reported success leaving it
-    // behind.
-    let mut events = Parser::new_ext(body, Options::empty()).into_offset_iter();
-    while let Some((event, range)) = events.next() {
-        if let Event::Start(Tag::Link {
-            link_type,
-            dest_url,
-            id,
-            ..
-        }) = &event
-            && !matches!(link_type, LinkType::Autolink | LinkType::Email)
-            && let Some(raw_edge) = process_link_target(
-                dest_url,
-                crate::model::ReferenceLocation::Body {
-                    start_line: line_for_offset(&line_offsets, range.start),
-                    end_line: line_for_offset(
-                        &line_offsets,
-                        events
-                            .reference_definitions()
-                            .get(id)
-                            .filter(|_| {
-                                matches!(
-                                    link_type,
-                                    LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut
-                                )
-                            })
-                            .map_or(range.end, |definition| range.end.max(definition.span.end))
-                            .saturating_sub(1),
-                    ),
-                },
-                &config.extensions,
-            )
-        {
-            edges.push(raw_edge);
-        }
+    for link in links(body) {
+        edges.extend(process_link_target(
+            &link.url,
+            crate::model::ReferenceLocation::Body {
+                start_line: line_for_offset(&line_offsets, link.range.start),
+                end_line: line_for_offset(&line_offsets, link.range.end.saturating_sub(1)),
+            },
+            &config.extensions,
+        ));
     }
 
-    // Pass 2 (only when wikilink / custom patterns are configured):
+    // Only when wikilink / custom patterns are configured: a
     // line-by-line regex scan. A capture is an edge only when the shared
     // protection verdict admits it — code *blocks* are always opaque, an
     // inline code *span* yields only its full-content match to a
@@ -246,8 +214,136 @@ fn line_for_offset(line_offsets: &[usize], byte_offset: usize) -> usize {
     }
 }
 
-/// One standard markdown link destination: the byte span that spells it
-/// and the path that spelling names.
+/// The grammar a destination is spelled in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spelled {
+    Markdown,
+    Html,
+}
+
+/// One place a body names a file by URL.
+struct Link {
+    /// The link, image or tag, through the definition supplying its URL.
+    range: Range<usize>,
+    /// The URL, its escapes read.
+    url: String,
+    /// The bytes that spell the URL.
+    spelling: Option<Range<usize>>,
+    spelled: Spelled,
+}
+
+/// Every link, image and HTML tag of `body` that holds a URL, in the order they
+/// open.
+///
+/// An autolink is not one of them. `<foo:old.md>` is a URI by the grammar that
+/// admits it — CommonMark requires the scheme — and it has no destination to
+/// rewrite, only its own text.
+fn links(body: &str) -> Vec<Link> {
+    let mut found: Vec<Link> = Vec::new();
+    // Every link and image the parser has open, innermost last, carrying for an
+    // inline one the running end of its label (the byte just before `]`). A
+    // stack because a label can hold a link: `[![logo](a.png)](b.md)`.
+    let mut open: Vec<Option<(usize, String)>> = Vec::new();
+    // The lines of the HTML block the parser is in. A tag can span them, and
+    // what stands between them in a quote or a list is not part of it.
+    let mut html: Vec<Range<usize>> = Vec::new();
+    let mut events = Parser::new_ext(body, Options::empty()).into_offset_iter();
+    while let Some((event, range)) = events.next() {
+        match event {
+            Event::Start(
+                Tag::Link {
+                    link_type,
+                    dest_url,
+                    id,
+                    ..
+                }
+                | Tag::Image {
+                    link_type,
+                    dest_url,
+                    id,
+                    ..
+                },
+            ) => {
+                // Past the `[` or `![` the label opens with.
+                let label = range.start + 1 + usize::from(body[range.start..].starts_with('!'));
+                open.push((link_type == LinkType::Inline).then(|| (label, dest_url.to_string())));
+                // A reference link carries its URL in a `[label]: url`
+                // definition, matched by a label CommonMark compares under
+                // Unicode case folding, which the parser does.
+                if let Some(definition) = events.reference_definitions().get(&id)
+                    && matches!(
+                        link_type,
+                        LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut
+                    )
+                {
+                    found.push(Link {
+                        range: range.start..range.end.max(definition.span.end),
+                        url: dest_url.to_string(),
+                        spelling: definition_destination_span(body, &definition.span),
+                        spelled: Spelled::Markdown,
+                    });
+                }
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => {
+                if let Some((label_end, url)) = open.pop().flatten() {
+                    found.push(Link {
+                        spelling: destination_span(body, label_end + 2, range.end - 1),
+                        range: range.clone(),
+                        url,
+                        spelled: Spelled::Markdown,
+                    });
+                }
+                // A closed link is part of the enclosing label's text.
+                extend_label(&mut open, range.end);
+            }
+            Event::Html(_) => html.push(range),
+            Event::End(TagEnd::HtmlBlock) => found.extend(html_links(body, &mem::take(&mut html))),
+            other => {
+                if let Event::InlineHtml(_) = other {
+                    found.extend(html_links(body, std::slice::from_ref(&range)));
+                }
+                // Extend the label end past any inline child (text, emphasis,
+                // code, …) so it lands on the `]`.
+                if !matches!(other, Event::Start(_)) {
+                    extend_label(&mut open, range.end);
+                }
+            }
+        }
+    }
+    found.sort_by_key(|link| link.range.start);
+    found
+}
+
+/// The links of one run of HTML, whose text stands in `body` in `pieces`.
+fn html_links(body: &str, pieces: &[Range<usize>]) -> Vec<Link> {
+    let text: String = pieces.iter().map(|piece| &body[piece.clone()]).collect();
+    let in_body = |range: Range<usize>| {
+        let mut before = 0;
+        pieces.iter().find_map(|piece| {
+            let here = before..before + piece.len();
+            before = here.end;
+            (here.start <= range.start && range.end <= here.end).then(|| {
+                piece.start + range.start - here.start..piece.start + range.end - here.start
+            })
+        })
+    };
+    super::html::urls(&text)
+        .into_iter()
+        .filter_map(|url| {
+            // A URL over two lines names no file.
+            let spelling = in_body(url)?;
+            Some(Link {
+                range: spelling.clone(),
+                url: super::html::unescape(&body[spelling.clone()]).into_owned(),
+                spelling: Some(spelling),
+                spelled: Spelled::Html,
+            })
+        })
+        .collect()
+}
+
+/// One destination that names a file: the byte span that spells it and the
+/// path that spelling names.
 ///
 /// The two are not the same text. A destination *encodes* a path —
 /// `old&#x2e;md` and `a\(1\).md` are how CommonMark spells `old.md` and
@@ -257,7 +353,7 @@ fn line_for_offset(line_offsets: &[usize], byte_offset: usize) -> usize {
 /// links it never repointed: the edge was bound from one text and looked
 /// for in another.
 pub(crate) struct Destination {
-    /// The whole spelling, pointy brackets and title excluded — so a
+    /// The whole spelling, pointy brackets, title and quotes excluded — so a
     /// rewrite repoints the destination and leaves the rest of the link
     /// verbatim. The `#fragment` is inside it: which bytes spell the
     /// fragment marker is a fact about the decoded text, not the source
@@ -269,6 +365,7 @@ pub(crate) struct Destination {
     pub(crate) path: String,
     /// Query and fragment, with their delimiters, or empty.
     pub(crate) suffix: String,
+    pub(crate) spelled: Spelled,
 }
 
 impl Destination {
@@ -276,105 +373,29 @@ impl Destination {
     /// frontmatter is split off once here, so no caller re-splits a body
     /// whose first line is an `---` hrule.
     ///
-    /// Derived from the same pulldown-cmark token stream [`extract_links`]
-    /// binds edges from, so extraction and rewriting agree on every link
-    /// form. Inline links (`(url)`, `(url "t")`, `(<url>)`) yield the
-    /// inline destination; reference / collapsed / shortcut links carry
-    /// their URL in a `[label]: url` definition line, so the destination
-    /// is emitted from that definition — but only for labels actually
-    /// used by a link, matching the edges the builder binds.
+    /// The links [`extract_links`] binds edges from, each destination once: a
+    /// definition several links use is one, and one no link uses is none.
     pub(crate) fn in_document(content: &str) -> Vec<Self> {
         let body_start = match crate::parser::frontmatter::split_frontmatter(content) {
             Ok((Some(_), body)) => content.len() - body.len(),
             _ => 0,
         };
-        markdown_destinations(&content[body_start..], body_start)
-    }
-}
-
-fn markdown_destinations(content: &str, offset: usize) -> Vec<Destination> {
-    let mut found: Vec<((usize, usize), String)> = Vec::new();
-    // Every `Tag::Link` the parser has open, innermost last, carrying for
-    // an inline one the running end of its label content (the byte just
-    // before `]`) and the destination the parser decoded out of it.
-    //
-    // A stack rather than one slot because a link label can hold a link:
-    // `[see <http://x> here](a.md)` opens an autolink inside one, and its
-    // `End` took the outer link's slot, so the outer destination was never
-    // emitted while the builder bound its edge — the rewriter then had
-    // nothing to repoint and the rename reported success.
-    let mut open: Vec<Option<(usize, String)>> = Vec::new();
-    // Reference labels actually used by a link, so an unused definition
-    // (no edge in the build) is left untouched.
-    let mut used_labels: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for (event, range) in Parser::new_ext(content, Options::empty()).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Link {
-                link_type: LinkType::Inline,
-                dest_url,
-                ..
-            }) => open.push(Some((range.start + 1, dest_url.to_string()))),
-            // Reference / collapsed / shortcut link: no inline URL; the
-            // `id` is its definition label. An autolink lands here too and
-            // carries neither — no label, and an empty slot.
-            Event::Start(Tag::Link { id, .. }) => {
-                if !id.is_empty() {
-                    used_labels.insert(id.to_string());
-                }
-                open.push(None);
-            }
-            Event::End(TagEnd::Link) => {
-                if let Some((label_end, dest)) = open.pop().flatten()
-                    && let Some(span) = destination_span(content, label_end + 2, range.end - 1)
-                {
-                    found.push((span, dest));
-                }
-                // A closed link is part of the enclosing label's text.
-                extend_label(&mut open, range.end);
-            }
-            other => {
-                // Extend the label end past any inline child (text,
-                // emphasis, code, …) so `label_end` lands on the `]`.
-                if !matches!(other, Event::Start(_)) {
-                    extend_label(&mut open, range.end);
-                }
-            }
-        }
-    }
-
-    // A reference link carries its URL in a `[label]: url` definition, so
-    // that is the destination to rewrite — matched to the link by a label
-    // CommonMark compares under Unicode case folding, which the parser
-    // that reads the labels is the one to do. Reading them any other way
-    // is how `[x][MASSE]` bound `[maße]: url` for the builder and nothing
-    // for the rewriter. Only labels a link used are looked up, so an
-    // unused definition — no edge in the build — stays untouched, and the
-    // parse this needs is paid only by a document that has one.
-    if !used_labels.is_empty() {
-        let parser = Parser::new_ext(content, Options::empty());
-        let definitions = parser.reference_definitions();
-        let mut seen: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-        for label in &used_labels {
-            if let Some(definition) = definitions.get(label)
-                && seen.insert(definition.span.start)
-                && let Some(span) = definition_destination_span(content, &definition.span)
-            {
-                found.push((span, definition.dest.to_string()));
-            }
-        }
-    }
-    found
-        .into_iter()
-        .filter_map(|((start, end), dest)| {
-            let local = super::destination::LocalDestination::parse(&dest)?;
-            Some(Destination {
-                start: offset + start,
-                end: offset + end,
-                suffix: local.suffix.to_string(),
-                path: local.path,
+        let mut seen = std::collections::BTreeSet::new();
+        links(&content[body_start..])
+            .into_iter()
+            .filter_map(|link| {
+                let spelling = link.spelling?;
+                let local = super::destination::LocalDestination::parse(&link.url)?;
+                seen.insert(spelling.start).then(|| Self {
+                    start: body_start + spelling.start,
+                    end: body_start + spelling.end,
+                    suffix: local.suffix.to_string(),
+                    path: local.path,
+                    spelled: link.spelled,
+                })
             })
-        })
-        .collect()
+            .collect()
+    }
 }
 
 /// Extend the innermost open inline link's label end past `to`. Every
@@ -388,10 +409,7 @@ fn extend_label(open: &mut [Option<(usize, String)>], to: usize) {
 /// The destination span of a `[label]: <url> "title"` reference
 /// definition. The URL follows the colon that ends `[label]:` and is
 /// parsed by the same grammar as an inline destination.
-fn definition_destination_span(
-    content: &str,
-    def_span: &std::ops::Range<usize>,
-) -> Option<(usize, usize)> {
+fn definition_destination_span(content: &str, def_span: &Range<usize>) -> Option<Range<usize>> {
     let bytes = content.as_bytes();
     let colon = find_unescaped(content, def_span.start, def_span.end, b']')?;
     if bytes.get(colon + 1) != Some(&b':') {
@@ -406,7 +424,7 @@ fn definition_destination_span(
 /// rewrite repoints the destination and leaves the link's syntax
 /// verbatim. Shared by inline links and reference definitions so both
 /// resolve identically.
-fn destination_span(content: &str, start: usize, limit: usize) -> Option<(usize, usize)> {
+fn destination_span(content: &str, start: usize, limit: usize) -> Option<Range<usize>> {
     let bytes = content.as_bytes();
     let limit = limit.min(content.len());
     let mut i = start;
@@ -429,7 +447,7 @@ fn destination_span(content: &str, start: usize, limit: usize) -> Option<(usize,
         }
         (s, j)
     };
-    (start < j).then_some((start, j))
+    (start < j).then_some(start..j)
 }
 
 /// The offset of the first `byte` in `content[from..limit)` that a
@@ -656,6 +674,19 @@ mod tests {
         let edges = extract_links(body, &cfg());
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].target_path, "real.md");
+    }
+
+    #[test]
+    fn html_that_names_a_document_is_an_edge_where_the_tag_stands() {
+        let body = "> <p align=center>\n> <a\n>   href=\"docs/a.md#top\">A</a>\n\n\
+                    text <a href='b.md'>b</a> ![c](c.md)\n\n\
+                    <!-- <a href=\"gone.md\"> -->\n\n`<a href=\"code.md\">` <img src=d.png>\n";
+        let found: Vec<(String, String)> = extract_links(body, &cfg())
+            .into_iter()
+            .map(|edge| (edge.target_path, edge.location.to_string()))
+            .collect();
+        let expected = [("docs/a.md", "L3"), ("b.md", "L5"), ("c.md", "L5")];
+        assert_eq!(found, expected.map(|(a, b)| (a.to_string(), b.to_string())));
     }
 
     #[test]
@@ -1068,14 +1099,25 @@ mod tests {
         // still parses the outer link around it. Sharing one slot, the
         // inner `End` consumed the outer link's, so the builder bound an
         // edge whose destination the rewriter never saw.
-        for content in [
-            "[see <http://x> here](a.md)\n",
-            "[mail <a@b.com> me](a.md)\n",
-            "[img ![alt](i.png) here](a.md)\n",
+        for (content, expected) in [
+            ("[see <http://x> here](a.md)\n", vec!["a.md"]),
+            ("[mail <a@b.com> me](a.md)\n", vec!["a.md"]),
+            ("[img ![alt](i.png) here](a.md)\n", vec!["a.md", "i.png"]),
+            (
+                "[![](i.png)](a.md) [](b.md)\n",
+                vec!["a.md", "i.png", "b.md"],
+            ),
+            (
+                "[![alt][i] <img src=j.png>](a.md)\n\n[i]: i.png\n",
+                vec!["a.md", "i.png", "j.png"],
+            ),
         ] {
             let destinations = Destination::in_document(content);
-            let got: Vec<&str> = destinations.iter().map(|d| d.path.as_str()).collect();
-            assert_eq!(got, vec!["a.md"], "content: {content:?}");
+            let got: Vec<&str> = destinations
+                .iter()
+                .map(|d| &content[d.start..d.end])
+                .collect();
+            assert_eq!(got, expected, "content: {content:?}");
         }
     }
 

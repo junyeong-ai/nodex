@@ -20,7 +20,7 @@
 
 ## Links and relations
 
-- `check` judges a link only when its path ends in a `parser.extensions` entry. Links to code, images or a bare id, and `#heading` fragments, are never checked.
+- `check` judges a link, an HTML `href` or `src` included, only when its path ends in a `parser.extensions` entry. Links to code, images or a bare id, and `#heading` fragments, are never checked.
 - A Markdown link is read from the directory its document is in, or from the project root where it opens with `/`. A wikilink or a declared pattern is read from the project root first, and never opens with `/`.
 - An unresolved reference is a warning, so `check` exits 0 on a broken link, until `rules.severity.unresolved_reference = "error"`.
 - A document's path written as text or in a code span is no reference there: where `[citations]` reads the document, `query backlinks` lists it under `citations` and `rename` names it without editing it, but no rule reports it when it breaks. Declared as below, it is an edge like a link.

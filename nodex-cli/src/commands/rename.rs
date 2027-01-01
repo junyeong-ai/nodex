@@ -139,20 +139,17 @@ pub fn run(
         .into());
     }
 
-    // An untracked source, outside scope, has no node and no edges: nothing can dangle, so the rename is a
-    // plain guarded move with no destination gate, no id anchoring, and
-    // no reference rewriting. The gate below therefore fires exactly
-    // when it protects something: moving a *tracked* document to a spot
-    // the scan would not admit would silently drop it from the graph
-    // and orphan its edges.
+    // A source outside scope has no node, so there is no destination gate and
+    // no id to anchor: those protect a *tracked* document, which a spot the
+    // scan would not admit would silently drop from the graph. What names the
+    // file by its path — a `covers`, a link to an image — follows it either way.
     let old_forward = nodex_core::path_guard::forward_str(old_path);
     let source_tracked = pre_move_scope.contains(&old_forward);
 
     // The document as the move will leave it, decided before anything is
     // written. Every pre-move question is asked of *these* bytes: they are
     // what the destination will hold, and an anchored id is a difference the
-    // scope probe and the lock gate below both have to see. An untracked
-    // source has no graph id to keep stable — its move is a plain one.
+    // scope probe and the lock gate below both have to see.
     let moved = source_tracked
         .then(|| plan_moved_document(root, &old_abs, old_rel, new_rel, &config))
         .transpose()?;
@@ -166,11 +163,11 @@ pub fn run(
     // below has to be asked either way.
     let destination = match &moved {
         Some(moved) => match &moved.destination {
-            Proposed::Content(content) => Some(content.clone()),
+            Proposed::Content(content) => Proposed::Content(content.clone()),
             // Only a moved symlink resolves to nothing, and for a document the
             // graph carries that ends the rename: the move would put it out of
             // the project's reach entirely.
-            Proposed::Absent => {
+            Proposed::Opaque | Proposed::Absent => {
                 return Err(CoreError::InvalidArgument(format!(
                     "rename destination {new_path:?} would not be graphed — it is a symlink, and \
                      moving the link leaves its target unreachable from there (a relative target \
@@ -196,15 +193,13 @@ pub fn run(
     // the destination, and the source path is absent. Nothing has been
     // written, so this is also the world every gate below is asked about.
     let move_overlay: Vec<(std::path::PathBuf, Proposed)> = vec![
-        (
-            new_rel.to_path_buf(),
-            match &destination {
-                Some(content) => Proposed::Content(content.clone()),
-                None => Proposed::Absent,
-            },
-        ),
+        (new_rel.to_path_buf(), destination.clone()),
         (old_rel.to_path_buf(), Proposed::Absent),
     ];
+    let destination = match destination {
+        Proposed::Content(content) => Some(content),
+        Proposed::Opaque | Proposed::Absent => None,
+    };
     let post_move_scan =
         nodex_core::builder::scanner::scan_scope_with_overlay(root, &config, &move_overlay)
             .context("destination scope probe failed")?;
@@ -331,34 +326,34 @@ pub fn run(
     // move does not change — so the project this rename really produces is
     // knowable too, and the gate below can still refuse it.
     let mut kept: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let plans = match (source_tracked, destination.as_deref()) {
-        (true, Some(destination)) => {
-            let post_move_scope: BTreeSet<String> = post_move_scan
-                .paths
-                .iter()
-                .map(|p| nodex_core::path_guard::forward_string(p))
-                .collect();
-            plan_all_references(
-                root,
-                &config,
-                old_rel,
-                new_rel,
-                destination,
-                &post_move_scope,
-                nodex_core::builder::resolver::Worlds {
-                    before: &offered_before,
-                    after: &offered_after,
-                },
-                |path| {
-                    let source = before.graph.node_by_path(path)?;
-                    Some((source, kept_references.as_ref()?))
-                },
-                &mut kept,
-                &mut skipped,
-            )?
-        }
-        _ => Vec::new(),
-    };
+    let post_move_scope: BTreeSet<String> = post_move_scan
+        .paths
+        .iter()
+        .map(|p| nodex_core::path_guard::forward_string(p))
+        .collect();
+    // A document of the graph on either side of the move is read for its own
+    // references, and so is any file the project parses as one.
+    let carries_references = source_tracked
+        || post_move_scope.contains(&nodex_core::path_guard::forward_string(new_rel))
+        || (config.parser.extensions.iter()).any(|extension| old_path.ends_with(extension));
+    let plans = plan_all_references(
+        root,
+        &config,
+        old_rel,
+        new_rel,
+        destination.as_deref().filter(|_| carries_references),
+        &post_move_scope,
+        nodex_core::builder::resolver::Worlds {
+            before: &offered_before,
+            after: &offered_after,
+        },
+        |path| {
+            let source = before.graph.node_by_path(path)?;
+            Some((source, kept_references.as_ref()?))
+        },
+        &mut kept,
+        &mut skipped,
+    )?;
 
     // One lock gate for the whole rename: a rename that repoints N referrers
     // is one atomic edit, and asking per file would judge each against a
@@ -476,15 +471,19 @@ pub fn run(
                 .map(|plan| nodex_core::path_guard::forward_string(&plan.rel_path)),
         );
     } else {
-        let replacement = moved
-            .as_ref()
-            .filter(|_| !nodex_core::path_guard::is_symlink(&old_abs))
-            .and_then(|document| {
-                destination_plan
-                    .map(|plan| plan.content.as_str())
-                    .or(document.anchor.as_deref())
-                    .map(|content| (content, document.original.as_str()))
-            })
+        // The text the source holds, where the move carries that text and not a
+        // link to it.
+        let original = match &moved {
+            Some(document) => Some(document.original.as_str()),
+            None => destination.as_deref(),
+        }
+        .filter(|_| !nodex_core::path_guard::is_symlink(&old_abs));
+        let replacement = destination_plan
+            .map(|plan| plan.content.as_str())
+            .or(moved
+                .as_ref()
+                .and_then(|document| document.anchor.as_deref()))
+            .zip(original)
             .map(|(content, original)| {
                 nodex_core::path_guard::stage_in_root(root, &new_abs, content)
                     .map(|staged| (staged, original))
@@ -504,10 +503,6 @@ pub fn run(
                 ));
             }
         }
-        let original = moved
-            .as_ref()
-            .filter(|_| !nodex_core::path_guard::is_symlink(&old_abs))
-            .map(|document| document.original.as_str());
         let destination_failure = commit_move(&old_abs, &new_abs, original, replacement)
             .with_context(|| format!("could not move {old_path:?} to {new_path:?}"))?;
         if let Some(error) = destination_failure {
@@ -702,19 +697,11 @@ fn unadmitted_cause(
         .into()
 }
 
-/// The bytes a move leaves at the destination for a source the graph does not
-/// carry.
+/// What a move leaves at the destination for a source the graph does not carry.
 ///
-/// Such a source has no node and no edges, so nothing can dangle behind it —
-/// but it can still land somewhere the graph reaches, and the document that
-/// arrives there is one the rules govern. So the same proposal is formed as
-/// for a tracked source.
-///
-/// `None` where the move leaves no document to propose: a symlink whose target
-/// the destination cannot reach, or bytes that are not text. Neither is a
-/// document any rule can be asked about, and the overlay has no way to say so
-/// — which the caller reports rather than passes over, since the move still
-/// happens.
+/// Such a source can still land somewhere the graph reaches, and the document
+/// that arrives there is one the rules govern. So the same proposal is formed
+/// as for a tracked source.
 fn untracked_destination(
     root: &Path,
     config: &Config,
@@ -723,7 +710,7 @@ fn untracked_destination(
     new_rel: &Path,
     new_path: &str,
     skipped: &mut Vec<String>,
-) -> Result<Option<String>> {
+) -> Result<Proposed> {
     let proposed = if nodex_core::path_guard::is_symlink(old_abs) {
         destination_through_link(root, old_abs, new_rel)
     } else if std::fs::metadata(old_abs).is_ok_and(|meta| meta.is_file()) {
@@ -732,40 +719,33 @@ fn untracked_destination(
         // blocks until a writer appears — which would hang the command with
         // no envelope at all, on a move the guards above have already
         // cleared. The scanner admits documents by the same predicate.
-        match std::fs::read_to_string(old_abs) {
-            Ok(content) => Proposed::Content(content),
-            Err(_) => Proposed::Absent,
-        }
+        std::fs::read_to_string(old_abs).map_or(Proposed::Opaque, Proposed::Content)
     } else {
-        Proposed::Absent
+        Proposed::Opaque
     };
-    match proposed {
-        Proposed::Content(content) => Ok(Some(content)),
-        // Nothing the rules can be asked about will stand at the destination.
-        // Where the graph reaches it, that is itself the answer: the scan
-        // admits the path, the build finds bytes it cannot read, and the next
-        // `check` reds a `parse_failure` the move introduced. Refuse it here,
-        // where refusing still costs nothing. Everywhere else the move is the
-        // plain one the guards already cleared, and the gate has no document
-        // to judge — said out loud rather than passed over.
-        Proposed::Absent => {
-            if lands_in_scope(root, config, new_rel)? {
-                return Err(CoreError::InvalidArgument(format!(
-                    "rename source {old_path:?} holds no document the rules can read (it is not \
-                     text, or it is a symlink whose target {new_path:?} cannot reach), and \
-                     {new_path:?} lies inside the graph's scope, where the next build would \
-                     report it as a parse failure"
-                ))
-                .into());
-            }
-            skipped.push(format!(
-                "{old_path} is not a document the graph can be asked about (it is not text, or it \
-                 is a symlink whose target the destination cannot reach), and it moves where the \
-                 graph does not reach, so there was nothing for the gate to judge"
-            ));
-            Ok(None)
-        }
+    if matches!(proposed, Proposed::Content(_)) {
+        return Ok(proposed);
     }
+    // Nothing the rules can be asked about will stand at the destination.
+    // Where the graph reaches it, that is itself the answer: the scan admits
+    // the path, the build finds bytes it cannot read, and the next `check`
+    // reds a `parse_failure` the move introduced. Refuse it here, where
+    // refusing still costs nothing.
+    if lands_in_scope(root, config, new_rel)? {
+        return Err(CoreError::InvalidArgument(format!(
+            "rename source {old_path:?} holds no document the rules can read (it is not text, or \
+             it is a symlink whose target {new_path:?} cannot reach), and {new_path:?} lies \
+             inside the graph's scope, where the next build would report it as a parse failure"
+        ))
+        .into());
+    }
+    if matches!(proposed, Proposed::Absent) {
+        skipped.push(format!(
+            "{old_path} is a symlink whose target {new_path} cannot reach, so nothing can be read \
+             through it once it is moved — repoint the link"
+        ));
+    }
+    Ok(proposed)
 }
 
 /// Whether the scan would admit a document at `new_rel`.
@@ -796,7 +776,8 @@ enum PlanKind {
 
 /// Plan the repoint of every reference the move invalidates — inbound links
 /// from every other in-scope file, and the moved file's own self- and
-/// directory-sensitive references. Detection and rewriting are delegated to
+/// directory-sensitive references, which `destination` holds where it has
+/// any to read. Detection and rewriting are delegated to
 /// `reference_rewrite`, which reuses the build-time resolver's candidate
 /// ladder (so it rewrites exactly the links the graph treats as edges) and is
 /// code-fence aware (a link inside a code sample is never mutated).
@@ -818,7 +799,7 @@ fn plan_all_references<'a>(
     config: &Config,
     old_rel: &Path,
     new_rel: &Path,
-    destination: &str,
+    destination: Option<&str>,
     post_move_scope: &BTreeSet<String>,
     worlds: nodex_core::builder::resolver::Worlds<'_>,
     keeping: impl Fn(
@@ -901,26 +882,23 @@ fn plan_all_references<'a>(
         // it: the next candidate can be a different document. The graph
         // that leaves is valid, so this is the only place it is said.
         for one in rebound {
-            let named = match &one.was {
-                Some(was) => format!("named the document `{was}`"),
-                None => "named no document".to_string(),
-            };
             skipped.push(format!(
-                "{rel} reference \"{}\" {named} before the rename and names `{}` after it; it \
+                "{rel} reference \"{}\" named {} before the rename and names {} after it; it \
                  could not be repointed, so the rename moved what it binds — spell it so it \
-                 names the document you mean",
-                one.reference, one.now
+                 names what you mean",
+                one.reference,
+                named(&one.was),
+                one.now
             ));
         }
-        // And one the rename declined to repoint at all. It named the
-        // moved document and names nothing now, so the next build reports
-        // an unresolved edge — a fact about the project, arriving later.
-        // That the rename gave up on it is knowable only here.
+        // And one the rename declined to repoint at all. It named the moved
+        // file and names nothing now, and that the rename gave up on it is
+        // knowable only here.
         for reference in refused {
             skipped.push(format!(
                 "{rel} reference \"{reference}\" was not repointed: no rewrite of it the rename \
-                 could accept was available, so it was left as it is — it names nothing now, \
-                 and will surface as an unresolved edge"
+                 could accept was available, so it was left as it is — it names nothing now; \
+                 repoint it manually"
             ));
         }
     }
@@ -939,9 +917,14 @@ fn plan_all_references<'a>(
     // exist yet, and what will be there is what the move carries — an anchored
     // id included, and for a moved symlink whatever it resolves to from the
     // new parent.
+    let Some(destination) = destination else {
+        return Ok(plans);
+    };
     let rebased = match nodex_core::reference_rewrite::rewrite_for_move(
         destination,
-        nodex_core::reference_rewrite::Rewriting::Moved,
+        nodex_core::reference_rewrite::Rewriting::Moved(
+            nodex_core::builder::scanner::ProjectFiles::working_tree(root),
+        ),
         old_rel,
         new_rel,
         worlds,
@@ -954,31 +937,29 @@ fn plan_all_references<'a>(
             // document. The graph that results is valid and `check` has
             // nothing to say about it, which is why the move says it here.
             for one in rewritten.rebound {
-                let named = match &one.was {
-                    Some(was) => format!("named the document `{was}`"),
-                    None => "named no document".to_string(),
-                };
                 skipped.push(format!(
-                    "{new_rel_forward} reference \"{}\" {named} where the file stood and names \
-                     `{}` where it now stands; it could not be re-rendered, so the move \
+                    "{new_rel_forward} reference \"{}\" named {} where the file stood and names \
+                     {} where it now stands; it could not be re-rendered, so the move \
                      repointed it — spell it relative to the new directory, or root-relative",
-                    one.reference, one.now
+                    one.reference,
+                    named(&one.was),
+                    one.now
                 ));
             }
             for reference in rewritten.refused {
                 skipped.push(format!(
                     "{new_rel_forward} reference \"{reference}\" was not rebased: no rewrite of \
                      it the move could accept was available, so it was left as it is — it names \
-                     nothing from the new directory, and will surface as an unresolved edge"
+                     nothing from the new directory; repoint it manually"
                 ));
             }
             rewritten.content
         }
         Err(_) => {
             skipped.push(format!(
-                "{new_rel_forward} carries references that need rebasing but its frontmatter \
-                 fence does not parse, so it was not rewritten (it already fails `check` as a \
-                 parse_failure) — fix the fence, then rebase its references manually"
+                "{new_rel_forward} may carry references that need rebasing but its frontmatter \
+                 fence does not parse, so it was not rewritten — fix the fence, then rebase its \
+                 references manually"
             ));
             None
         }
@@ -1003,6 +984,12 @@ fn plan_all_references<'a>(
     }
 
     Ok(plans)
+}
+
+/// What a reference named, as a sentence about it says it.
+fn named(was: &Option<nodex_core::reference_rewrite::Referent>) -> String {
+    was.as_ref()
+        .map_or_else(|| "nothing".to_string(), ToString::to_string)
 }
 
 /// The document as it will exist once the move lands, and what the move did
@@ -1063,6 +1050,8 @@ fn destination_through_link(root: &Path, old_abs: &Path, new_rel: &Path) -> Prop
             return Proposed::Absent;
         };
         match walk_target(&parent, &existing, &target) {
+            // A directory the move stands in, made by it or there already.
+            Some(resolved) if parent.starts_with(&resolved) => return Proposed::Opaque,
             Some(resolved) => resolved,
             // Nothing the kernel could traverse either, so the destination
             // holds nothing.
@@ -1079,10 +1068,11 @@ fn destination_through_link(root: &Path, old_abs: &Path, new_rel: &Path) -> Prop
     // none — and `metadata` answers that without opening, which matters
     // because opening a FIFO blocks until a writer appears and would hang the
     // command with no envelope at all.
-    if !std::fs::metadata(&resolved).is_ok_and(|meta| meta.is_file()) {
-        return Proposed::Absent;
+    match std::fs::metadata(&resolved) {
+        Err(_) => Proposed::Absent,
+        Ok(meta) if !meta.is_file() => Proposed::Opaque,
+        Ok(_) => std::fs::read_to_string(resolved).map_or(Proposed::Opaque, Proposed::Content),
     }
-    std::fs::read_to_string(resolved).map_or(Proposed::Absent, Proposed::Content)
 }
 
 /// Whether reading `resolved` goes through `source`, the entry the move is
@@ -1453,8 +1443,7 @@ mod tests {
     /// Each case asks before its move, makes the move and takes it back, so
     /// one tree serves them all. The truth is read exactly as the pipeline
     /// downstream reads it: `walk_dir` admits a document by `is_file()`, and
-    /// the build's read phase takes the bytes. A `Content` answer must match
-    /// those bytes and an `Absent` answer must match their absence.
+    /// the build's read phase takes the bytes.
     ///
     /// Generated rather than enumerated because the failures this function has
     /// had were all shapes nobody thought to write down: a `..` crossing a
@@ -1506,10 +1495,11 @@ mod tests {
                         .parent()
                         .is_some_and(|parent| fs::create_dir_all(parent).is_ok())
                         && fs::rename(&link, &landed).is_ok();
-                    let truth = fs::metadata(&landed)
-                        .ok()
-                        .filter(std::fs::Metadata::is_file)
-                        .and_then(|_| fs::read_to_string(&landed).ok());
+                    let truth = match fs::metadata(&landed) {
+                        Err(_) => Proposed::Absent,
+                        Ok(meta) if !meta.is_file() => Proposed::Opaque,
+                        Ok(_) => Proposed::Content(fs::read_to_string(&landed).unwrap()),
+                    };
                     fs::remove_file(if moved { &landed } else { &link }).unwrap();
                     // The one directory a destination makes: a target may cross it.
                     let _ = fs::remove_dir_all(root.join("docs/y"));
@@ -1517,26 +1507,11 @@ mod tests {
                         continue;
                     }
 
-                    match (&verdict, &truth) {
-                        (Proposed::Content(got), Some(want)) => assert_eq!(
-                            got, want,
-                            "source {source}, destination {destination}, target {target}"
-                        ),
-                        (Proposed::Absent, None) => {}
-                        _ => panic!(
-                            "source {source}, destination {destination}, target {target}: \
-                             resolver said {} but the move produced {}",
-                            match &verdict {
-                                Proposed::Content(_) => "content",
-                                Proposed::Absent => "nothing",
-                            },
-                            if truth.is_some() {
-                                "content"
-                            } else {
-                                "nothing"
-                            }
-                        ),
-                    }
+                    assert_eq!(
+                        format!("{verdict:?}"),
+                        format!("{truth:?}"),
+                        "source {source}, destination {destination}, target {target}"
+                    );
                     checked += 1;
                 }
             }

@@ -305,6 +305,95 @@ fn a_link_opening_with_a_slash_is_an_edge_a_rename_repoints() {
     );
 }
 
+/// Every link of the moved document that led somewhere leads there still,
+/// whatever it names and however it is written, and moving the document back
+/// gives the text it had.
+#[test]
+fn every_link_of_a_moved_document_leads_where_it_led() {
+    let tmp = scratch();
+    let root = tmp.path().join("project");
+    let root = root.as_path();
+    fs::create_dir(root).unwrap();
+    init_project(root);
+    for path in [
+        "docs/img/flow.png",
+        "docs/img/a b.png",
+        "src/main.py",
+        "docs/note.txt",
+    ] {
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), [0xff, 0xfe]).unwrap();
+    }
+    write_doc(root, "docs/other.md", "---\nid: other\n---\n# O\n");
+    write_doc(
+        root,
+        "README.md",
+        "<p align=\"center\">\n  <a href=\"docs/design.md\">D</a>\n</p>\n",
+    );
+    let text = |up: &str| {
+        format!(
+            "---\nid: d\ncovers:\n- {up}../src/main.py\n- src/main.py\n---\n\
+             ![flow]({up}img/flow.png \"t\") [![b](<{up}img/a b.png>)]({up}other.md#top)\n\
+             [main]({up}../src/main.py#L3) [all]({up}../src/) [m] [note]({up}note.txt)\n\n\
+             <picture>\n  <source srcset=\"{up}img/flow.png 2x\">\n\
+             \x20 <img src='{up}img/flow.png'>\n</picture>\n\n\
+             see <a href={up}other.md>other</a> and [shared]({up}../../shared/x.rs)\n\n\
+             [gone](img/gone.png) [root](/src/main.py) [web](https://x.test/a.png) [top](#top)\n\n\
+             `![flow](img/flow.png)`\n\n\
+             [m]: {up}../src/main.py\n"
+        )
+    };
+    write_doc(root, "docs/design.md", &text(""));
+
+    for (from, to, expected) in [
+        ("docs/design.md", "docs/arch/design.md", text("../")),
+        ("docs/arch/design.md", "docs/design.md", text("")),
+    ] {
+        let moved = run_envelope(nodex(root).args(["rename", from, to]));
+        assert_eq!(moved["data"]["completion"], "complete", "{moved}");
+        assert_eq!(moved["warnings"], Value::Null, "{moved}");
+        assert_eq!(
+            moved["data"]["references_updated"],
+            serde_json::json!([to, "README.md"])
+        );
+        assert_eq!(fs::read_to_string(root.join(to)).unwrap(), expected);
+        let readme = fs::read_to_string(root.join("README.md")).unwrap();
+        assert!(readme.contains(&format!("<a href=\"{to}\">")), "{readme}");
+    }
+}
+
+/// A file that is no document is named by documents all the same, and they
+/// follow it when it moves.
+#[test]
+fn what_documents_name_a_moved_file_by_follows_it() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_project(root);
+    write_doc(root, "src/auth.rs", "// auth\n");
+    fs::create_dir_all(root.join("docs/img")).unwrap();
+    fs::write(root.join("docs/img/flow.png"), [0xff, 0xfe]).unwrap();
+    let text = |auth: &str, flow: &str| {
+        format!("---\nid: d\ncovers:\n- {auth}\n---\n[auth](../{auth}) ![flow]({flow})\n")
+    };
+    write_doc(root, "docs/d.md", &text("src/auth.rs", "img/flow.png"));
+
+    for (from, to) in [
+        ("src/auth.rs", "src/login.rs"),
+        ("docs/img/flow.png", "assets/flow.png"),
+    ] {
+        let moved = run_envelope(nodex(root).args(["rename", from, to]));
+        assert_eq!(moved["data"]["completion"], "complete", "{moved}");
+        assert_eq!(
+            moved["data"]["references_updated"],
+            serde_json::json!(["docs/d.md"])
+        );
+    }
+    let document = fs::read_to_string(root.join("docs/d.md")).unwrap();
+    assert_eq!(document, text("src/login.rs", "../assets/flow.png"));
+    let check = run_json(nodex(root).arg("check"));
+    assert_eq!(check["has_errors"], false, "{check}");
+}
+
 /// A record keeps the path of its day where the project says so, and only the
 /// references that row claims: its `covers`, and every other document, follow
 /// the move.
@@ -402,10 +491,9 @@ fn rename_refuses_a_directory_source() {
 
 #[test]
 fn rename_of_an_untracked_file_is_a_plain_guarded_move() {
-    // A source the scan never admitted has no node and no edges —
-    // nothing can dangle, so the rename is a plain guarded move: no
-    // destination gate, no id anchor, no reference rewriting. The gate
-    // fires exactly when it protects something (a tracked source).
+    // A source the scan never admitted has no node, so its move has no
+    // destination gate and no id anchor. The gate fires exactly when it
+    // protects something (a tracked source).
     let tmp = scratch();
     let root = tmp.path();
     fs::write(

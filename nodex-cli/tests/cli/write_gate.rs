@@ -1084,18 +1084,9 @@ fn a_source_that_holds_no_document_is_refused_only_where_the_graph_reaches() {
     assert!(root.join("notes/raw.md").exists());
     nodex(root).arg("check").assert().success();
 
-    // The same file where the graph does not reach is a plain guarded move,
-    // and the envelope says the gate had nothing to judge.
-    let env = run_envelope(nodex(root).args(["rename", "notes/raw.md", "other/raw.md"]));
-    assert!(
-        env.get("warnings")
-            .and_then(Value::as_array)
-            .is_some_and(|ws| ws
-                .iter()
-                .filter_map(warning_msg)
-                .any(|w| w.contains("nothing for the gate to judge"))),
-        "{env}"
-    );
+    // Where the graph does not reach, the same file moves as any other.
+    let moved = run_json(nodex(root).args(["rename", "notes/raw.md", "other/raw.md"]));
+    assert_eq!(moved["completion"], "complete", "{moved}");
     assert!(root.join("other/raw.md").exists());
 }
 

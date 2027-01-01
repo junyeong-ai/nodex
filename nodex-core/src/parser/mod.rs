@@ -2,6 +2,7 @@ pub mod body;
 pub(crate) mod destination;
 pub mod editor;
 pub mod frontmatter;
+pub(crate) mod html;
 pub mod identity;
 
 use serde::Serialize;

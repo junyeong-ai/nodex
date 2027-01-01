@@ -200,12 +200,49 @@ pub(crate) fn path_binding(
         let Some(base) = base else {
             return PathBinding::Escapes;
         };
-        if let Some((path, id)) = match_path(&base, &bindings.path_index, extensions, document_ref)
+        if let Some((path, id)) = reference_path_candidates(syntax, &base, extensions, document_ref)
+            .into_iter()
+            .find_map(|path| {
+                let id = bindings.path_index.get(&path)?.clone();
+                Some((path, id))
+            })
         {
             return PathBinding::Bound(Binding { id, path, frame });
         }
     }
     PathBinding::Unbound
+}
+
+/// The path a reference that binds no document names, read in the same frames:
+/// the first `holds` answers for, asked of a path and whether it may be a
+/// directory. One outside the project root is taken as it is written, since
+/// nothing of the project can say what stands there.
+pub(crate) fn file_binding(
+    syntax: crate::model::edge::ReferenceSyntax,
+    target: &str,
+    relation: &str,
+    source_dir: &Path,
+    extensions: &[String],
+    holds: &dyn Fn(&str, bool) -> bool,
+) -> Option<(String, Frame)> {
+    let stated = StatedPath::read(syntax, target)?;
+    let document_ref = crate::model::edge::is_document_ref_relation(relation);
+    let admit_dirs = !document_ref || syntax == crate::model::edge::ReferenceSyntax::Markdown;
+    stated
+        .bases(source_dir)
+        .into_iter()
+        .find_map(|(frame, base)| {
+            let named = match base {
+                Some(base) => reference_path_candidates(syntax, &base, extensions, document_ref)
+                    .into_iter()
+                    .find(|path| holds(path, admit_dirs) || (admit_dirs && path.is_empty()))?,
+                None if frame == Frame::Relative => {
+                    crate::path_guard::collapse(&source_dir.join(&stated.path))
+                }
+                None => return None,
+            };
+            Some((named, frame))
+        })
 }
 
 pub(crate) fn resolve_target(
@@ -269,45 +306,31 @@ pub(crate) fn resolve_target(
     ResolvedTarget::unresolved(target, UnresolvedCause::Missing)
 }
 
-/// Look up `base` in the path index, then — for document references only —
-/// `base` with each configured extension appended. Returns the matched
-/// path and the node id standing on it. The extension pass lets
-/// extension-less references (`[[guides/intro]]`) resolve to
-/// `guides/intro.md` without the author spelling out the suffix.
-fn match_path(
-    base: &str,
-    path_index: &BTreeMap<String, String>,
-    extensions: &[String],
-    document_ref: bool,
-) -> Option<(String, String)> {
-    reference_path_candidates(base, extensions, document_ref)
-        .into_iter()
-        .find_map(|candidate| {
-            let id = path_index.get(&candidate)?;
-            Some((candidate, id.clone()))
-        })
-}
-
 /// The path strings a reference target expands to, most specific first:
 /// the target itself, plus — for a document reference (`document_ref`)
 /// that doesn't already carry a configured extension — the target with
 /// each extension appended. A plain `covers` path (`document_ref = false`)
-/// is taken verbatim.
+/// is taken verbatim, and so is a Markdown link, which every reader of it
+/// follows as it is spelled.
 ///
 /// This is the single source of truth for "what could this body link
-/// point to", shared by the build-time resolver ([`match_path`]) and the
+/// point to", shared by the build-time resolver ([`path_binding`]) and the
 /// query-time unresolved-edge classifier
 /// ([`crate::query::issues`]'s disk probe) so the two can never disagree.
 pub(crate) fn reference_path_candidates(
+    syntax: crate::model::edge::ReferenceSyntax,
     base: &str,
     extensions: &[String],
     document_ref: bool,
 ) -> Vec<String> {
     let mut candidates = vec![base.to_string()];
     // Append a configured extension only when the target doesn't already
-    // carry one — `[[guides/intro]]` becomes `guides/intro.md`, but a
-    // markdown link `[x](spec.md)` must not expand to `spec.md.md`.
-    if document_ref && !extensions.iter().any(|ext| base.ends_with(ext.as_str())) {
+    // carry one — `[[guides/intro]]` becomes `guides/intro.md`, but
+    // `[[spec.md]]` must not expand to `spec.md.md`.
+    if document_ref
+        && syntax != crate::model::edge::ReferenceSyntax::Markdown
+        && !extensions.iter().any(|ext| base.ends_with(ext.as_str()))
+    {
         candidates.extend(extensions.iter().map(|ext| format!("{base}{ext}")));
     }
     candidates
@@ -437,7 +460,7 @@ pub(crate) fn normalized_resolution_candidates(
         }
         for candidate in base
             .iter()
-            .flat_map(|base| reference_path_candidates(base, extensions, document_ref))
+            .flat_map(|base| reference_path_candidates(syntax, base, extensions, document_ref))
         {
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);

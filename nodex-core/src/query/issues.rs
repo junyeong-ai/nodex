@@ -1265,10 +1265,11 @@ mod tests {
             UnresolvedSeverity::Info,
         )]);
 
-        let reference = graph_of(
-            vec![node("a")],
-            vec![dangling("a", "docs/guide", "references")],
-        );
+        let mut wikilink = dangling("a", "docs/guide", "references");
+        for reference in &mut wikilink.references {
+            reference.syntax = crate::model::edge::ReferenceSyntax::Wikilink;
+        }
+        let reference = graph_of(vec![node("a")], vec![wikilink]);
         let edges = find_unresolved_edges(
             &reference,
             &config,
