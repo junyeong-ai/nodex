@@ -61,6 +61,15 @@ exit: 0
         "source": "builtin"
       },
       {
+        "description": "`created`, `updated` and `reviewed` of a live document must not lie more than a day ahead",
+        "diff_aware": false,
+        "id": "future_date",
+        "judges_steps": false,
+        "params": {},
+        "severity": "warning",
+        "source": "builtin"
+      },
+      {
         "description": "Live documents nothing names — no other document, no file `[citations]` reads — outside `detection.orphan_ok_kinds`, the per-node `orphan_ok` flag, and `detection.orphan_grace_days`",
         "diff_aware": false,
         "id": "orphan",

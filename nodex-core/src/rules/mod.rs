@@ -931,6 +931,7 @@ fn rules_with_classification(
     if let Some(stale_days) = config.detection.stale_days {
         rules.push(Box::new(freshness::StaleReviewRule::new(stale_days)));
     }
+    rules.push(Box::new(freshness::FutureDateRule));
     rules.push(Box::new(orphan::OrphanRule));
     rules.push(Box::new(superseded_reference::SupersededReferenceRule));
     if !config.statuses.terminal.is_empty() {

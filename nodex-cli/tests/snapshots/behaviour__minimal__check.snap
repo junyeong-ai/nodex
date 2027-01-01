@@ -32,6 +32,12 @@ exit: 0
         "unjudged": 0
       },
       {
+        "rule_id": "future_date",
+        "subjects": 3,
+        "unit": "nodes",
+        "unjudged": 0
+      },
+      {
         "rule_id": "orphan",
         "subjects": 3,
         "unit": "nodes",

@@ -2051,6 +2051,7 @@ mod tests {
                 "acyclic_relation",
                 "field_enum",
                 "field_parse",
+                "future_date",
                 "orphan",
                 "parse_failure",
                 "superseded_reference",

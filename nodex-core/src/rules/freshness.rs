@@ -74,6 +74,61 @@ impl Rule for StaleReviewRule {
     }
 }
 
+/// A date of something already done that lies ahead. No check counts its age
+/// until it comes, so a mistyped year exempts a document for decades.
+///
+/// A retired document is no longer measured. A day ahead is today where the
+/// clock is further east, as it can be between an author and CI.
+pub struct FutureDateRule;
+
+impl Rule for FutureDateRule {
+    fn id(&self) -> &str {
+        "future_date"
+    }
+
+    fn severity(&self) -> Severity {
+        Severity::Warning
+    }
+
+    fn description(&self) -> &str {
+        "`created`, `updated` and `reviewed` of a live document must not lie more than a day ahead"
+    }
+
+    fn subject_unit(&self) -> SubjectUnit {
+        SubjectUnit::Nodes
+    }
+
+    fn check(&self, ctx: &RuleContext<'_>) -> RuleRun {
+        let live = (ctx.graph.nodes().values())
+            .filter(|node| !ctx.config.is_terminal(node.status.as_str()));
+        let mut subjects = 0;
+        let mut violations = Vec::new();
+        for node in live {
+            subjects += 1;
+            for (field, date) in [
+                ("created", node.created),
+                ("updated", node.updated),
+                ("reviewed", node.reviewed),
+            ] {
+                let Some(date) = date.filter(|date| (*date - ctx.today).get_days() > 1) else {
+                    continue;
+                };
+                violations.push(Violation::new(
+                    self.id(),
+                    self.severity(),
+                    Some(node.id.clone()),
+                    Some(crate::path_guard::forward_string(&node.path)),
+                    ViolationDetails::FutureDate {
+                        field: field.to_string(),
+                        date: Evidence(date.to_string()),
+                    },
+                ));
+            }
+        }
+        RuleRun::new(subjects, violations)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,5 +217,34 @@ mod tests {
             .collect();
         assert_eq!(flagged, listed, "the findings are the same documents");
         assert_eq!(listed, vec![Some("past")]);
+    }
+
+    /// An author east of CI writes a day CI has not reached.
+    #[test]
+    fn a_date_more_than_a_day_ahead_is_reported_while_the_document_is_live() {
+        let today = crate::test_today();
+        let config = Config::default();
+        let ahead = |days: i64, status: &str| {
+            let text = format!(
+                "---\nstatus: {status}\nreviewed: {}\n---\n",
+                today + days.days()
+            );
+            let parse = crate::parser::ParseConfig::new(&config);
+            let node = crate::parser::parse_document(Path::new("a.md"), &text, &parse)
+                .expect("a document that parses")
+                .node;
+            let graph = Graph::new(
+                IndexMap::from([(node.id.clone(), node)]),
+                vec![],
+                vec![],
+                crate::model::GraphMeta::default(),
+            );
+            let mut ctx = crate::rules::test_ctx(&graph, &config);
+            ctx.today = today;
+            FutureDateRule.check(&ctx).violations.len()
+        };
+        assert_eq!(ahead(1, "active"), 0);
+        assert_eq!(ahead(2, "active"), 1);
+        assert_eq!(ahead(2, "archived"), 0);
     }
 }

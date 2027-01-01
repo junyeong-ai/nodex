@@ -297,6 +297,13 @@ pub enum ViolationDetails {
         #[serde(skip_serializing_if = "Option::is_none")]
         moved_to: Option<String>,
     },
+    /// A live document's `created`, `updated` or `reviewed` lies ahead.
+    FutureDate {
+        field: String,
+        /// Evidence: one day ahead exchanged for another is the same field
+        /// still holding one.
+        date: Evidence<String>,
+    },
     /// An active document has not been reviewed within the stale threshold.
     StaleReview {
         /// How far past the threshold, which grows every day the document
@@ -556,6 +563,7 @@ impl ViolationDetails {
             | Self::CrossField { .. }
             | Self::Orphan { .. }
             | Self::RemovedCitation { .. }
+            | Self::FutureDate { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
             | Self::GitDriftUnmeasurable { .. }
@@ -602,6 +610,7 @@ impl ViolationDetails {
             | Self::CrossField { .. }
             | Self::Orphan { .. }
             | Self::RemovedCitation { .. }
+            | Self::FutureDate { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
             | Self::GitDriftHistoryIncomplete { .. }
@@ -655,6 +664,7 @@ impl ViolationDetails {
             | Self::CrossField { .. }
             | Self::Orphan { .. }
             | Self::RemovedCitation { .. }
+            | Self::FutureDate { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
             | Self::GitDriftUnmeasurable { .. }
@@ -692,6 +702,7 @@ impl ViolationDetails {
             | Self::CrossField { .. }
             | Self::Orphan { .. }
             | Self::RemovedCitation { .. }
+            | Self::FutureDate { .. }
             | Self::StaleReview { .. }
             | Self::GitDrift { .. }
             | Self::GitDriftUnmeasurable { .. }
@@ -805,6 +816,10 @@ impl ViolationDetails {
                 }
                 None => format!("line {line:?} cites {cites:?}, a document that was removed"),
             },
+            Self::FutureDate { field, date } => format!(
+                "field {field:?} holds {date}, a day still to come, and no check counts its age until \
+                 then; correct the date"
+            ),
             Self::StaleReview {
                 days,
                 threshold_days,
@@ -1153,6 +1168,10 @@ mod tests {
                 cites: "docs/a.md".to_string(),
                 document: "a".to_string(),
                 moved_to: Some("docs/b.md".to_string()),
+            },
+            ViolationDetails::FutureDate {
+                field: "reviewed".to_string(),
+                date: Evidence("2062-01-01".to_string()),
             },
             ViolationDetails::StaleReview {
                 days: Evidence(400),

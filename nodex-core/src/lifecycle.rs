@@ -308,14 +308,8 @@ pub fn prepare_transition(
             }
         }
         Action::Review => {
-            // Monotonicity guard: refuse a review that would push the
-            // `reviewed` date backward. A future-dated value already
-            // on disk (`reviewed: 2030-01-01` from a clock-skew commit
-            // or an intentional approved-through marker) carries real
-            // information; silently replacing it with today would
-            // erase that. Surface as `Error::Transition` with a
-            // descriptive `from → to` so the operator sees exactly
-            // what the existing value was.
+            // A later date is either a review that `--today` in the past
+            // would take back or a mistake, and only its author can tell.
             if let Scalar::Value(existing) = editor.scalar("reviewed")
                 && let Ok(existing_date) = crate::calendar::parse_day(&existing)
                 && existing_date > today
@@ -324,7 +318,8 @@ pub fn prepare_transition(
                     node_id,
                     from: existing.to_string(),
                     to: today_field,
-                    because: "`reviewed` is later than today, and a review does not move it back"
+                    because: "`reviewed` is later than today, and a review does not move it back; \
+                              correct the date in the document if it is wrong"
                         .into(),
                 });
             }

@@ -29,6 +29,7 @@ mod envelope;
 mod export;
 #[cfg(unix)]
 mod external_rules;
+mod field_values;
 mod history;
 mod init;
 mod lifecycle;

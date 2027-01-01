@@ -988,6 +988,28 @@ exit: 0
                 "type": "object"
               },
               {
+                "description": "A live document's `created`, `updated` or `reviewed` lies ahead.",
+                "properties": {
+                  "date": {
+                    "description": "Evidence: one day ahead exchanged for another is the same field\nstill holding one.",
+                    "type": "string"
+                  },
+                  "field": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "future_date",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field",
+                  "date"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "An active document has not been reviewed within the stale threshold.",
                 "properties": {
                   "days": {
@@ -3865,6 +3887,28 @@ exit: 0
                 "type": "object"
               },
               {
+                "description": "A live document's `created`, `updated` or `reviewed` lies ahead.",
+                "properties": {
+                  "date": {
+                    "description": "Evidence: one day ahead exchanged for another is the same field\nstill holding one.",
+                    "type": "string"
+                  },
+                  "field": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "future_date",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field",
+                  "date"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "An active document has not been reviewed within the stale threshold.",
                 "properties": {
                   "days": {
@@ -6135,6 +6179,28 @@ exit: 0
                   "line",
                   "cites",
                   "document"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A live document's `created`, `updated` or `reviewed` lies ahead.",
+                "properties": {
+                  "date": {
+                    "description": "Evidence: one day ahead exchanged for another is the same field\nstill holding one.",
+                    "type": "string"
+                  },
+                  "field": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "future_date",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field",
+                  "date"
                 ],
                 "type": "object"
               },
