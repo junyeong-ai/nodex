@@ -1,6 +1,5 @@
 use jiff::civil::Date;
 use schemars::JsonSchema;
-use std::path::Path;
 
 use crate::config::Config;
 use crate::model::Graph;
@@ -52,14 +51,11 @@ pub fn find_orphans(graph: &Graph, config: &Config, today: Date) -> DetectionOut
         .filter(|node| !node.created.is_some_and(|created| created > grace_cutoff))
         .filter_map(|node| {
             subjects += 1;
-            // A citation in the document's own text is no attention from
-            // outside either.
-            (graph.mentions_of(&node.id).is_empty()
-                && (graph.citations_of(&node.id).iter().flatten())
-                    .all(|citation| Path::new(&citation.path) == node.path))
-            .then(|| OrphanEntry {
-                node: NodeRef::from_node(node),
-                created: node.created,
+            (graph.mentions_of(&node.id).is_empty() && !graph.cited_from_outside(node)).then(|| {
+                OrphanEntry {
+                    node: NodeRef::from_node(node),
+                    created: node.created,
+                }
             })
         })
         .collect();

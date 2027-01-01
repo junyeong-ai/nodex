@@ -397,6 +397,16 @@ impl Config {
         Ok(config)
     }
 
+    /// What the `nodex.toml` at `root` declares about a project, comments and
+    /// layout aside: what two of them are compared by. The version pin says
+    /// nothing of one. `None` where there is no file to read as TOML.
+    pub fn declared(root: &Path) -> Option<toml::Table> {
+        let content = std::fs::read_to_string(root.join(crate::CONFIG_FILE)).ok()?;
+        let mut declared: toml::Table = content.parse().ok()?;
+        declared.remove("meta");
+        Some(declared)
+    }
+
     /// `None` where there is no file, which a link to a missing one is not.
     fn read(root: &Path, shown: &str) -> Result<Option<Self>> {
         let path = root.join(crate::CONFIG_FILE);

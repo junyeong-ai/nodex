@@ -226,9 +226,10 @@ impl Touched {
         self.documents.contains(id)
     }
 
-    /// Another document names it that did not, or no longer does. The record
-    /// that moved is the other document's; what changed for this one is who
-    /// points at it.
+    /// Another document names it that did not, or no longer does, or the
+    /// last file `[citations]` reads stopped citing it or the first began to.
+    /// The record that moved is not this document's; what changed for it is
+    /// who points at it.
     pub fn relinked(&self, id: &str) -> bool {
         self.relinked.contains(id)
     }
@@ -325,10 +326,23 @@ pub fn compute_diff(before: &Graph, after: &Graph) -> GraphDiff {
     }
 
     let (named_before, named_after) = (mention_index(before), mention_index(after));
-    let (referrers, relinked): (Vec<&str>, Vec<Option<&str>>) = named_before
+    let (referrers, renamed): (Vec<&str>, Vec<Option<&str>>) = named_before
         .symmetric_difference(&named_after)
         .map(|named| (named.by, named.of))
         .unzip();
+    let recited: Vec<&str> = match (before.citations(), after.citations()) {
+        (Some(_), Some(_)) => before_ids
+            .intersection(&after_ids)
+            .filter(|id| {
+                let cited =
+                    |graph: &Graph| graph.node(id).map(|node| graph.cited_from_outside(node));
+                cited(before) != cited(after)
+            })
+            .copied()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let relinked = renamed.into_iter().flatten().chain(recited);
 
     field_changes.sort_by(|x, y| x.id.cmp(&y.id).then_with(|| x.field.cmp(&y.field)));
     path_changes.sort_by(|x, y| x.id.cmp(&y.id));
@@ -344,7 +358,7 @@ pub fn compute_diff(before: &Graph, after: &Graph) -> GraphDiff {
         path_changes,
         body_changes,
         referrers: referrers.into_iter().map(str::to_string).collect(),
-        relinked: relinked.into_iter().flatten().map(str::to_string).collect(),
+        relinked: relinked.map(str::to_string).collect(),
     }
 }
 

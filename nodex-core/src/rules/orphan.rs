@@ -14,12 +14,11 @@
 //! edit that creates one touches the neighbour and never the document
 //! itself. That is what the rule tells a diff ([`Rule::touched_by`]): a
 //! finding here is the diff's when the document's own record moved *or*
-//! another began or ceased to name it. The second is how a document is
+//! something else began or ceased to name it. The second is how a document is
 //! orphaned by an edit elsewhere, and reading only the first would drop the finding
 //! exactly when it is new. What the diff did not reach stays out of a
 //! narrowed report, so a corpus of standing orphans is not re-reported
-//! on every pull request. A diff compares documents, so an edit to code that
-//! drops a document's last citation is reported by a whole check alone.
+//! on every pull request.
 //!
 //! Always registered: there is no threshold to omit, and the exemptions
 //! narrow the population rather than switching the rule off. A project

@@ -108,9 +108,9 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
     // Released before a verdict can end the process, which runs no destructor.
     drop(target.staged);
 
-    // The proposed nodes' absolute warning view, captured from the
-    // overlay report before the introduced-delta filter consumes it.
-    // Absolute means superset: a warning the proposal itself introduces
+    // The proposed nodes' absolute view, captured from the overlay
+    // report before the introduced-delta filter consumes it.
+    // Absolute means superset: a finding the proposal itself introduces
     // appears here AND in `violations` — `standing` answers "what does
     // this doc carry in the proposed state", the delta answers "what
     // did this write add", and the two questions overlap by design.
@@ -119,12 +119,9 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
             .violations
             .iter()
             .filter(|v| {
-                v.severity == Severity::Warning
-                    && v.path.as_deref().is_some_and(|p| {
-                        proposals
-                            .iter()
-                            .any(|(path, in_scope, _)| *in_scope && p == path)
-                    })
+                v.path.as_deref().is_some_and(|p| {
+                    (proposals.iter()).any(|(path, in_scope, _)| *in_scope && p == path)
+                })
             })
             .cloned()
             .collect::<Vec<_>>()
@@ -139,11 +136,14 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
     // `--since` was narrowed inside the pass (`Since::Narrowed`), rule by
     // rule, because which of its findings a diff answers for is each rule's
     // to say.
+    let judged = nodex_core::rules::errors(&check_report.violations);
     let violations_filtered: Vec<_> = if let Some(before) = &target.baseline_violations {
         nodex_core::rules::introduced_violations(check_report.violations, before)
     } else {
         check_report.violations
     };
+    let errors_outside =
+        check_report.errors_outside + judged - nodex_core::rules::errors(&violations_filtered);
 
     // Every verdict this command publishes is drawn from the set the rules
     // judged, before `--severity` narrows what is displayed. A filter is
@@ -199,7 +199,7 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
     };
 
     // The ones the filter took out of the list, less any the response reports
-    // elsewhere: a warning `standing` still carries was never hidden, and
+    // elsewhere: a finding `standing` still carries was never hidden, and
     // announcing it would spend the one code meaning "there is a finding you
     // cannot see" on a finding in the same envelope.
     let hidden_by_filter = match severity_filter {
@@ -213,6 +213,15 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
 
     let mut warnings = target.warnings;
     warnings.extend(target.history.warnings());
+    if let (Some(since), true) = (&args.since, errors_outside > 0) {
+        warnings.push(nodex_core::Warning::new(
+            nodex_core::WarningCode::OutsideRange,
+            format!(
+                "{errors_outside} error(s) stand that the change since {since} did not bring, and \
+                 `has_errors` leaves them out; `nodex check` lists them"
+            ),
+        ));
+    }
     if hidden_by_filter > 0 {
         // The spelling clap parsed the flag with, so the advisory quotes the
         // operator's own word rather than a second rendering of the vocabulary.

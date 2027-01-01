@@ -25,12 +25,14 @@ exit: 0
                       "binary_compat",
                       "cache",
                       "change_start",
+                      "config_changed",
                       "file_replaced",
                       "file_skipped",
                       "gate_suppression",
                       "history_rebound",
                       "history_unread",
                       "id_changed",
+                      "outside_range",
                       "ranking_unscored",
                       "reference_kept",
                       "scope_coverage",
@@ -1577,7 +1579,7 @@ exit: 0
             "type": "array"
           },
           "standing": {
-            "description": "Warning-severity violations the proposed nodes carry in the\nproposed state (`check --content` only) — the absolute view,\nand therefore a superset of `violations`' warning entries on\nthe proposal paths: a warning the proposal itself introduces\nappears in both lists. `violations` is the introduced delta\n(what the proposal adds vs the working tree — the gating set),\nso a node's pre-existing housekeeping warnings (`stale_review`,\n`git_drift`) cancel out of it; an advisory consumer surfacing\n\"what does this doc carry right now\" reads the absolute answer\nhere without a second project-wide check. `None` outside\ncontent mode.",
+            "description": "Every violation the proposed documents carry in the proposed state\n(`check --content` only), those the proposal introduces included.\n`violations` is what the proposal adds to the working tree, which is\nwhat gates: an error that was there already is here alone, and\n`has_errors` does not count it.",
             "items": {
               "$ref": "#/$defs/Violation"
             },

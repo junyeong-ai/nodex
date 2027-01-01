@@ -90,48 +90,29 @@ severity = "error"
 }
 
 #[test]
-fn check_content_reports_standing_warnings_a_body_edit_leaves_unchanged() {
-    // The dominant maintenance edit: a body-only change to a doc whose
-    // committed state already carries a housekeeping warning. The
-    // introduced delta (`violations`) is rightly empty — the edit adds
-    // nothing — but the node's absolute warning view must still reach an
-    // advisory consumer through `standing`, without a second
-    // project-wide check.
+fn check_content_reports_what_a_draft_still_carries_beside_what_it_adds() {
     let tmp = scratch();
     let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n[detection]\nstale_days = 180\n",
-    )
-    .unwrap();
-    let stale = "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\nreviewed: 2020-01-01\n---\n# A\n\nBody.\n";
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n[detection]\nstale_days = 180\n\
+         [schema]\nrequired = [\"owner\"]\n",
+    );
+    let stale = "---\nid: doc-a\nreviewed: 2020-01-01\n---\n# A\n\nBody.\n";
     write_doc(root, "docs/a.md", stale);
-    nodex(root).arg("build").assert().success();
 
-    let proposed = stale.replace("Body.", "Body, edited.");
     let env = run_envelope(
         nodex(root)
             .args(["check", "--content", "docs/a.md=-"])
-            .write_stdin(proposed),
+            .write_stdin(stale.replace("Body.", "Body, edited.")),
     );
-    assert_eq!(
-        env.pointer("/data/violations")
-            .and_then(Value::as_array)
-            .map(Vec::len),
-        Some(0),
-        "a body-only edit introduces nothing: {env}"
-    );
-    let standing = env
-        .pointer("/data/standing")
-        .and_then(Value::as_array)
-        .expect("content mode must carry the standing view");
-    assert!(
-        standing.iter().any(|v| {
-            v.get("rule_id").and_then(Value::as_str) == Some("stale_review")
-                && v.get("path").and_then(Value::as_str) == Some("docs/a.md")
-        }),
-        "the node's pre-existing stale_review must ride `standing`: {env}"
-    );
+    assert_eq!(env["data"]["total"], 0, "the edit adds nothing: {env}");
+    assert_eq!(env["data"]["has_errors"], false, "{env}");
+    let standing: Vec<&str> = (env["data"]["standing"].as_array().into_iter().flatten())
+        .filter_map(|violation| violation["rule_id"].as_str())
+        .collect();
+    assert_eq!(standing, ["orphan", "required_field", "stale_review"]);
 }
 
 #[test]

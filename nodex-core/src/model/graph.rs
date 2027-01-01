@@ -102,6 +102,13 @@ impl Graph {
         )
     }
 
+    /// Whether a file other than `node`'s own cites it. A citation in the
+    /// document's own text is no attention from outside.
+    pub(crate) fn cited_from_outside(&self, node: &Node) -> bool {
+        (self.citations_of(&node.id).iter().flatten())
+            .any(|citation| std::path::Path::new(&citation.path) != node.path)
+    }
+
     pub fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.get(id)
     }

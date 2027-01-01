@@ -292,12 +292,14 @@ flowchart LR
 | `binary_compat` | nodex 버전이 `[meta] nodex_version` 범위 밖: 읽기는 실행, 쓰기는 거부 |
 | `cache` | 캐시를 읽거나 저장하지 못함. 다음 실행이 그 작업을 다시 함 |
 | `change_start` | 브랜치가 비교 대상 ref에서 갈라진 지점을 확인하지 못했거나, 브랜치에 고유한 변경이 없음 |
+| `config_changed` | 비교하는 두 커밋의 `nodex.toml`이 다름. 둘 다 나중 설정으로 읽었음 |
 | `file_replaced` | `scaffold --force`가 이미 있는 파일을 통째로 바꿈 |
 | `file_skipped` | 편집하지 못했거나, 옮긴 링크가 다른 곳을 가리키거나 아무 곳도 가리키지 않음 |
 | `gate_suppression` | 목록이 걸러진 상태임. `has_errors`와 종료 코드는 검사한 전체를 기준으로 함 |
 | `history_rebound` | 지운 문서를 뜻하던 참조를 새 문서가 넘겨받음 |
 | `history_unread` | 읽지 못한 커밋이 있어 그 커밋의 상태 변경은 검사하지 못함 |
 | `id_changed` | frontmatter 없는 문서를 옮겨 id가 바뀜. 옛 id를 쓰던 참조가 끊김 |
+| `outside_range` | `--since` 범위가 만들지 않은 오류가 남아 있음. `has_errors`에는 들어가지 않음 |
 | `ranking_unscored` | 점수가 없는 후보를 순위에서 제외함 |
 | `reference_kept` | 정책이 있거나, 과거의 기록이거나, 자기 자신을 가리키게 되어 참조를 그대로 둠 |
 | `scope_coverage` | 아무 파일과도 맞지 않는 glob, 읽거나 해석하지 못한 파일, 또는 kind 규칙이 없는 문서가 있음 |

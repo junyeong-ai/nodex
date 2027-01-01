@@ -54,8 +54,9 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 ## Editing
 
 - By hand: `nodex check --content <path>=- < new.md`, and save only on exit 0 with
-  `in_scope: true`. It reports what the proposal introduces, never what was already
-  wrong. Read `violations` too: a new broken link is only a warning by default.
+  `in_scope: true`. The verdict and `violations` are for what the proposal introduces; what
+  the document carried already is in `standing` alone. Read `violations` too: a new broken
+  link is only a warning by default.
 - A draft without `kind:` is judged as the kind its path infers, and the rules of the kind
   you meant stay silent. `nodex classify <path>` shows the inference.
 - `scaffold`, `rename`, `retarget`: run `--dry-run` first and read `warnings`.
@@ -77,8 +78,8 @@ documents alone: code that names the old one is yours to read and repoint.
 - Exit 0 from `check` is not "valid" until you have read `warnings`, `skipped_rules`, and
   the `rule_coverage` rows with `subjects: 0` or `unjudged` above 0.
   Where `baseline.changed` is 0, a lock compared each record with itself.
-- `check --since` covers only what the range touched and does not mention standing errors.
-  Gate with `check`; `query issues` exits 0 whatever it lists.
+- `check --since` covers only what the range touched, and exits 0 beside older errors. Gate
+  with `check`; `query issues` exits 0 whatever it lists.
 - `NOT_FOUND` also covers a document out of scope, which `nodex classify <path>` tells.
 - `query search` matches id, title and tags; body text is `query nodes --body-contains`.
 - An empty `query similar` means no shared title word, tag or neighbour, not "no duplicate".
@@ -88,8 +89,6 @@ documents alone: code that names the old one is yours to read and repoint.
   and the path. `query dependents` lists each linking document once and no citation.
 - A lineage can fork: the current documents in `query chain` are those with a non-terminal
   `status`, not the last one.
-- `diff` and `impact` read both refs under the later `nodex.toml`, so a config change shows
-  as nothing.
 
 ## CI
 

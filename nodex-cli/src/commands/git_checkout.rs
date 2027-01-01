@@ -81,7 +81,15 @@ pub fn diff_against_ref(
     current: Current<'_>,
     steps: Steps<'_>,
 ) -> Result<Prior> {
-    prior(repository, git_ref, at, config, current, steps)
+    prior(
+        repository,
+        git_ref,
+        at,
+        config,
+        current,
+        steps,
+        ReadFor::Change,
+    )
 }
 
 /// The baseline at `at`, the commit read for `git_ref`, and the history
@@ -94,6 +102,7 @@ fn prior(
     config: &nodex_core::Config,
     current: Current<'_>,
     steps: Steps<'_>,
+    read_for: ReadFor,
 ) -> Result<Prior> {
     let since = match steps {
         Steps::None | Steps::Uncommitted => None,
@@ -106,6 +115,7 @@ fn prior(
         config,
         steps,
         Judged::Graph(current.graph),
+        read_for,
     )? {
         BaselineSnapshot::Absent { warning } => (
             BaselineResolution::Inert { warning },
@@ -182,6 +192,18 @@ pub enum Steps<'a> {
     Range(&'a str),
 }
 
+/// What a ref is graphed to answer for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadFor {
+    /// The rules that judge a record against its past, each of which reads
+    /// the record alone.
+    Locks,
+    /// A report of what changed since. It answers for who points at a
+    /// document too, so what cites one is read, and it leaves out what a
+    /// changed `nodex.toml` finds elsewhere, which is said.
+    Change,
+}
+
 /// The project a baseline is read against, which decides what an id several
 /// of the baseline's documents claim stands for ([`RefRead::PriorOf`]).
 #[derive(Clone, Copy)]
@@ -217,6 +239,7 @@ pub fn baseline_graph(
     config: &nodex_core::Config,
     steps: Steps<'_>,
     judged: Judged<'_>,
+    read_for: ReadFor,
 ) -> Result<BaselineSnapshot> {
     let git_ref = &at.name;
     let tree = match at.recorded(repository)? {
@@ -232,7 +255,7 @@ pub fn baseline_graph(
     };
     let checkout = Checkout::acquire(repository)?;
     let working_tree;
-    let before_result = match judged {
+    let mut before_result = match judged {
         Judged::Graph(graph) => checkout.graph(&tree, config, RefRead::PriorOf(graph))?,
         Judged::WorkingTree => match checkout.graph(&tree, config, RefRead::Prior) {
             Err(e)
@@ -247,6 +270,25 @@ pub fn baseline_graph(
             read => read?,
         },
     };
+    let held = repository.locate(checkout.dir());
+    let mut reconfigured = None;
+    if read_for == ReadFor::Change {
+        // What the citing files of the ref's day leave unsaid is no gap in an
+        // answer about today's.
+        let warnings = before_result.warnings.clone();
+        before_result = before_result.with_citations(&held, checkout.dir(), config)?;
+        before_result.warnings = warnings;
+        if nodex_core::Config::declared(&held) != nodex_core::Config::declared(files) {
+            reconfigured = Some(Warning::new(
+                WarningCode::ConfigChanged,
+                format!(
+                    "{} is not what it was at {git_ref}, and what it finds now in documents the \
+                     change did not touch is left out; `nodex check` lists it",
+                    nodex_core::CONFIG_FILE
+                ),
+            ));
+        }
+    }
     // An entry the walk classified by type and could place in neither class —
     // a socket, a symlink resolving to nothing, a boundary it declined to
     // cross — may never have been a document at all, and an advisory about it
@@ -350,11 +392,12 @@ pub fn baseline_graph(
                 ),
             )
         }))
+        .chain(reconfigured)
         .collect();
     let documents = PriorDocuments::read(
         config,
         &before_result.graph,
-        ProjectFiles::working_tree(&repository.locate(checkout.dir())),
+        ProjectFiles::working_tree(&held),
     )?;
     let ancestry = match config.judges_steps() && !matches!(steps, Steps::None) {
         true => {
@@ -959,6 +1002,7 @@ pub fn write_baseline(root: &Path, config: &nodex_core::Config) -> Result<Baseli
                     config,
                     Steps::Uncommitted,
                     Judged::WorkingTree,
+                    ReadFor::Locks,
                 )
             }) {
                 Ok(BaselineSnapshot::Graphed(baseline)) => Ok(*baseline),
@@ -1023,6 +1067,7 @@ pub fn baseline_diff(
             config,
             current,
             steps,
+            ReadFor::Locks,
         ),
         None => {
             let ancestry = match steps {
@@ -1596,6 +1641,7 @@ impl Sides {
         let before_tree = before.required_tree(repository)?;
         let after_root = checkout.hold(&after.required_tree(repository)?)?;
         let config = nodex_core::Config::load_recorded(&after_root, after.name())?;
+        let declared = nodex_core::Config::declared(&after_root);
         let after_build = checkout.graph_held(&config, RefRead::Project)?;
         let before_build =
             checkout.graph(&before_tree, &config, RefRead::PriorOf(&after_build.graph))?;
@@ -1608,6 +1654,19 @@ impl Sides {
             .collect();
         warnings.extend(ref_omissions(before.name(), &before_build, &after_build));
         warnings.extend(ref_omissions(after.name(), &after_build, &before_build));
+        if nodex_core::Config::declared(&after_root) != declared {
+            warnings.push(Warning::new(
+                WarningCode::ConfigChanged,
+                format!(
+                    "{} is not the same at {} and {}; both were read under the one at {}, so \
+                     what its own change did is not in this answer",
+                    nodex_core::CONFIG_FILE,
+                    before.name(),
+                    after.name(),
+                    after.name()
+                ),
+            ));
+        }
         Ok(Self {
             config,
             before: before_build,

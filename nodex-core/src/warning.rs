@@ -162,6 +162,13 @@ pub enum WarningCode {
     /// stands took its place, or named several such commits, or the later ref
     /// holds nothing the earlier one does not.
     ChangeStart,
+    /// Errors stand in the project that a `--since` report does not answer
+    /// for, and that `has_errors` and the exit code therefore leave out.
+    OutsideRange,
+    /// `nodex.toml` differs between the two commits compared. Both are read
+    /// under the later one, so what the config's own change did shows in
+    /// neither.
+    ConfigChanged,
 }
 
 impl WarningCode {
@@ -186,6 +193,8 @@ impl WarningCode {
         Self::HistoryRebound,
         Self::FileReplaced,
         Self::ChangeStart,
+        Self::OutsideRange,
+        Self::ConfigChanged,
     ];
 }
 
@@ -263,7 +272,9 @@ mod tests {
                 | WarningCode::ThresholdUndeclared
                 | WarningCode::HistoryRebound
                 | WarningCode::FileReplaced
-                | WarningCode::ChangeStart => {}
+                | WarningCode::ChangeStart
+                | WarningCode::OutsideRange
+                | WarningCode::ConfigChanged => {}
             }
         }
         for (i, a) in WarningCode::ALL.iter().enumerate() {
@@ -271,7 +282,7 @@ mod tests {
                 assert_ne!(a, b, "WarningCode::ALL has a duplicate entry");
             }
         }
-        assert_eq!(WarningCode::ALL.len(), 15);
+        assert_eq!(WarningCode::ALL.len(), 17);
     }
 
     #[test]

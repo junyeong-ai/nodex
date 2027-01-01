@@ -316,17 +316,11 @@ pub struct CheckResult {
     /// proposals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposals: Option<Vec<ProposalEntry>>,
-    /// Warning-severity violations the proposed nodes carry in the
-    /// proposed state (`check --content` only) — the absolute view,
-    /// and therefore a superset of `violations`' warning entries on
-    /// the proposal paths: a warning the proposal itself introduces
-    /// appears in both lists. `violations` is the introduced delta
-    /// (what the proposal adds vs the working tree — the gating set),
-    /// so a node's pre-existing housekeeping warnings (`stale_review`,
-    /// `git_drift`) cancel out of it; an advisory consumer surfacing
-    /// "what does this doc carry right now" reads the absolute answer
-    /// here without a second project-wide check. `None` outside
-    /// content mode.
+    /// Every violation the proposed documents carry in the proposed state
+    /// (`check --content` only), those the proposal introduces included.
+    /// `violations` is what the proposal adds to the working tree, which is
+    /// what gates: an error that was there already is here alone, and
+    /// `has_errors` does not count it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub standing: Option<Vec<crate::rules::Violation>>,
 }

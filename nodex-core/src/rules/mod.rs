@@ -1036,6 +1036,8 @@ pub struct CheckReport {
     /// What the rules that judge a record against its past compared it with.
     pub baseline: Option<ComparedWith>,
     pub violations: Vec<Violation>,
+    /// How many errors stand that [`Since::Narrowed`] left out.
+    pub errors_outside: usize,
     pub skipped_rules: Vec<SkippedRule>,
     pub rule_coverage: Vec<RuleCoverage>,
 }
@@ -1179,6 +1181,7 @@ pub(crate) fn run_rules(
     };
 
     let mut violations: Vec<Violation> = Vec::new();
+    let mut errors_outside = 0;
     let mut skipped: Vec<SkippedRule> = Vec::new();
     let mut coverage: Vec<RuleCoverage> = Vec::new();
     for rule in &rules {
@@ -1208,11 +1211,12 @@ pub(crate) fn run_rules(
             // findings a diff answers for is the rule's to say. The reach
             // above is already recorded whole.
             match &narrowing {
-                Some(touched) => violations.extend(
-                    run.violations
-                        .into_iter()
-                        .filter(|v| rule.touched_by(&ctx, touched, v)),
-                ),
+                Some(touched) => {
+                    let (answered, outside): (Vec<_>, Vec<_>) = (run.violations.into_iter())
+                        .partition(|v| rule.touched_by(&ctx, touched, v));
+                    violations.extend(answered);
+                    errors_outside += errors(&outside);
+                }
                 None => violations.extend(run.violations),
             }
         } else {
@@ -1234,9 +1238,17 @@ pub(crate) fn run_rules(
     Ok(CheckReport {
         baseline: since.baseline().and_then(Comparison::compared_with),
         violations,
+        errors_outside,
         skipped_rules: skipped,
         rule_coverage: coverage,
     })
+}
+
+/// How many of `violations` are errors.
+pub fn errors(violations: &[Violation]) -> usize {
+    (violations.iter())
+        .filter(|violation| violation.severity == Severity::Error)
+        .count()
 }
 
 /// What makes two findings *the same finding* rather than the same text —

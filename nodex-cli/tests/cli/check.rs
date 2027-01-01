@@ -2,7 +2,8 @@
 //! individual rules.
 
 use crate::support::{
-    envelope_of, git_runner, init_project, nodex, run_json, scratch, warning_msg, write_doc,
+    envelope_of, git_runner, init_project, nodex, run_envelope, run_json, scratch, warning_msg,
+    write_doc,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -734,70 +735,60 @@ fn schema_require_explicit_reds_an_inferred_status_end_to_end() {
     nodex(root).arg("check").assert().success();
 }
 
+/// One config reads both sides of a comparison, the later one, so a change
+/// that moves the config to a new shape can be judged at all. What the new
+/// config finds in documents the change left alone is not the change's, and
+/// each answer says it leaves that out.
 #[test]
-fn since_gate_survives_a_config_format_migration() {
-    // Single-lens semantics: the working tree's config is the one lens;
-    // a ref supplies content only. The PR that migrates the config
-    // format itself must still pass `check --since` and `diff` — under
-    // per-ref configs it deadlocks, because the base ref's config no
-    // longer parses under the new binary.
+fn a_range_across_a_config_change_is_judged_and_says_what_it_leaves_out() {
     let tmp = scratch();
     let root = tmp.path();
     let git = git_runner(root);
-    git(&["init", "-q"]);
-    git(&["config", "user.email", "test@example.com"]);
-    git(&["config", "user.name", "test"]);
-    git(&["config", "commit.gpgsign", "false"]);
-
-    // The base commit carries a config shape the current binary REJECTS
-    // (a table it does not know).
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [retired]\nkey = true\n\
-         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
-    )
-    .unwrap();
+    let config = "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+                  [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n";
     write_doc(
         root,
-        "docs/a.md",
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n",
+        "nodex.toml",
+        &format!("{config}[retired]\nkey = true\n"),
     );
+    write_doc(root, "docs/a.md", "---\ntitle: A\n---\n# A\n");
+    git(&["init", "-q"]);
     git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "old config shape"]);
+    git(&["commit", "-qm", "a section this binary does not know"]);
+    write_doc(
+        root,
+        "nodex.toml",
+        &format!("{config}[schema]\nrequired = [\"owner\"]\n"),
+    );
 
-    // The migration: working tree moves to the current shape.
-    fs::write(
-        root.join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
-    )
-    .unwrap();
-    nodex(root).arg("build").assert().success();
-
-    // check --since the base ref: must run (content under today's lens),
-    // not die parsing the base ref's config.
-    let data = run_json(nodex(root).args(["check", "--since", "HEAD"]));
-    assert_eq!(data.pointer("/total").and_then(Value::as_u64), Some(0));
-
-    // The migration committed: diff/impact across the boundary work too.
+    let codes = |args: &[&str]| -> Vec<String> {
+        let env = run_envelope(nodex(root).args(args));
+        assert_eq!(env["data"]["total"].as_u64().unwrap_or(0), 0, "{env}");
+        (env["warnings"].as_array().into_iter().flatten())
+            .map(|warning| warning["code"].as_str().unwrap().to_string())
+            .collect()
+    };
+    for args in [
+        &["check", "--since", "HEAD"][..],
+        &["check", "--since", "HEAD", "--introduced"],
+    ] {
+        assert_eq!(codes(args), ["config_changed", "outside_range"], "{args:?}");
+    }
     git(&["add", "-A"]);
-    git(&["commit", "-q", "-m", "migrate config shape"]);
-    nodex(root)
-        .args(["diff", "HEAD~1", "HEAD"])
-        .assert()
-        .success();
-    nodex(root)
-        .args(["impact", "HEAD~1", "HEAD"])
-        .assert()
-        .success();
+    git(&["commit", "-qm", "the new shape"]);
+    for args in [
+        &["diff", "HEAD~1", "HEAD"][..],
+        &["impact", "HEAD~1", "HEAD"],
+    ] {
+        assert_eq!(codes(args), ["config_changed"], "{args:?}");
+    }
 }
 
 /// `--since` reports the orphan a diff made and not the ones it did not
-/// touch. Orphanhood is decided by other documents' edges, so the edit
-/// that strands `leaf` is on `hub`; the diff answers for both — the
-/// record that moved and the document its removed edge pointed at — and
-/// for neither of the standing orphans the pull request never reached.
+/// touch. Orphanhood is decided by what names a document, so the edit
+/// that strands `leaf` is on `hub` and the one that strands `cited` is in
+/// code; the diff answers for the record that moved and for both, and not for
+/// the standing orphan the pull request never reached.
 #[test]
 fn since_reports_the_orphan_a_diff_made_and_not_the_standing_ones() {
     let tmp = scratch();
@@ -809,9 +800,12 @@ fn since_reports_the_orphan_a_diff_made_and_not_the_standing_ones() {
     fs::write(
         root.join("nodex.toml"),
         "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [citations]\ninclude = [\"src/**\"]\n\
          [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n",
     )
     .unwrap();
+    write_doc(root, "docs/cited.md", "# Cited\n");
+    write_doc(root, "src/main.rs", "// see docs/cited.md\n");
     write_doc(
         root,
         "docs/hub.md",
@@ -835,7 +829,7 @@ fn since_reports_the_orphan_a_diff_made_and_not_the_standing_ones() {
         "docs/hub.md",
         "---\nid: generic-hub\ntitle: Hub\nkind: generic\nstatus: active\n---\nno link\n",
     );
-    nodex(root).arg("build").assert().success();
+    write_doc(root, "src/main.rs", "// see nothing\n");
 
     let orphans = |data: &Value| -> Vec<String> {
         data["violations"]
@@ -849,14 +843,19 @@ fn since_reports_the_orphan_a_diff_made_and_not_the_standing_ones() {
     let whole = run_json(nodex(root).arg("check"));
     assert_eq!(
         orphans(&whole),
-        ["generic-hub", "generic-leaf", "generic-standing"],
+        [
+            "generic-cited",
+            "generic-hub",
+            "generic-leaf",
+            "generic-standing"
+        ],
         "the whole project: every orphan, {whole}"
     );
     let since = run_json(nodex(root).args(["check", "--since", "HEAD"]));
     assert_eq!(
         orphans(&since),
-        ["generic-hub", "generic-leaf"],
-        "the diff's: the record that moved and the document it stranded, {since}"
+        ["generic-cited", "generic-hub", "generic-leaf"],
+        "the diff's: the record that moved and the documents it stranded, {since}"
     );
     let coverage = |data: &Value| {
         data["rule_coverage"]
@@ -1282,54 +1281,6 @@ fn gate_suppression_counts_what_the_envelope_stops_carrying() {
     assert!(
         suppression.contains("hid 1 violation"),
         "exactly the one finding nothing else carries: {env}"
-    );
-
-    // The other direction, where value membership and path membership come
-    // apart: an Error hidden by `--severity warning` sits on a path `standing`
-    // also names, and `standing` carries no Errors. Asked only of
-    // `--severity error`, the two predicates agree and a path-keyed lookup
-    // would go on passing while silencing this.
-    write_doc(
-        root,
-        "docs/0007.md",
-        "---\nid: d-7\ntitle: Seven\nkind: generic\nstatus: active\nreviewed: 2001-01-01\n---\n# 7\n",
-    );
-    nodex(root).arg("build").assert().success();
-    let out = nodex(root)
-        .args([
-            "check",
-            "--content",
-            "docs/0007.md=-",
-            "--severity",
-            "warning",
-        ])
-        .write_stdin("---\nid: d-7\ntitle: Seven\nkind: bogus\nstatus: active\nreviewed: 2001-01-01\n---\n# 7\n")
-        .output()
-        .expect("command ran");
-    let env: Value =
-        serde_json::from_str(String::from_utf8_lossy(&out.stdout).trim()).expect("JSON");
-    assert_eq!(
-        env.pointer("/data/standing")
-            .and_then(Value::as_array)
-            .map(|a| a
-                .iter()
-                .filter_map(|v| v.get("path").and_then(Value::as_str))
-                .any(|p| p == "docs/0007.md")),
-        Some(true),
-        "standing names the same path the hidden Error sits on: {env}"
-    );
-    let suppression = env
-        .get("warnings")
-        .and_then(Value::as_array)
-        .and_then(|a| {
-            a.iter()
-                .find(|w| w.get("code").and_then(Value::as_str) == Some("gate_suppression"))
-        })
-        .and_then(warning_msg)
-        .unwrap_or_default();
-    assert!(
-        suppression.contains("hid 1 violation"),
-        "an Error is not in standing however the path matches: {env}"
     );
 }
 
