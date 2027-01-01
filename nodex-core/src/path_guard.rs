@@ -151,7 +151,8 @@ pub fn normalize_doc_path(root: &Path, input: &str) -> Result<String> {
         return Err(Error::InvalidArgument(format!(
             "path {normalized:?} is spelled differently from the filesystem's own \
              {spelling:?} — this filesystem folds letter case, and nodex addresses a document \
-             by the spelling the scan reads from disk; use {spelling:?}"
+             by the spelling the scan reads from disk; use {spelling:?}. To change the letter \
+             case itself, `git mv` the file and repoint what `nodex check` then reports"
         )));
     }
     Ok(normalized)
