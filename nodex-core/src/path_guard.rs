@@ -47,6 +47,11 @@ pub fn forward_str(s: &str) -> String {
     s.replace('\\', "/")
 }
 
+/// The composed (NFC) spelling of `text`, where it is not written in it.
+pub(crate) fn composed(text: &str) -> Option<String> {
+    (!is_nfc(text)).then(|| text.nfc().collect())
+}
+
 /// The name the project knows the entry `name` of `dir` by: its composed (NFC)
 /// spelling, which git records and keyboards type, wherever that spelling opens
 /// the same entry. macOS lists a name as the program that created it spelled it,
@@ -54,11 +59,7 @@ pub fn forward_str(s: &str) -> String {
 /// apart holds two names, and each stays itself. A name nothing is filed under
 /// yet is composed.
 pub(crate) fn entry_name(dir: &Path, name: OsString) -> OsString {
-    let Some(composed) = name
-        .to_str()
-        .filter(|name| !is_nfc(name))
-        .map(|name| OsString::from(name.nfc().collect::<String>()))
-    else {
+    let Some(composed) = name.to_str().and_then(composed).map(OsString::from) else {
         return name;
     };
     let location = |name: &OsStr| std::fs::canonicalize(dir.join(name)).ok();

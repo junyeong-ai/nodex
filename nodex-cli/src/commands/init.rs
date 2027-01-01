@@ -197,7 +197,7 @@ orphan_grace_days = 0
 # put a narrow row before a broad one; `rules.severity.unresolved_reference`
 # holds for what no row matches. Declaring a row drops the default one, shown
 # last. A row needs `name`, `cause` and `severity`; the rest narrow it.
-#   cause            missing, id_not_found, target_unparsed,
+#   cause            missing, id_not_found, target_unparsed, decomposed,
 #                    excluded_from_scope, escapes_source, absolute
 #   severity         "error" fails `check`, "warning" is listed by it, and "info"
 #                    only by `query issues --info`

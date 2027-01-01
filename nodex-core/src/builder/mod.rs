@@ -968,6 +968,15 @@ fn cite(
     Ok(graph.with_citations(read.citations))
 }
 
+/// Why `glob` can select nothing a reader of it would see: it is written in
+/// decomposed Unicode, and the names it is asked of are composed.
+fn decomposed(glob: &str) -> &'static str {
+    match crate::path_guard::composed(glob) {
+        Some(_) => " (written in decomposed Unicode, NFD; file names are read composed, NFC)",
+        None => "",
+    }
+}
+
 /// What an author does about a declaration that selected nothing.
 const IDLE: &str =
     "; correct it, or mark it `may_be_empty = true` if nothing is there yet or not always";
@@ -995,8 +1004,9 @@ fn idle_includes(
         })
         .map(|(index, pattern)| {
             format!(
-                "{section}.include pattern {:?} matched no files{}",
+                "{section}.include pattern {:?}{} matched no files{}",
                 pattern.glob,
+                decomposed(&pattern.glob),
                 hint(index)
             )
         })
@@ -1052,10 +1062,11 @@ fn idle_excludes(
         .filter(|(index, pattern)| !pattern.may_be_empty && !applied.contains(index))
         .map(|(_, pattern)| {
             format!(
-                "{section}.exclude pattern {:?} excluded nothing the include patterns select; \
+                "{section}.exclude pattern {:?}{} excluded nothing the include patterns select; \
                  remove it, or mark it `may_be_empty = true` if what it guards is not always \
                  there (generated, git-ignored or still to come)",
-                pattern.glob
+                pattern.glob,
+                decomposed(&pattern.glob)
             )
         })
         .collect()
@@ -1100,8 +1111,10 @@ fn scope_coverage_warnings(
         let m = matcher(&rule.glob);
         if !rule.may_be_empty && !rels.iter().any(|r| m.is_match(r)) {
             out.push(format!(
-                "identity.kind_rules glob {:?} (kind {:?}) matched no files{IDLE}",
-                rule.glob, rule.kind
+                "identity.kind_rules glob {:?}{} (kind {:?}) matched no files{IDLE}",
+                rule.glob,
+                decomposed(&rule.glob),
+                rule.kind
             ));
         }
     }
@@ -1110,8 +1123,9 @@ fn scope_coverage_warnings(
         let m = matcher(&rule.glob);
         if !rule.may_be_empty && !rels.iter().any(|r| m.is_match(r)) {
             out.push(format!(
-                "rules.naming glob {:?} matched no files{IDLE}",
-                rule.glob
+                "rules.naming glob {:?}{} matched no files{IDLE}",
+                rule.glob,
+                decomposed(&rule.glob)
             ));
         }
     }
@@ -1123,7 +1137,7 @@ fn scope_coverage_warnings(
     let describe = |index: usize| {
         let rule = &id_rules[index];
         let scope = match &rule.glob {
-            Some(glob) => format!("glob {glob:?}"),
+            Some(glob) => format!("glob {glob:?}{}", decomposed(glob)),
             None => "any path".to_string(),
         };
         format!("identity.id_rules[{index}] (kind {:?}, {scope})", rule.kind)

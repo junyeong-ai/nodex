@@ -405,7 +405,11 @@ fn a_document_filed_under_a_decomposed_name_is_known_by_the_composed_one() {
     )
     .unwrap();
     write_doc(root, &format!("docs/{decomposed}.md"), "# Policy\n");
-    write_doc(root, "docs/guide.md", &format!("[policy]({composed}.md)\n"));
+    write_doc(
+        root,
+        "docs/guide.md",
+        &format!("[policy]({composed}.md) [here only]({decomposed}.md)\n"),
+    );
     git(&["add", "-A"]);
     git(&["commit", "-qm", "init"]);
 
@@ -418,6 +422,8 @@ fn a_document_filed_under_a_decomposed_name_is_known_by_the_composed_one() {
     }
     let backlinks = run_json(nodex(root).args(["query", "backlinks", composed]));
     assert_eq!(backlinks["total"], 1, "{backlinks}");
+    let issues = run_json(nodex(root).args(["query", "issues"]));
+    assert_eq!(issues["unresolved_edges"][0]["cause"], "decomposed");
 
     write_doc(root, &format!("docs/{decomposed}.md"), "# Policy, edited\n");
     let output = nodex(root).arg("check").output().unwrap();

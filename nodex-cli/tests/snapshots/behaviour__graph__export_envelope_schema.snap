@@ -644,6 +644,11 @@ exit: 0
                 "type": "string"
               },
               {
+                "const": "decomposed",
+                "description": "A reference written in decomposed Unicode (NFD) to a document whose\nname the project holds composed (NFC), as git and every other reader\nof the repository do. macOS alone opens it.",
+                "type": "string"
+              },
+              {
                 "const": "excluded_from_scope",
                 "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
                 "type": "string"
@@ -1897,6 +1902,11 @@ exit: 0
               {
                 "const": "target_unparsed",
                 "description": "A reference whose file is in scope but failed to parse and so has\nno node — the path is recorded in\n[`crate::model::Graph::parse_failures`]. The reference is not\nexcluded-by-design and not missing: fixing the target document\nresolves it.",
+                "type": "string"
+              },
+              {
+                "const": "decomposed",
+                "description": "A reference written in decomposed Unicode (NFD) to a document whose\nname the project holds composed (NFC), as git and every other reader\nof the repository do. macOS alone opens it.",
                 "type": "string"
               },
               {
@@ -3485,6 +3495,11 @@ exit: 0
                 "type": "string"
               },
               {
+                "const": "decomposed",
+                "description": "A reference written in decomposed Unicode (NFD) to a document whose\nname the project holds composed (NFC), as git and every other reader\nof the repository do. macOS alone opens it.",
+                "type": "string"
+              },
+              {
                 "const": "excluded_from_scope",
                 "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
                 "type": "string"
@@ -4770,6 +4785,11 @@ exit: 0
                 "type": "string"
               },
               {
+                "const": "decomposed",
+                "description": "A reference written in decomposed Unicode (NFD) to a document whose\nname the project holds composed (NFC), as git and every other reader\nof the repository do. macOS alone opens it.",
+                "type": "string"
+              },
+              {
                 "const": "excluded_from_scope",
                 "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
                 "type": "string"
@@ -5142,6 +5162,11 @@ exit: 0
               {
                 "const": "target_unparsed",
                 "description": "A reference whose file is in scope but failed to parse and so has\nno node — the path is recorded in\n[`crate::model::Graph::parse_failures`]. The reference is not\nexcluded-by-design and not missing: fixing the target document\nresolves it.",
+                "type": "string"
+              },
+              {
+                "const": "decomposed",
+                "description": "A reference written in decomposed Unicode (NFD) to a document whose\nname the project holds composed (NFC), as git and every other reader\nof the repository do. macOS alone opens it.",
                 "type": "string"
               },
               {
@@ -5612,6 +5637,11 @@ exit: 0
               {
                 "const": "target_unparsed",
                 "description": "A reference whose file is in scope but failed to parse and so has\nno node — the path is recorded in\n[`crate::model::Graph::parse_failures`]. The reference is not\nexcluded-by-design and not missing: fixing the target document\nresolves it.",
+                "type": "string"
+              },
+              {
+                "const": "decomposed",
+                "description": "A reference written in decomposed Unicode (NFD) to a document whose\nname the project holds composed (NFC), as git and every other reader\nof the repository do. macOS alone opens it.",
                 "type": "string"
               },
               {
@@ -7112,6 +7142,11 @@ exit: 0
               {
                 "const": "target_unparsed",
                 "description": "A reference whose file is in scope but failed to parse and so has\nno node — the path is recorded in\n[`crate::model::Graph::parse_failures`]. The reference is not\nexcluded-by-design and not missing: fixing the target document\nresolves it.",
+                "type": "string"
+              },
+              {
+                "const": "decomposed",
+                "description": "A reference written in decomposed Unicode (NFD) to a document whose\nname the project holds composed (NFC), as git and every other reader\nof the repository do. macOS alone opens it.",
                 "type": "string"
               },
               {

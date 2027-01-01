@@ -91,14 +91,17 @@ pub fn resolve_edges(
     raw_edges
         .into_iter()
         .map(|raw| {
-            let target = match resolve_target(
-                raw.syntax,
-                &raw.target_path,
-                &raw.relation,
-                source_dir,
-                bindings,
-                extensions,
-            ) {
+            let resolve = |target: &str| {
+                resolve_target(
+                    raw.syntax,
+                    target,
+                    &raw.relation,
+                    source_dir,
+                    bindings,
+                    extensions,
+                )
+            };
+            let target = match resolve(&raw.target_path) {
                 // A document the build read and could not graph is named by
                 // the reference all the same. Recorded on the edge, so the
                 // edge says what it reached, and a diff tells a reference
@@ -118,6 +121,14 @@ pub fn resolve_edges(
                 .any(|path| bindings.unparsed.contains(path)) =>
                 {
                     ResolvedTarget::unresolved(&unbound, UnresolvedCause::TargetUnparsed)
+                }
+                ResolvedTarget::Unresolved {
+                    raw: unbound,
+                    cause: UnresolvedCause::Missing,
+                } if crate::path_guard::composed(&raw.target_path)
+                    .is_some_and(|composed| resolve(&composed).id().is_some()) =>
+                {
+                    ResolvedTarget::unresolved(&unbound, UnresolvedCause::Decomposed)
                 }
                 target => target,
             };

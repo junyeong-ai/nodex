@@ -56,6 +56,10 @@ pub enum UnresolvedCause {
     /// excluded-by-design and not missing: fixing the target document
     /// resolves it.
     TargetUnparsed,
+    /// A reference written in decomposed Unicode (NFD) to a document whose
+    /// name the project holds composed (NFC), as git and every other reader
+    /// of the repository do. macOS alone opens it.
+    Decomposed,
     /// A reference whose file exists on disk but isn't in the graph's
     /// scan scope.
     ExcludedFromScope,
@@ -82,9 +86,11 @@ impl UnresolvedCause {
     /// adding a cause forces this decision at compile time.
     pub fn names_a_target(&self) -> bool {
         match self {
-            Self::IdNotFound | Self::Missing | Self::TargetUnparsed | Self::ExcludedFromScope => {
-                true
-            }
+            Self::IdNotFound
+            | Self::Missing
+            | Self::TargetUnparsed
+            | Self::Decomposed
+            | Self::ExcludedFromScope => true,
             Self::EscapesSource | Self::Absolute => false,
         }
     }
@@ -99,6 +105,7 @@ impl UnresolvedCause {
         match self {
             Self::IdNotFound | Self::Missing => true,
             Self::TargetUnparsed
+            | Self::Decomposed
             | Self::ExcludedFromScope
             | Self::EscapesSource
             | Self::Absolute => false,
@@ -134,6 +141,10 @@ impl std::fmt::Display for UnresolvedCause {
             Self::IdNotFound => "node id not found in graph",
             Self::Missing => "nothing in scope resolves this target",
             Self::TargetUnparsed => "target is in scope but failed to parse",
+            Self::Decomposed => {
+                "written in decomposed Unicode (NFD) where the file's name is composed (NFC); \
+                 it looks the same and only macOS opens it, so write it composed"
+            }
             Self::ExcludedFromScope => "target exists on disk but is excluded from scope",
             Self::EscapesSource => "path escapes source scope",
             Self::Absolute => "only a Markdown link may open with `/` for the project root",
@@ -577,6 +588,7 @@ mod tests {
             UnresolvedCause::IdNotFound,
             UnresolvedCause::Missing,
             UnresolvedCause::TargetUnparsed,
+            UnresolvedCause::Decomposed,
             UnresolvedCause::ExcludedFromScope,
         ] {
             assert!(cause.names_a_target(), "{cause:?}");
