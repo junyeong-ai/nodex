@@ -136,14 +136,16 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
     // `--since` was narrowed inside the pass (`Since::Narrowed`), rule by
     // rule, because which of its findings a diff answers for is each rule's
     // to say.
-    let judged = nodex_core::rules::errors(&check_report.violations);
+    let judged = check_report.violations.len();
+    let judged_errors = nodex_core::rules::errors(&check_report.violations);
     let violations_filtered: Vec<_> = if let Some(before) = &target.baseline_violations {
         nodex_core::rules::introduced_violations(check_report.violations, before)
     } else {
         check_report.violations
     };
-    let errors_outside =
-        check_report.errors_outside + judged - nodex_core::rules::errors(&violations_filtered);
+    let outside = check_report.outside.len() + judged - violations_filtered.len();
+    let errors_outside = nodex_core::rules::errors(&check_report.outside) + judged_errors
+        - nodex_core::rules::errors(&violations_filtered);
 
     // Every verdict this command publishes is drawn from the set the rules
     // judged, before `--severity` narrows what is displayed. A filter is
@@ -213,6 +215,9 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
 
     let mut warnings = target.warnings;
     warnings.extend(target.history.warnings());
+    // It says what a changed config finds is left out, which takes something
+    // left out.
+    warnings.retain(|w| outside > 0 || w.code != nodex_core::WarningCode::ConfigChanged);
     if let (Some(since), true) = (&args.since, errors_outside > 0) {
         warnings.push(nodex_core::Warning::new(
             nodex_core::WarningCode::OutsideRange,

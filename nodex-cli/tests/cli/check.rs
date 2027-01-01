@@ -751,15 +751,14 @@ fn a_range_across_a_config_change_is_judged_and_says_what_it_leaves_out() {
         "nodex.toml",
         &format!("{config}[retired]\nkey = true\n"),
     );
-    write_doc(root, "docs/a.md", "---\ntitle: A\n---\n# A\n");
+    write_doc(
+        root,
+        "docs/a.md",
+        "---\ntitle: A\norphan_ok: true\n---\n# A\n",
+    );
     git(&["init", "-q"]);
     git(&["add", "-A"]);
     git(&["commit", "-qm", "a section this binary does not know"]);
-    write_doc(
-        root,
-        "nodex.toml",
-        &format!("{config}[schema]\nrequired = [\"owner\"]\n"),
-    );
 
     let codes = |args: &[&str]| -> Vec<String> {
         let env = run_envelope(nodex(root).args(args));
@@ -768,6 +767,16 @@ fn a_range_across_a_config_change_is_judged_and_says_what_it_leaves_out() {
             .map(|warning| warning["code"].as_str().unwrap().to_string())
             .collect()
     };
+    write_doc(root, "nodex.toml", config);
+    assert!(
+        codes(&["check", "--since", "HEAD"]).is_empty(),
+        "nothing is left out"
+    );
+    write_doc(
+        root,
+        "nodex.toml",
+        &format!("{config}[schema]\nrequired = [\"owner\"]\n"),
+    );
     for args in [
         &["check", "--since", "HEAD"][..],
         &["check", "--since", "HEAD", "--introduced"],
