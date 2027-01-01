@@ -48,7 +48,7 @@ use crate::parser::body::trim_span;
 /// `rewriting` says which document of the move this content is, which is
 /// where it stood when its text was written and where it stands after.
 /// `old_path` / `new_path` are the project-root-relative paths of the
-/// file the move carries.
+/// file the move carries, and `files` the project as it stands before it.
 ///
 /// Markdown links, `[[wikilinks]]` (when enabled), and
 /// `[[parser.link_patterns]]` custom references are all handled. The
@@ -63,6 +63,7 @@ use crate::parser::body::trim_span;
 pub fn rewrite_for_move(
     content: &str,
     rewriting: Rewriting<'_>,
+    files: ProjectFiles<'_>,
     old_path: &Path,
     new_path: &Path,
     worlds: Worlds<'_>,
@@ -78,15 +79,12 @@ pub fn rewrite_for_move(
     let (from_dir, to_dir) = match rewriting {
         Rewriting::Referrer(dir) => (dir.to_path_buf(), dir.to_path_buf()),
         Rewriting::KeepingReferrer { source, .. } => (parent(&source.path), parent(&source.path)),
-        Rewriting::Moved(_) => (parent(old_path), parent(new_path)),
+        Rewriting::Moved => (parent(old_path), parent(new_path)),
     };
     let probe = FileProbe::default();
     let moving = Moving {
         rewriting,
-        files: match rewriting {
-            Rewriting::Moved(files) => Some(files.with_probe(&probe)),
-            _ => None,
-        },
+        files: files.with_probe(&probe),
         from_dir: from_dir.as_path(),
         to_dir: to_dir.as_path(),
         old_norm: &old_norm,
@@ -181,6 +179,9 @@ fn move_covers(
     if written == values {
         return Ok(rewritten);
     }
+    rewritten.respelled.extend(
+        (values.iter().cloned().zip(written.iter().cloned())).filter(|(said, says)| said != says),
+    );
     let mut editor = crate::parser::editor::FrontmatterEditor::of_block(yaml)?;
     let items: Vec<(&str, Option<&str>)> = (values.iter().zip(&written))
         .map(|(held, written)| (held.as_str(), Some(written.as_str())))
@@ -195,10 +196,7 @@ fn move_covers(
 /// carries a file between, and what the project offers on either side.
 struct Moving<'a> {
     rewriting: Rewriting<'a>,
-    /// The project's files, where the document is the one that moves. A move
-    /// takes no other file, so what a referrer names beside documents changes
-    /// only where it names the one moved.
-    files: Option<ProjectFiles<'a>>,
+    files: ProjectFiles<'a>,
     from_dir: &'a Path,
     to_dir: &'a Path,
     old_norm: &'a str,
@@ -239,7 +237,8 @@ struct Named {
 
 impl Moving<'_> {
     /// What `target` names on one side of the move. Both sides state the moved
-    /// file by where it ends up, so one answer names one thing.
+    /// file by where it ends up, and one the move takes into the graph as the
+    /// document it is there, so one answer names one thing.
     fn named(
         &self,
         side: Side,
@@ -254,9 +253,13 @@ impl Moving<'_> {
             Side::Before => (self.from_dir, self.worlds.before),
             Side::After => (self.to_dir, self.worlds.after),
         };
-        let stands = |path: String| match side {
-            Side::Before if path == self.old_norm => self.new_norm.to_string(),
-            _ => path,
+        let (arrives, leaves) = match side {
+            Side::Before => (self.old_norm, self.new_norm),
+            Side::After => (self.new_norm, self.old_norm),
+        };
+        let stands = |path: String| match path == arrives {
+            true => self.new_norm.to_string(),
+            false => path,
         };
         if let PathBinding::Bound(bound) =
             path_binding(syntax, &target, dir, bindings, extensions, document_ref)
@@ -276,21 +279,25 @@ impl Moving<'_> {
                 by_path: None,
             });
         }
-        let holds = |path: &str, admit_dirs| {
-            let (arrives, leaves) = match side {
-                Side::Before => (self.old_norm, self.new_norm),
-                Side::After => (self.new_norm, self.old_norm),
-            };
-            path == arrives
-                || path != leaves
-                    && self
-                        .files
-                        .is_some_and(|files| files.holds(Path::new(path), admit_dirs))
+        let read = |holds: &dyn Fn(&str, bool) -> bool| {
+            file_binding(syntax, &target, relation, dir, extensions, holds)
         };
-        let (path, frame) = file_binding(syntax, &target, relation, dir, extensions, &holds)?;
+        // A move takes no other file, so what a document it leaves in place
+        // names beside documents changes only where it can name this one, and
+        // only there is the disk asked what else it names.
+        if !matches!(self.rewriting, Rewriting::Moved) {
+            read(&|path, _| path == arrives)?;
+        }
+        let (path, frame) = read(&|path, admit_dirs| {
+            path == arrives || path != leaves && self.files.holds(Path::new(path), admit_dirs)
+        })?;
+        let arrived = (path == arrives).then(|| self.worlds.after.id_at(self.new_norm));
         let path = stands(path);
         Some(Named {
-            referent: Referent::File(path.clone()),
+            referent: match arrived.flatten() {
+                Some(id) => Referent::Document(id.to_string()),
+                None => Referent::File(path.clone()),
+            },
             by_path: Some((path, frame)),
         })
     }
@@ -327,8 +334,8 @@ pub enum Rewriting<'a> {
         source: &'a crate::model::Node,
         kept: &'a crate::query::issues::KeptReferences<'a>,
     },
-    /// The file the move carries, in the project as it stands.
-    Moved(ProjectFiles<'a>),
+    /// The file the move carries.
+    Moved,
 }
 
 /// What a rewrite did to one document.
@@ -357,6 +364,8 @@ pub struct Rewritten {
     /// References to the moved document left as they are written, because the
     /// project keeps them so.
     pub kept: Vec<String>,
+    /// Each reference written otherwise: what it said, and what it says now.
+    pub respelled: Vec<(String, String)>,
 }
 
 /// A reference the move left spelled as it was, which names something else
@@ -1264,7 +1273,7 @@ fn apply_proposals(
     // costs an extraction per candidate; asking the pass costs one, and
     // a document that mints nothing — nearly every document — pays that.
     let mut strict = false;
-    let (content_out, standing) = loop {
+    let (content_out, standing, respelled) = loop {
         let mut spellings: Vec<Option<String>> = vec![None; proposals.len()];
         let mut subsumed = vec![false; proposals.len()];
         let mut consumed = 0usize;
@@ -1341,13 +1350,23 @@ fn apply_proposals(
                 names,
             ) {
                 let standing = standing(&proposals, &chosen, &landings, &reading);
-                break ((text != content).then_some(text), standing);
+                let respelled = (proposals.iter().zip(&chosen))
+                    .filter_map(|(proposal, written)| {
+                        let (span, repoint) = (&proposal.span, proposal.repoint.as_ref()?);
+                        let says = (repoint.spellings.iter()).find(|says| {
+                            (span.form.spellings(says).iter())
+                                .any(|spelling| Some(spelling.as_str()) == *written)
+                        })?;
+                        Some((span.target.clone(), says.clone()))
+                    })
+                    .collect();
+                break ((text != content).then_some(text), standing, respelled);
             }
             if strict {
                 // It mints under every spelling still reachable, so it
                 // writes nothing at all: an edge no author wrote costs
                 // more than the repoints it arrived with.
-                break (None, intact.clone());
+                break (None, intact.clone(), Vec::new());
             }
             strict = true;
             continue;
@@ -1360,7 +1379,7 @@ fn apply_proposals(
             // Every trial cost the document a reference, so none was
             // written and the document is the one it started as: every
             // reference in it stands exactly where its author put it.
-            break (None, intact.clone());
+            break (None, intact.clone(), Vec::new());
         }
     };
 
@@ -1404,6 +1423,7 @@ fn apply_proposals(
         rebound,
         refused: dedup(refused, String::as_str),
         kept: Vec::new(),
+        respelled,
     }
 }
 
@@ -1905,6 +1925,7 @@ mod tests {
         rewrite_for_move(
             content,
             Rewriting::Referrer(Path::new(source_dir)),
+            no_files(),
             Path::new(old),
             Path::new(new),
             Worlds {
@@ -2160,6 +2181,7 @@ mod tests {
             rewrite_for_move(
                 "[x](docs/other.md)",
                 Rewriting::Referrer(Path::new("docs")),
+                no_files(),
                 Path::new("docs/a.md"),
                 Path::new("docs/b.md"),
                 Worlds {
@@ -2218,6 +2240,7 @@ mod tests {
             rewrite_for_move(
                 "[[adr-001]]",
                 Rewriting::Referrer(Path::new("docs")),
+                no_files(),
                 Path::new("docs/old.md"),
                 Path::new("docs/new.md"),
                 Worlds {
@@ -2274,6 +2297,7 @@ mod tests {
             rewrite_for_move(
                 "[x](shared.md)",
                 Rewriting::Referrer(Path::new("docs/sub")),
+                no_files(),
                 Path::new("docs/sub/shared.md"),
                 Path::new("docs/sub/renamed.md"),
                 Worlds {
@@ -2319,6 +2343,7 @@ mod tests {
             rewrite_for_move(
                 "[[shared]]",
                 Rewriting::Referrer(Path::new("docs/sub")),
+                no_files(),
                 Path::new("docs/sub/shared.md"),
                 Path::new("docs/sub/renamed.md"),
                 Worlds {
@@ -2342,6 +2367,7 @@ mod tests {
             rewrite_for_move(
                 "[[shared]]",
                 Rewriting::Referrer(Path::new("docs/sub")),
+                no_files(),
                 Path::new("docs/sub/shared.md"),
                 Path::new("docs/sub/renamed.md"),
                 Worlds {
@@ -2437,7 +2463,8 @@ mod tests {
     ) -> std::result::Result<Rewritten, crate::error::ParseError> {
         rewrite_for_move(
             content,
-            Rewriting::Moved(no_files()),
+            Rewriting::Moved,
+            no_files(),
             &Path::new(old_dir).join("moved.md"),
             &Path::new(new_dir).join("moved.md"),
             Worlds {
@@ -2455,6 +2482,7 @@ mod tests {
         let moved = rewrite_for_move(
             content,
             Rewriting::Referrer(Path::new("docs")),
+            no_files(),
             Path::new("docs/req.md"),
             Path::new("notes/req.md"),
             Worlds {
@@ -2554,7 +2582,8 @@ mod tests {
         p.wikilink_enabled = true;
         let moved = rewrite_for_move(
             "[[x]]",
-            Rewriting::Moved(no_files()),
+            Rewriting::Moved,
+            no_files(),
             Path::new("docs/mover.md"),
             Path::new("b/mover.md"),
             Worlds {
@@ -2587,6 +2616,7 @@ mod tests {
         let rewritten = rewrite_for_move(
             "@ref(a)",
             Rewriting::Referrer(Path::new("docs")),
+            no_files(),
             Path::new("a.md"),
             Path::new("a#1.md"),
             Worlds {
@@ -2618,6 +2648,7 @@ mod tests {
         let rewritten = rewrite_for_move(
             "[x](a.md)",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("a.md"),
             Path::new("b.md"),
             Worlds {
@@ -2650,7 +2681,8 @@ mod tests {
         ]);
         let moved = rewrite_for_move(
             "[[../../docs/sub/x]]",
-            Rewriting::Moved(no_files()),
+            Rewriting::Moved,
+            no_files(),
             Path::new("a/b/mover.md"),
             Path::new("docs/mover.md"),
             Worlds {
@@ -2676,7 +2708,8 @@ mod tests {
         let world = Bindings::of([(Path::new("docs/sub/x.md"), "desired")]);
         let moved = rewrite_for_move(
             "[[../../docs/sub/x]]",
-            Rewriting::Moved(no_files()),
+            Rewriting::Moved,
+            no_files(),
             Path::new("a/b/mover.md"),
             Path::new("c/mover.md"),
             Worlds {
@@ -2710,7 +2743,8 @@ mod tests {
         ];
         let moved = rewrite_for_move(
             "@ref(x)",
-            Rewriting::Moved(no_files()),
+            Rewriting::Moved,
+            no_files(),
             Path::new("a/mover.md"),
             Path::new("b/mover.md"),
             Worlds {
@@ -2743,7 +2777,8 @@ mod tests {
         };
         let moved = rewrite_for_move(
             "@ref(x)",
-            Rewriting::Moved(no_files()),
+            Rewriting::Moved,
+            no_files(),
             Path::new("a/x.md"),
             Path::new("b/y2.md"),
             Worlds {
@@ -2975,6 +3010,7 @@ mod tests {
         let out = rewrite_for_move(
             "see `@cite( docs/a.md )` here",
             Rewriting::Referrer(Path::new("docs")),
+            no_files(),
             Path::new("docs/a.md"),
             Path::new("docs/b.md"),
             Worlds {
@@ -3080,6 +3116,7 @@ mod tests {
             let out = rewrite_for_move(
                 "[Old](old.md)",
                 Rewriting::Referrer(Path::new("")),
+                no_files(),
                 Path::new("old.md"),
                 Path::new(new_path),
                 Worlds {
@@ -3112,6 +3149,7 @@ mod tests {
         let out = rewrite_for_move(
             "xxx\nid: accidental\n---\n",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("x.md"),
             Path::new("-.md"),
             Worlds {
@@ -3159,6 +3197,7 @@ mod tests {
         let out = rewrite_for_move(
             "a.md a.md",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("a.md"),
             Path::new("new.md"),
             Worlds {
@@ -3205,6 +3244,7 @@ mod tests {
         let out = rewrite_for_move(
             "@r(old.md)",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("old.md"),
             Path::new("new.md"),
             Worlds {
@@ -3242,6 +3282,7 @@ mod tests {
         let out = rewrite_for_move(
             "@r(old.md) @r(old.md)",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("old.md"),
             Path::new("new.md"),
             Worlds {
@@ -3275,6 +3316,7 @@ mod tests {
         let out = rewrite_for_move(
             "see [t](./a.md) here",
             Rewriting::Referrer(Path::new("docs")),
+            no_files(),
             Path::new("docs/a.md"),
             Path::new("docs2/a.md"),
             Worlds {
@@ -3307,6 +3349,7 @@ mod tests {
         let out = rewrite_for_move(
             "[t](./old.md)",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("old.md"),
             Path::new("deep.md"),
             Worlds {
@@ -3348,6 +3391,7 @@ mod tests {
         let out = rewrite_for_move(
             "docs/a.md",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("docs/a.md"),
             Path::new("docs/b.md"),
             Worlds {
@@ -3390,6 +3434,7 @@ mod tests {
         let out = rewrite_for_move(
             "[x](a.md,a.md)",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("a.md,a.md"),
             Path::new("a.md"),
             Worlds {
@@ -3447,6 +3492,7 @@ mod tests {
                 rewrite_for_move(
                     "see docs/old.md here",
                     Rewriting::Referrer(Path::new("")),
+                    no_files(),
                     Path::new("old.md"),
                     Path::new(new),
                     Worlds {
@@ -3514,6 +3560,7 @@ mod tests {
             rewrite_for_move(
                 "[x](a.md) [y](a.md)",
                 Rewriting::Referrer(Path::new("")),
+                no_files(),
                 Path::new("md) [y](a.md"),
                 Path::new("md) [y](b.md"),
                 Worlds {
@@ -3555,6 +3602,7 @@ mod tests {
             rewrite_for_move(
                 "[x](a.md) end",
                 Rewriting::Referrer(Path::new("")),
+                no_files(),
                 Path::new("md) end.md"),
                 Path::new("md) fin.md"),
                 Worlds {
@@ -3602,6 +3650,7 @@ mod tests {
             rewrite_for_move(
                 "see a.md,keep here",
                 Rewriting::Referrer(Path::new("")),
+                no_files(),
                 Path::new("a.md"),
                 Path::new("b.md"),
                 Worlds {
@@ -3655,6 +3704,7 @@ mod tests {
         let out = rewrite_for_move(
             before,
             Rewriting::Referrer(Path::new("docs")),
+            no_files(),
             Path::new("docs/a.md"),
             Path::new("docs2/a.md"),
             Worlds {
@@ -3703,6 +3753,7 @@ mod tests {
         let out = rewrite_for_move(
             "xx docs/a.md yy",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("docs/a.md"),
             Path::new("docs/b.md"),
             Worlds {
@@ -3754,6 +3805,7 @@ mod tests {
         let out = rewrite_for_move(
             before,
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("a.md"),
             Path::new("new.md"),
             Worlds {
@@ -3789,6 +3841,7 @@ mod tests {
             rewrite_for_move(
                 "see [[a]] here",
                 Rewriting::Referrer(Path::new("")),
+                no_files(),
                 Path::new("a.md"),
                 Path::new("b]c.md"),
                 Worlds {
@@ -3836,6 +3889,7 @@ mod tests {
         let out = rewrite_for_move(
             "[Old](<old.md>)",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("old.md"),
             Path::new("new name.md"),
             Worlds {
@@ -3894,6 +3948,7 @@ mod tests {
         let out = rewrite_for_move(
             "see [x](<docs/a.md >) here",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("docs/a.md"),
             Path::new("docs/b.md"),
             Worlds {
@@ -3926,6 +3981,7 @@ mod tests {
         let out = rewrite_for_move(
             "---\nid: linker\nnote: |\n  ```\n---\n\n[x](docs/a.md)\n",
             Rewriting::Referrer(Path::new("")),
+            no_files(),
             Path::new("docs/a.md"),
             Path::new("docs/b.md"),
             Worlds {
@@ -4465,6 +4521,7 @@ mod tests {
             rewrite_for_move(
                 &format!("---\nid: doc\n---\n{fragment}\n"),
                 Rewriting::Referrer(Path::new("")),
+                no_files(),
                 Path::new("old.md"),
                 Path::new(new),
                 Worlds {
@@ -4525,219 +4582,223 @@ mod tests {
         }
 
         proptest! {
-            /// Extraction and rewriting surface the same references.
-            ///
-            /// Everything the rewriter may do rests on this: it may touch
-            /// exactly what the builder binds as an edge, so a reference
-            /// only one of the two readers finds is either an edge no
-            /// rewrite can repoint or text no edge protects. The two share
-            /// their helpers to make it true; this is the assertion that
-            /// they still do, over every document the fragments compose.
-            #[test]
-            fn extraction_and_rewriting_surface_the_same_references(
-                fragments in prop::collection::vec(fragment(), 1..16),
-                frontmatter in any::<bool>(),
-            ) {
-                let head = if frontmatter { "---\nid: doc\n---\n" } else { "" };
-                let content = format!("{head}{}\n\n[r]: old.md\n", fragments.concat());
-                let parser = parser_config();
-                let Ok((_, body)) = crate::parser::frontmatter::split_frontmatter(&content)
-                else {
-                    return Ok(());
-                };
-                let extracted: BTreeSet<(String, String)> = body::extract_links(body, &parser)
-                    .into_iter()
-                    .map(|edge| (edge.relation, edge.target_path))
-                    .collect();
-                let Ok(found) = references(&content, &parser) else { return Ok(()) };
-                let surfaced: BTreeSet<(String, String)> = found
-                    .spans
-                    .into_iter()
-                    .map(|span| (span.relation, span.target))
-                    .collect();
-                prop_assert_eq!(surfaced, extracted, "content={:?}", content);
-            }
+                   /// Extraction and rewriting surface the same references.
+                   ///
+                   /// Everything the rewriter may do rests on this: it may touch
+                   /// exactly what the builder binds as an edge, so a reference
+                   /// only one of the two readers finds is either an edge no
+                   /// rewrite can repoint or text no edge protects. The two share
+                   /// their helpers to make it true; this is the assertion that
+                   /// they still do, over every document the fragments compose.
+                   #[test]
+                   fn extraction_and_rewriting_surface_the_same_references(
+                       fragments in prop::collection::vec(fragment(), 1..16),
+                       frontmatter in any::<bool>(),
+                   ) {
+                       let head = if frontmatter { "---\nid: doc\n---\n" } else { "" };
+                       let content = format!("{head}{}\n\n[r]: old.md\n", fragments.concat());
+                       let parser = parser_config();
+                       let Ok((_, body)) = crate::parser::frontmatter::split_frontmatter(&content)
+                       else {
+                           return Ok(());
+                       };
+                       let extracted: BTreeSet<(String, String)> = body::extract_links(body, &parser)
+                           .into_iter()
+                           .map(|edge| (edge.relation, edge.target_path))
+                           .collect();
+                       let Ok(found) = references(&content, &parser) else { return Ok(()) };
+                       let surfaced: BTreeSet<(String, String)> = found
+                           .spans
+                           .into_iter()
+                           .map(|span| (span.relation, span.target))
+                           .collect();
+                       prop_assert_eq!(surfaced, extracted, "content={:?}", content);
+                   }
 
-            /// A rewrite never puts a frontmatter boundary where the
-            /// document had none.
-            ///
-            /// Asked separately because the general property reaches it
-            /// only when three independent draws agree — a document
-            /// without frontmatter, a fragment whose rewrites can spell a
-            /// whole line, and a successor short enough to do it. Here all
-            /// three are fixed and only the surrounding text varies.
-            #[test]
-            fn a_rewrite_never_gives_the_document_a_frontmatter_it_had_none_of(
-                fragments in prop::collection::vec(fragment(), 1..8),
-            ) {
-                let content = format!("oldoldold{}\n", fragments.concat());
-                let parser = fence_spelling_config();
-                let rewritten = rewrite_for_move(
-            &content,
-            Rewriting::Referrer(Path::new("")),
-            Path::new("old.md"),
-            Path::new("-.md"),
-            Worlds {
-                        before: &bound_of(&BTreeSet::from(["old.md".to_string()])),
-                        after: &after_move(&BTreeSet::from(["old.md".to_string()]), "old.md", "-.md"),
-                    },
-            &parser,
-        );
-                let Ok(Rewritten { content: Some(rewritten), .. }) = rewritten else { return Ok(()) };
-                prop_assert!(
-                    crate::parser::frontmatter::split_frontmatter(&rewritten)
-                        .is_ok_and(|(yaml, _)| yaml.is_none()),
-                    "the document had no frontmatter and the rewrite gave it one\n{:?}",
-                    rewritten
-                );
-            }
+                   /// A rewrite never puts a frontmatter boundary where the
+                   /// document had none.
+                   ///
+                   /// Asked separately because the general property reaches it
+                   /// only when three independent draws agree — a document
+                   /// without frontmatter, a fragment whose rewrites can spell a
+                   /// whole line, and a successor short enough to do it. Here all
+                   /// three are fixed and only the surrounding text varies.
+                   #[test]
+                   fn a_rewrite_never_gives_the_document_a_frontmatter_it_had_none_of(
+                       fragments in prop::collection::vec(fragment(), 1..8),
+                   ) {
+                       let content = format!("oldoldold{}\n", fragments.concat());
+                       let parser = fence_spelling_config();
+                       let rewritten = rewrite_for_move(
+                   &content,
+                   Rewriting::Referrer(Path::new("")),
+        no_files(),
+                   Path::new("old.md"),
+                   Path::new("-.md"),
+                   Worlds {
+                               before: &bound_of(&BTreeSet::from(["old.md".to_string()])),
+                               after: &after_move(&BTreeSet::from(["old.md".to_string()]), "old.md", "-.md"),
+                           },
+                   &parser,
+               );
+                       let Ok(Rewritten { content: Some(rewritten), .. }) = rewritten else { return Ok(()) };
+                       prop_assert!(
+                           crate::parser::frontmatter::split_frontmatter(&rewritten)
+                               .is_ok_and(|(yaml, _)| yaml.is_none()),
+                           "the document had no frontmatter and the rewrite gave it one\n{:?}",
+                           rewritten
+                       );
+                   }
 
-            /// A rewrite never destroys a reference.
-            ///
-            /// Proposals are applied one after another, and each is read
-            /// back only in the document the ones before it made — so the
-            /// question this leaves open is whether a *later* edit can stop
-            /// an earlier one from being read. It cannot be allowed to:
-            /// the reference would be gone from a write that reported
-            /// success, which is the whole failure this seam exists to
-            /// prevent. Counting is enough to catch it, since a proposal
-            /// that is refused leaves its reference exactly where it was.
-            #[test]
-            fn a_rewrite_never_leaves_fewer_references_than_it_found(
-                fragments in prop::collection::vec(fragment(), 1..12),
-                new in new_path(),
-                frontmatter in any::<bool>(),
-            ) {
-                let body = fragments.concat();
-                let head = if frontmatter { "---\nid: doc\n---\n" } else { "" };
-                let content = format!("{head}{body}\n\n[r]: old.md\n");
-                let parser = parser_config();
-                let before = references(&content, &parser);
-                let after = rewrite_for_move(
-            &content,
-            Rewriting::Referrer(Path::new("")),
-            Path::new("old.md"),
-            Path::new(new),
-            Worlds {
-                        before: &bound_of(&BTreeSet::from(["old.md".to_string()])),
-                        after: &after_move(&BTreeSet::from(["old.md".to_string()]), "old.md", new),
-                    },
-            &parser,
-        );
-                let Ok(Rewritten { content: Some(rewritten), .. }) = after else { return Ok(()) };
-                let before = before.expect("the generated document parses");
-                let found = references(&rewritten, &parser)
-                    .expect("a rewrite leaves a document that still parses");
-                prop_assert_eq!(
-                    found.frontmatter, before.frontmatter,
-                    "the document a rewrite leaves is still this document\n{:?}", rewritten
-                );
-                prop_assert!(
-                    clusters(&found.spans) >= clusters(&before.spans),
-                    "{} references went in and {} came out\n{:?}",
-                    clusters(&before.spans), clusters(&found.spans), rewritten
-                );
-            }
+                   /// A rewrite never destroys a reference.
+                   ///
+                   /// Proposals are applied one after another, and each is read
+                   /// back only in the document the ones before it made — so the
+                   /// question this leaves open is whether a *later* edit can stop
+                   /// an earlier one from being read. It cannot be allowed to:
+                   /// the reference would be gone from a write that reported
+                   /// success, which is the whole failure this seam exists to
+                   /// prevent. Counting is enough to catch it, since a proposal
+                   /// that is refused leaves its reference exactly where it was.
+                   #[test]
+                   fn a_rewrite_never_leaves_fewer_references_than_it_found(
+                       fragments in prop::collection::vec(fragment(), 1..12),
+                       new in new_path(),
+                       frontmatter in any::<bool>(),
+                   ) {
+                       let body = fragments.concat();
+                       let head = if frontmatter { "---\nid: doc\n---\n" } else { "" };
+                       let content = format!("{head}{body}\n\n[r]: old.md\n");
+                       let parser = parser_config();
+                       let before = references(&content, &parser);
+                       let after = rewrite_for_move(
+                   &content,
+                   Rewriting::Referrer(Path::new("")),
+        no_files(),
+                   Path::new("old.md"),
+                   Path::new(new),
+                   Worlds {
+                               before: &bound_of(&BTreeSet::from(["old.md".to_string()])),
+                               after: &after_move(&BTreeSet::from(["old.md".to_string()]), "old.md", new),
+                           },
+                   &parser,
+               );
+                       let Ok(Rewritten { content: Some(rewritten), .. }) = after else { return Ok(()) };
+                       let before = before.expect("the generated document parses");
+                       let found = references(&rewritten, &parser)
+                           .expect("a rewrite leaves a document that still parses");
+                       prop_assert_eq!(
+                           found.frontmatter, before.frontmatter,
+                           "the document a rewrite leaves is still this document\n{:?}", rewritten
+                       );
+                       prop_assert!(
+                           clusters(&found.spans) >= clusters(&before.spans),
+                           "{} references went in and {} came out\n{:?}",
+                           clusters(&before.spans), clusters(&found.spans), rewritten
+                       );
+                   }
 
-            /// A rewrite never leaves a relation none of its references
-            /// carry.
-            ///
-            /// Asked separately, and of edges rather than spans, because
-            /// the property above counts overlap clusters: a span several
-            /// readers bind is one cluster however many edges it holds,
-            /// so a reader retired out of it is invisible there. Every
-            /// reference these fragments spell names the file being
-            /// renamed, so each has a target of its own, none is a
-            /// coverer's to subsume, and the document that comes out must
-            /// still be read by every reader that read the one going in.
-            #[test]
-            fn a_rewrite_never_leaves_a_relation_none_of_its_references_carry(
-                fragments in prop::collection::vec(shared_span_fragment(), 1..10),
-                new in new_path(),
-            ) {
-                let content = format!("---\nid: doc\n---\n{}\n", fragments.concat());
-                let parser = shared_span_config();
-                let relations = |body: &str| -> BTreeSet<String> {
-                    crate::parser::body::extract_links(body, &parser)
-                        .into_iter()
-                        .map(|edge| edge.relation)
-                        .collect()
-                };
-                let before = relations(&content);
-                let after = rewrite_for_move(
-            &content,
-            Rewriting::Referrer(Path::new("")),
-            Path::new("old.md"),
-            Path::new(new),
-            Worlds {
-                        before: &bound_of(&BTreeSet::from(["old.md".to_string()])),
-                        after: &after_move(&BTreeSet::from(["old.md".to_string()]), "old.md", new),
-                    },
-            &parser,
-        );
-                let Ok(Rewritten { content: Some(rewritten), .. }) = after else { return Ok(()) };
-                let found = relations(&rewritten);
-                prop_assert!(
-                    before.is_subset(&found),
-                    "relations {:?} went in and {:?} came out\n{:?}",
-                    before, found, rewritten
-                );
-            }
+                   /// A rewrite never leaves a relation none of its references
+                   /// carry.
+                   ///
+                   /// Asked separately, and of edges rather than spans, because
+                   /// the property above counts overlap clusters: a span several
+                   /// readers bind is one cluster however many edges it holds,
+                   /// so a reader retired out of it is invisible there. Every
+                   /// reference these fragments spell names the file being
+                   /// renamed, so each has a target of its own, none is a
+                   /// coverer's to subsume, and the document that comes out must
+                   /// still be read by every reader that read the one going in.
+                   #[test]
+                   fn a_rewrite_never_leaves_a_relation_none_of_its_references_carry(
+                       fragments in prop::collection::vec(shared_span_fragment(), 1..10),
+                       new in new_path(),
+                   ) {
+                       let content = format!("---\nid: doc\n---\n{}\n", fragments.concat());
+                       let parser = shared_span_config();
+                       let relations = |body: &str| -> BTreeSet<String> {
+                           crate::parser::body::extract_links(body, &parser)
+                               .into_iter()
+                               .map(|edge| edge.relation)
+                               .collect()
+                       };
+                       let before = relations(&content);
+                       let after = rewrite_for_move(
+                   &content,
+                   Rewriting::Referrer(Path::new("")),
+        no_files(),
+                   Path::new("old.md"),
+                   Path::new(new),
+                   Worlds {
+                               before: &bound_of(&BTreeSet::from(["old.md".to_string()])),
+                               after: &after_move(&BTreeSet::from(["old.md".to_string()]), "old.md", new),
+                           },
+                   &parser,
+               );
+                       let Ok(Rewritten { content: Some(rewritten), .. }) = after else { return Ok(()) };
+                       let found = relations(&rewritten);
+                       prop_assert!(
+                           before.is_subset(&found),
+                           "relations {:?} went in and {:?} came out\n{:?}",
+                           before, found, rewritten
+                       );
+                   }
 
-            /// The other direction, and the one nothing else here asks:
-            /// a rewrite may not give the document an edge it did not
-            /// have and did not report.
-            ///
-            /// Stated over edges the document actually holds, read the
-            /// way the build reads them — the references it carries
-            /// before, resolved where it stood, against the references
-            /// the finished text carries, resolved where it stands. The
-            /// move leaves every document its id, so the two sides name
-            /// the same things and are comparable. A reference the move
-            /// alone rebinds is the one honest arrival, and the seam is
-            /// required to have said so.
-            #[test]
-            fn a_rewrite_never_gives_a_document_an_edge_it_did_not_report(
-                fragments in prop::collection::vec(arrival_fragment(), 1..10),
-                new in arrival_destination(),
-            ) {
-                let content = format!("---\nid: doc\n---\n{}\n", fragments.concat());
-                let parser = arrival_config();
-                let scope = arrival_world();
-                let worlds = Worlds {
-                    before: &bound_of(&scope),
-                    after: &after_move(&scope, "old.md", new),
-                };
-                let reached = |body: &str, world: &Bindings| -> BTreeSet<(String, String)> {
-                    crate::parser::body::extract_links(body, &parser)
-                        .into_iter()
-                        .filter_map(|edge| {
-                            let named = binding(edge.syntax, &edge.target_path, Path::new(""), world, &parser)?;
-                            Some((edge.relation, named))
-                        })
-                        .collect()
-                };
-                let before = reached(&content, worlds.before);
-                let Ok(rewrite) = rewrite_for_move(
-                    &content,
-                    Rewriting::Referrer(Path::new("")),
-                    Path::new("old.md"),
-                    Path::new(new),
-                    worlds,
-                    &parser,
-                ) else { return Ok(()) };
-                let Some(rewritten) = rewrite.content.as_deref() else { return Ok(()) };
-                let announced: BTreeSet<&Referent> =
-                    rewrite.rebound.iter().map(|one| &one.now).collect();
-                for (relation, document) in reached(rewritten, worlds.after) {
-                    prop_assert!(
-                        before.contains(&(relation.clone(), document.clone()))
-                            || announced.contains(&Referent::Document(document.clone())),
-                        "{relation} -> {document} arrived unannounced; held {before:?}, \
-                         said {announced:?}\n{rewritten:?}"
-                    );
-                }
-            }
-        }
+                   /// The other direction, and the one nothing else here asks:
+                   /// a rewrite may not give the document an edge it did not
+                   /// have and did not report.
+                   ///
+                   /// Stated over edges the document actually holds, read the
+                   /// way the build reads them — the references it carries
+                   /// before, resolved where it stood, against the references
+                   /// the finished text carries, resolved where it stands. The
+                   /// move leaves every document its id, so the two sides name
+                   /// the same things and are comparable. A reference the move
+                   /// alone rebinds is the one honest arrival, and the seam is
+                   /// required to have said so.
+                   #[test]
+                   fn a_rewrite_never_gives_a_document_an_edge_it_did_not_report(
+                       fragments in prop::collection::vec(arrival_fragment(), 1..10),
+                       new in arrival_destination(),
+                   ) {
+                       let content = format!("---\nid: doc\n---\n{}\n", fragments.concat());
+                       let parser = arrival_config();
+                       let scope = arrival_world();
+                       let worlds = Worlds {
+                           before: &bound_of(&scope),
+                           after: &after_move(&scope, "old.md", new),
+                       };
+                       let reached = |body: &str, world: &Bindings| -> BTreeSet<(String, String)> {
+                           crate::parser::body::extract_links(body, &parser)
+                               .into_iter()
+                               .filter_map(|edge| {
+                                   let named = binding(edge.syntax, &edge.target_path, Path::new(""), world, &parser)?;
+                                   Some((edge.relation, named))
+                               })
+                               .collect()
+                       };
+                       let before = reached(&content, worlds.before);
+                       let Ok(rewrite) = rewrite_for_move(
+                           &content,
+                           Rewriting::Referrer(Path::new("")),
+        no_files(),
+                           Path::new("old.md"),
+                           Path::new(new),
+                           worlds,
+                           &parser,
+                       ) else { return Ok(()) };
+                       let Some(rewritten) = rewrite.content.as_deref() else { return Ok(()) };
+                       let announced: BTreeSet<&Referent> =
+                           rewrite.rebound.iter().map(|one| &one.now).collect();
+                       for (relation, document) in reached(rewritten, worlds.after) {
+                           prop_assert!(
+                               before.contains(&(relation.clone(), document.clone()))
+                                   || announced.contains(&Referent::Document(document.clone())),
+                               "{relation} -> {document} arrived unannounced; held {before:?}, \
+                                said {announced:?}\n{rewritten:?}"
+                           );
+                       }
+                   }
+               }
     }
 }

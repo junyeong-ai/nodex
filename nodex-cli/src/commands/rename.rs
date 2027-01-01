@@ -328,6 +328,10 @@ pub fn run(
     // move does not change — so the project this rename really produces is
     // knowable too, and the gate below can still refuse it.
     let mut kept: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut respelled: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    let unparsed: BTreeSet<&str> = (before.graph.parse_failures().iter())
+        .map(|failure| failure.path.as_str())
+        .collect();
     let post_move_scope: BTreeSet<String> = post_move_scan
         .paths
         .iter()
@@ -353,7 +357,9 @@ pub fn run(
             let source = before.graph.node_by_path(path)?;
             Some((source, kept_references.as_ref()?))
         },
+        &unparsed,
         &mut kept,
+        &mut respelled,
         &mut skipped,
     )?;
 
@@ -391,15 +397,15 @@ pub fn run(
             // costs it the whole rebase — there is no part of it to keep back.
             nodex_core::Kept::Whole(lock) if !inbound => format!(
                 "{shown} carries references that need rebasing but is locked ({lock}); it was \
-                 not rewritten — its stale self-references will surface as unresolved edges"
+                 not rewritten, so each still reads from where the file stood"
             ),
             nodex_core::Kept::Whole(lock) => format!(
                 "{shown} references the renamed file but is locked ({lock}); it was not \
-                 rewritten — the stale reference will surface as an unresolved edge"
+                 rewritten, so it still names the old path"
             ),
             nodex_core::Kept::Parts(parts) => format!(
-                "{shown} was rewritten, except in {}, which is locked — the reference there \
-                 will surface as an unresolved edge",
+                "{shown} was rewritten, except in {}, which is locked, so the reference there \
+                 still names the old path",
                 nodex_core::named_parts(&parts)
             ),
         });
@@ -423,11 +429,18 @@ pub fn run(
     for plan in &writable {
         overlay_with(&mut final_proposal, plan);
     }
+    respelled.retain(|path, _| !held_back.contains(Path::new(path)));
+    if let Some(own) = respelled.remove(new_path) {
+        respelled.insert(old_forward.clone(), own);
+    }
     let introduced = nodex_core::introduced(
         root,
         &config,
         &before.graph,
-        id_change,
+        &nodex_core::Restated {
+            id: id_change,
+            references: respelled,
+        },
         &final_proposal,
         nodex_core::ProposalDiff::Configured,
         &probe,
@@ -814,9 +827,9 @@ enum PlanKind {
 /// The one failure that cannot be planned is a write that the filesystem
 /// rejects, which it answers only when written to.
 ///
-/// A file that would be read through but never written through, or whose fence
-/// does not parse, appends its warning to `skipped` — never an abort, since the
-/// rest of the batch is unaffected and the caller judges the whole.
+/// A file that would be read through but never written through, or that does not
+/// parse, appends its warning to `skipped` — never an abort, since the rest of
+/// the batch is unaffected and the caller judges the whole.
 #[allow(clippy::too_many_arguments)]
 fn plan_all_references<'a>(
     root: &Path,
@@ -832,9 +845,12 @@ fn plan_all_references<'a>(
         &'a nodex_core::model::Node,
         &'a nodex_core::query::issues::KeptReferences<'a>,
     )>,
+    unparsed: &BTreeSet<&str>,
     kept: &mut BTreeMap<String, Vec<String>>,
+    respelled: &mut BTreeMap<String, Vec<(String, String)>>,
     skipped: &mut Vec<String>,
 ) -> Result<Vec<(nodex_core::Planned, PlanKind)>> {
+    let files = nodex_core::builder::scanner::ProjectFiles::working_tree(root);
     let new_rel_forward = nodex_core::path_guard::forward_string(new_rel);
     let mut plans: Vec<(nodex_core::Planned, PlanKind)> = Vec::new();
 
@@ -844,11 +860,10 @@ fn plan_all_references<'a>(
     for rel in inbound {
         let rel_path = Path::new(rel);
         let source_dir = rel_path.parent().unwrap_or_else(|| Path::new(""));
-        // An unsplittable fence in a referencing file is a per-file skip: the
-        // transform reports "no change" and the warning names the file (which
-        // already reds `check` as a `parse_failure`; its stale reference
-        // surfaces as an unresolved edge, which the gate then answers for).
-        let mut unsplittable: Option<String> = None;
+        // A referencing file that does not parse is a per-file skip: no gate
+        // can judge what a rewrite of it would do, and it already reds `check`
+        // as a `parse_failure`.
+        let mut unread: Option<String> = None;
         let mut rebound: Vec<nodex_core::reference_rewrite::Rebound> = Vec::new();
         let mut refused: Vec<String> = Vec::new();
         let rewriting = match keeping(rel_path) {
@@ -860,12 +875,24 @@ fn plan_all_references<'a>(
         let rewrite = |content: &str| match nodex_core::reference_rewrite::rewrite_for_move(
             content,
             rewriting,
+            files,
             old_rel,
             new_rel,
             worlds,
             &config.parser,
         ) {
+            Ok(change) if change.content.is_some() && unparsed.contains(rel.as_str()) => {
+                unread = Some(format!(
+                    "{rel} references the renamed file but does not parse, so it was not \
+                     rewritten (it already fails `check` as a parse_failure) — fix it, then \
+                     repoint the reference manually"
+                ));
+                Ok(None)
+            }
             Ok(change) => {
+                if !change.respelled.is_empty() {
+                    respelled.insert(rel.clone(), change.respelled);
+                }
                 rebound = change.rebound;
                 refused = change.refused;
                 if !change.kept.is_empty() {
@@ -874,7 +901,7 @@ fn plan_all_references<'a>(
                 Ok(change.content)
             }
             Err(_) => {
-                unsplittable = Some(format!(
+                unread = Some(format!(
                     "{rel} may reference the renamed file but its frontmatter fence does \
                          not parse, so it was not rewritten (it already fails `check` as a \
                          parse_failure) — fix the fence, then repoint the reference manually"
@@ -896,7 +923,7 @@ fn plan_all_references<'a>(
             nodex_core::PlanOutcome::Planned(plan) => plans.push((plan, PlanKind::Inbound)),
             nodex_core::PlanOutcome::Skipped(warning) => skipped.push(warning),
             nodex_core::PlanOutcome::Unchanged => {
-                if let Some(warning) = unsplittable {
+                if let Some(warning) = unread {
                     skipped.push(warning);
                 }
             }
@@ -946,15 +973,15 @@ fn plan_all_references<'a>(
     };
     let rebased = match nodex_core::reference_rewrite::rewrite_for_move(
         destination,
-        nodex_core::reference_rewrite::Rewriting::Moved(
-            nodex_core::builder::scanner::ProjectFiles::working_tree(root),
-        ),
+        nodex_core::reference_rewrite::Rewriting::Moved,
+        files,
         old_rel,
         new_rel,
         worlds,
         &config.parser,
     ) {
         Ok(rewritten) => {
+            respelled.insert(new_rel_forward.clone(), rewritten.respelled);
             // A reference the rebase could not re-render is left spelled as
             // it was, and a relative one means whatever it means from where
             // it sits — so the move can leave it naming a different

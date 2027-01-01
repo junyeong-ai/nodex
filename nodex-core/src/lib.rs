@@ -72,8 +72,8 @@ pub use model::{
 };
 pub use mutate::{
     BaselineBinding, BaselineProbe, GraphedBaseline, HeldBack, IdChange, Introduced, Kept,
-    Narrowing, PlanOutcome, Planned, ProposalDiff, Refusal, Refusals, introduced, named_parts,
-    narrow, plan_file, stage_plan, write_plan,
+    Narrowing, PlanOutcome, Planned, ProposalDiff, Refusal, Refusals, Restated, introduced,
+    named_parts, narrow, plan_file, stage_plan, write_plan,
 };
 pub use query::dependents::{DependentEntry, DependentsReport, find_dependents};
 pub use query::detect::{OrphanEntry, StaleEntry, find_orphans, find_stale};

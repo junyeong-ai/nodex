@@ -337,7 +337,8 @@ fn every_link_of_a_moved_document_leads_where_it_led() {
              [main]({up}../src/main.py#L3) [all]({up}../src/) [m] [note]({up}note.txt)\n\n\
              <picture>\n  <source srcset=\"{up}img/flow.png 2x\">\n\
              \x20 <img src='{up}img/flow.png'>\n</picture>\n\n\
-             see <a href={up}other.md>other</a> and [shared]({up}../../shared/x.rs)\n\n\
+             see <a href={up}other.md>other</a> and [shared]({up}../../shared/x.rs),\n\
+             which `check` already refuses in [this]({up}../../shared/y.md)\n\n\
              [gone](img/gone.png) [root](/src/main.py) [web](https://x.test/a.png) [top](#top)\n\n\
              `![flow](img/flow.png)`\n\n\
              [m]: {up}../src/main.py\n"
@@ -360,6 +361,52 @@ fn every_link_of_a_moved_document_leads_where_it_led() {
         let readme = fs::read_to_string(root.join("README.md")).unwrap();
         assert!(readme.contains(&format!("<a href=\"{to}\">")), "{readme}");
     }
+}
+
+/// A reference names what stood first where it is read, and follows that and
+/// nothing else: a file of the same name at the root, and a draft the move makes
+/// a document. A document that does not parse is left and named.
+#[test]
+fn a_reference_follows_the_file_it_named_into_the_graph_and_no_other() {
+    let tmp = scratch();
+    let root = tmp.path();
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\nexclude = [\"drafts/**\"]\n\
+         [rules]\nseverity = { unresolved_reference = \"error\" }\n",
+    )
+    .unwrap();
+    for file in ["src/main.rs", "pkg/src/main.rs"] {
+        fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        fs::write(root.join(file), "").unwrap();
+    }
+    let covers = "---\nid: pkg\ncovers: [src/main.rs]\n---\n[d](../drafts/d.md)\n";
+    write_doc(root, "pkg/README.md", covers);
+    let unparsed = "---\ntitle: [x\n---\n[m](pkg/src/main.rs)\n";
+    write_doc(root, "broken.md", unparsed);
+    write_doc(root, "drafts/d.md", "# D\n\n[self](d.md)\n");
+
+    let moved = run_envelope(nodex(root).args(["rename", "pkg/src/main.rs", "pkg/src/app.rs"]));
+    let skipped = (moved["warnings"].as_array().unwrap().iter())
+        .find(|warning| warning["code"] == "file_skipped")
+        .and_then(warning_msg);
+    assert!(
+        skipped.is_some_and(|message| message.starts_with("broken.md references")),
+        "{moved}"
+    );
+    let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+    assert_eq!(read("broken.md"), unparsed);
+    assert_eq!(read("pkg/README.md"), covers);
+
+    nodex(root)
+        .args(["rename", "drafts/d.md", "docs/design.md"])
+        .assert()
+        .success();
+    assert_eq!(
+        read("pkg/README.md"),
+        covers.replace("drafts/d", "docs/design")
+    );
+    assert_eq!(read("docs/design.md"), "# D\n\n[self](design.md)\n");
 }
 
 /// A file that is no document is named by documents all the same, and they

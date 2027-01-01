@@ -1499,6 +1499,16 @@ pub struct IdChange<'a> {
     pub to: &'a str,
 }
 
+/// What a write calls otherwise of what it leaves the same, by which a finding
+/// the project already carries is known again after it.
+#[derive(Debug, Default)]
+pub struct Restated<'a> {
+    pub id: Option<IdChange<'a>>,
+    /// The references a document writes otherwise, under the path it stood at:
+    /// what each said, and what it says now.
+    pub references: std::collections::BTreeMap<String, Vec<(String, String)>>,
+}
+
 /// What a proposal introduces: the check violations the project would
 /// carry after it that it does not carry now.
 ///
@@ -1620,14 +1630,13 @@ impl Introduced {
 /// `before` is the graph the seam reasoned across, so the delta answers
 /// for the project the operator is actually looking at. `diff` selects
 /// which delta the diff-aware rules see ([`ProposalDiff`]). A finding pairs by
-/// the id of its document, so one the project carries is read under the id
-/// `id_change` leaves that document with.
+/// what it is about, so one the project carries is read as `restated` leaves it.
 #[expect(clippy::too_many_arguments)]
 pub fn introduced(
     root: &Path,
     config: &Config,
     before: &crate::model::Graph,
-    id_change: Option<IdChange<'_>>,
+    restated: &Restated<'_>,
     proposal: &[(PathBuf, Proposed)],
     diff: ProposalDiff,
     probe: &BaselineProbe,
@@ -1668,8 +1677,13 @@ pub fn introduced(
         today,
     )?
     .violations;
-    if let Some(change) = id_change {
-        for violation in &mut carried {
+    for violation in &mut carried {
+        if let Some(respelled) =
+            (violation.path.as_ref()).and_then(|path| restated.references.get(path))
+        {
+            violation.details.follow_references(respelled);
+        }
+        if let Some(change) = restated.id {
             violation.follow_id(change);
         }
     }

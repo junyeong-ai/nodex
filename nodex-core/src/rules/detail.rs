@@ -609,6 +609,16 @@ impl ViolationDetails {
         }
     }
 
+    /// Name a reference this finding is about by what `respelled` says it was
+    /// written as, each pair what it said and what it says now.
+    pub(crate) fn follow_references(&mut self, respelled: &[(String, String)]) {
+        if let Self::UnresolvedReference { raw_target, .. } = self
+            && let Some((_, says)) = respelled.iter().find(|(said, _)| said == raw_target)
+        {
+            raw_target.clone_from(says);
+        }
+    }
+
     /// The part of the document this finding is about, or `None` when it is
     /// about the document as a whole.
     ///

@@ -55,6 +55,10 @@ impl Bindings {
         self
     }
 
+    pub(crate) fn id_at(&self, path: &str) -> Option<&str> {
+        self.path_index.get(path).map(String::as_str)
+    }
+
     pub(crate) fn path_of_id(&self, id: &str) -> Option<&str> {
         self.path_index
             .iter()

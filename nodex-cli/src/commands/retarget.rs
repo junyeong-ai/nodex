@@ -268,7 +268,7 @@ pub fn run(
         root,
         &config,
         &graph,
-        None,
+        &nodex_core::Restated::default(),
         &landing,
         nodex_core::ProposalDiff::Configured,
         &probe,

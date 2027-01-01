@@ -137,7 +137,7 @@ pub fn transition(
         root,
         config,
         before,
-        None,
+        &crate::mutate::Restated::default(),
         &proposal,
         crate::mutate::ProposalDiff::Configured,
         probe,
