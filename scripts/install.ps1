@@ -176,23 +176,27 @@ function Expand-ReleaseArchive {
     Write-Ok "Extracted"
 }
 
+# The given path, or the nearest one above it that exists: the directory that
+# has to be writable for the path to be created.
+function Get-NearestExisting {
+    param([string]$Path)
+    $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+    while (-not (Test-Path -LiteralPath $Path) -and ($parent = Split-Path $Path)) { $Path = $parent }
+    return $Path
+}
+
 function Test-Writable {
     param([string]$Dir)
-    if (Test-Path $Dir) {
-        try { $probe = Join-Path $Dir ".nodex-write-probe"; [IO.File]::WriteAllText($probe, ""); Remove-Item $probe -Force; return $true }
-        catch { return $false }
-    }
-    $parent = Split-Path $Dir
-    if (-not (Test-Path $parent)) { return $false }
-    try { $probe = Join-Path $parent ".nodex-write-probe"; [IO.File]::WriteAllText($probe, ""); Remove-Item $probe -Force; return $true }
+    try { $probe = Join-Path $Dir ".nodex-write-probe"; [IO.File]::WriteAllText($probe, ""); Remove-Item -LiteralPath $probe -Force; return $true }
     catch { return $false }
 }
 
 function Install-Binary {
     param([string]$SourcePath, [string]$DestDir)
     $dest = Join-Path $DestDir "$Script:BinaryName.exe"
-    if (-not (Test-Writable $DestDir)) {
-        Stop-Installer "Install dir not writable: $DestDir`n  Try: -InstallDir `"$env:USERPROFILE\.local\bin`"`n  Or run PowerShell as Administrator for system paths."
+    $base = Get-NearestExisting $DestDir
+    if (-not (Test-Writable $base)) {
+        Stop-Installer "Cannot install to ${DestDir}: $base is not a directory you can write to`n  Pass -InstallDir with one that is."
     }
     Write-Step "Installing binary to $dest"
     New-Item -ItemType Directory -Force -Path $DestDir | Out-Null

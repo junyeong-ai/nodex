@@ -22,7 +22,9 @@ permissions:
 jobs:
   # Build the binary ourselves and exercise the --from-source path end-to-end
   # on every supported OS, including the skill install side-effect. Uses a
-  # sandboxed FAKE_HOME so we never touch the runner's real user profile.
+  # sandboxed FAKE_HOME so we never touch the runner's real user profile; it
+  # starts empty and no install dir is named, which is the README's install on
+  # a new machine.
   from_source:
     name: From-source install (${{ matrix.os }})
     if: github.event_name == 'pull_request'
@@ -52,11 +54,11 @@ jobs:
           export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
           export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
           FAKE_HOME="$(mktemp -d)"
-          HOME="$FAKE_HOME" NODEX_YES=1 ./scripts/install.sh --from-source --skill user --install-dir "$FAKE_HOME/bin"
-          "$FAKE_HOME/bin/nodex" --version
+          HOME="$FAKE_HOME" NODEX_YES=1 ./scripts/install.sh --from-source --skill user
+          "$FAKE_HOME/.local/bin/nodex" --version
           test -f "$FAKE_HOME/.claude/skills/nodex/SKILL.md" || { echo "skill missing"; exit 1; }
-          HOME="$FAKE_HOME" NODEX_YES=1 ./scripts/uninstall.sh --install-dir "$FAKE_HOME/bin"
-          test ! -f "$FAKE_HOME/bin/nodex" || { echo "binary still present"; exit 1; }
+          HOME="$FAKE_HOME" NODEX_YES=1 ./scripts/uninstall.sh
+          test ! -f "$FAKE_HOME/.local/bin/nodex" || { echo "binary still present"; exit 1; }
           test ! -d "$FAKE_HOME/.claude/skills/nodex" || { echo "skill still present"; exit 1; }
 
       - name: Install + skill round-trip (powershell)
@@ -69,11 +71,11 @@ jobs:
           if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = Join-Path $env:USERPROFILE ".rustup" }
           if (-not $env:CARGO_HOME)  { $env:CARGO_HOME  = Join-Path $env:USERPROFILE ".cargo" }
           $env:USERPROFILE = $fake
-          .\scripts\install.ps1 -FromSource -Skill user -InstallDir (Join-Path $fake "bin") -Yes
-          & (Join-Path $fake "bin\nodex.exe") --version
+          .\scripts\install.ps1 -FromSource -Skill user -Yes
+          & (Join-Path $fake ".local\bin\nodex.exe") --version
           if (-not (Test-Path (Join-Path $fake ".claude\skills\nodex\SKILL.md"))) { throw "skill missing" }
-          .\scripts\uninstall.ps1 -InstallDir (Join-Path $fake "bin") -Yes
-          if (Test-Path (Join-Path $fake "bin\nodex.exe")) { throw "binary still present" }
+          .\scripts\uninstall.ps1 -Yes
+          if (Test-Path (Join-Path $fake ".local\bin\nodex.exe")) { throw "binary still present" }
           if (Test-Path (Join-Path $fake ".claude\skills\nodex")) { throw "skill still present" }
 
   # Exercise the prebuilt-download path against the release the calling

@@ -554,16 +554,12 @@ check_path() {
 
 cleanup() { [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ] && rm -rf "$TMP_DIR"; }
 
-# Returns 0 if the given path is writable either directly (exists) or
-# creatable (parent is writable). Does NOT create the directory.
-check_writable() {
-    local dir="$1"
-    if [ -e "$dir" ]; then
-        [ -w "$dir" ]
-    else
-        local parent; parent="$(dirname "$dir")"
-        [ -d "$parent" ] && [ -w "$parent" ]
-    fi
+# The given path, or the nearest one above it that exists: the directory that
+# has to be writable for the path to be created.
+nearest_existing() {
+    local path="$1"
+    while [ ! -e "$path" ]; do path="$(dirname "$path")"; done
+    printf '%s' "$path"
 }
 
 main() {
@@ -670,10 +666,10 @@ main() {
     printf '\n'
 
     if [ "$skip_binary" != "1" ]; then
-        if ! check_writable "$INSTALL_DIR"; then
-            die "Install dir not writable: $INSTALL_DIR
-  Try:   ./scripts/install.sh --install-dir \"\$HOME/.local/bin\"
-  Or:    sudo ./scripts/install.sh --install-dir \"$INSTALL_DIR\""
+        local base; base="$(nearest_existing "$INSTALL_DIR")"
+        if [ ! -d "$base" ] || [ ! -w "$base" ]; then
+            die "Cannot install to $INSTALL_DIR: $base is not a directory you can write to
+  Pass --install-dir with one that is."
         fi
         case "$method" in
             prebuilt)
