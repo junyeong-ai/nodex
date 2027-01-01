@@ -385,6 +385,40 @@ fn migrate_goes_on_past_links_it_has_nothing_to_write_through() {
     );
 }
 
+/// A link the scope reads no document through is named where it stands for one,
+/// and the remedy the warning gives is one `scope.exclude` takes.
+#[test]
+fn a_link_nothing_is_read_through_is_named_until_it_is_excluded() {
+    use std::os::unix::fs::symlink;
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(root, "docs/a.md", "# A\n");
+    write_doc(root, "shared/b.md", "# B\n");
+    symlink("nowhere", root.join("docs/gone.md")).unwrap();
+    symlink("nowhere", root.join("docs/logo.png")).unwrap();
+    symlink("../shared", root.join("docs/shared")).unwrap();
+    let said = |exclude: &str| -> Vec<String> {
+        let config = format!("[scope]\ninclude = [\"docs/**/*.md\"]\nexclude = [{exclude}]\n");
+        fs::write(root.join("nodex.toml"), config).unwrap();
+        let env = run_envelope(nodex(root).args(["query", "orphans"]));
+        (env["warnings"].as_array().into_iter().flatten())
+            .filter_map(|warning| Some(warning_msg(warning)?.to_string()))
+            .collect()
+    };
+    let named = said("");
+    assert!(
+        named.len() == 2
+            && named
+                .iter()
+                .any(|message| message.contains("(docs/gone.md)"))
+            && named
+                .iter()
+                .any(|message| message.contains("(docs/shared)")),
+        "{named:?}"
+    );
+    assert!(said("\"docs/gone.md\", \"docs/shared/**\"").is_empty());
+}
+
 #[test]
 fn report_refuses_symlinked_output_dir_escape() {
     // `output.dir` passes the lexical load check, but a symlinked

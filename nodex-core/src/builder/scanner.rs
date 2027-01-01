@@ -284,8 +284,8 @@ pub struct ScopeScan {
     /// narrower — the document globs cannot judge an entry whose type is
     /// unknowable.
     pub dangling: Vec<PathBuf>,
-    /// The subset of [`Self::dangling`] a `scope.include` pattern could select,
-    /// or reach below.
+    /// The subset of [`Self::dangling`] standing where the scope admits a
+    /// document. Any other may have led to anything.
     pub dangling_in_scope: Vec<PathBuf>,
     /// Directory symlinks the walk did not descend, because
     /// `scope.follow_symlinks` is off. Documents below them are not graphed,
@@ -358,10 +358,10 @@ pub fn boundary_warning(unfollowed_in_scope: &[PathBuf], action: &str) -> Option
         crate::WarningCode::ScopeCoverage,
         format!(
             "{} directory symlink(s) were not descended, so nothing below them was read ({}); \
-             set scope.follow_symlinks to {action} documents that live behind a link, or name the \
-             link in scope.exclude to leave them out",
+             set scope.follow_symlinks to {action} documents that live behind a link, or add \
+             each to scope.exclude as `<link>/**` to leave them out",
             names.len(),
-            names.join(", ")
+            names.join(", "),
         ),
     ))
 }
@@ -379,11 +379,10 @@ pub fn dangling_warning(dangling_in_scope: &[PathBuf]) -> Option<crate::Warning>
     Some(crate::Warning::new(
         crate::WarningCode::ScopeCoverage,
         format!(
-            "{} entr{} in scope lead{} nowhere, so nothing was read there ({}); restore what each \
-             points at, a submodule not fetched among them, or name it in scope.exclude",
+            "{} document(s) in scope are links leading nowhere, so nothing was read there ({}); \
+             restore what each points at, a submodule not fetched among them, or name it in \
+             scope.exclude",
             names.len(),
-            if names.len() == 1 { "y" } else { "ies" },
-            if names.len() == 1 { "s" } else { "" },
             names.join(", ")
         ),
     ))
@@ -1415,8 +1414,11 @@ fn walk_dir(
                 // saying so is how a baseline loses one whose lock then never
                 // fires, with an empty warnings array.
                 found.dangling.push(rel.to_path_buf());
-                if policy.admits(rel) || policy.could_admit_below(&rel_str, &segments) {
+                let judged = policy.judge(rel);
+                if judged.admitted() {
                     found.dangling_in_scope.push(rel.to_path_buf());
+                } else {
+                    found.excluded.extend(judged.excluding);
                 }
             }
         }
