@@ -29,7 +29,7 @@ fn supersede_target(action: &Action) -> Option<&str> {
 /// status literals of its own.
 #[derive(Subcommand)]
 pub enum LifecycleCommand {
-    /// Mark a node superseded by another
+    /// Mark a node superseded by another. Accept that one first: this one is out of force at once
     Supersede {
         /// The id being replaced
         id: String,

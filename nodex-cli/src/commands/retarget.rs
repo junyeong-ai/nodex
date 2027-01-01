@@ -18,6 +18,7 @@ pub struct RetargetArgs {
     /// The successor id those references should point to.
     pub new_id: String,
     /// Supersede the predecessor and repoint its citations in one guarded batch.
+    /// Accept the successor first: the predecessor is out of force at once.
     #[arg(long)]
     pub supersede: bool,
     /// Print the plan as JSON without rewriting any file
