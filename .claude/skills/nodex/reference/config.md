@@ -53,7 +53,7 @@ rename = "keep"              # leave it when the target moves; default "repoint"
 severity = "info"
 ```
 
-A `history` row needs `fetch-depth: 0`: in a shallow clone `check`, `query issues` and every write stop with `CONFIG_ERROR`.
+A `history` row needs `fetch-depth: 0`: in a shallow clone `check`, `query issues`, `impact` and every write stop with `CONFIG_ERROR`.
 
 ## Detection thresholds
 
