@@ -161,18 +161,25 @@ pub fn find_history(
             if holding == Some(Some(id.as_str())) || !asked(path, Some(id)) {
                 continue;
             }
-            // What a listing names is the ledger's; what one document last
-            // said is its own path's, where an edit no removal took stands.
-            let last = match (subject, &carried.last_removed) {
-                (Some(_), _) => last_revision(repository, path, id, &parse_config)?,
-                (None, Some(removed)) => Some(LastRevision {
-                    node: removed.node.clone(),
-                    blob: removed.blob.clone(),
-                    removal: Removal::Committed {
-                        commit: removed.commit.clone(),
-                    },
+            // What one document last said is its own path's to tell, where an
+            // edit no removal took stands. The commit that removed it is the
+            // ledger's wherever it holds one, so a listing and an answer about
+            // one document name the same.
+            let removed = carried.last_removed.as_ref().map(|removed| LastRevision {
+                node: removed.node.clone(),
+                blob: removed.blob.clone(),
+                removal: Removal::Committed {
+                    commit: removed.commit.clone(),
+                },
+            });
+            let last = match subject {
+                None => removed,
+                Some(_) => last_revision(repository, path, id, &parse_config)?.map(|mut last| {
+                    if let (Removal::Committed { .. }, Some(removed)) = (&last.removal, removed) {
+                        last.removal = removed.removal;
+                    }
+                    last
                 }),
-                (None, None) => None,
             };
             if let Some(last) = last {
                 items.push(RemovedDocument {

@@ -162,7 +162,7 @@ fn a_removed_document_reads_as_it_last_stood() {
 
     for (id, by) in [
         ("renamed", None),
-        ("contested", Some("merge")),
+        ("contested", Some("delete one")),
         ("dropped", Some("merge")),
     ] {
         let found = run_json(nodex(root).args(["history", id]));
@@ -174,13 +174,18 @@ fn a_removed_document_reads_as_it_last_stood() {
         );
     }
     let listed = run_json(nodex(root).arg("history"));
-    let listed: Vec<&str> = listed["items"]
-        .as_array()
-        .unwrap()
+    let listed: std::collections::BTreeMap<&str, &Value> = (listed["items"].as_array().unwrap())
         .iter()
-        .map(|item| item["id"].as_str().unwrap())
+        .map(|item| {
+            let by = &item["removal"]["commit"]["subject"];
+            (item["id"].as_str().unwrap(), by)
+        })
         .collect();
-    assert_eq!(listed, ["dropped", "contested"]);
+    let named = [
+        ("contested", &json!("delete one")),
+        ("dropped", &json!("merge")),
+    ];
+    assert_eq!(listed, named.into());
 }
 
 /// A clone holding part of its history cannot say a document was never in
