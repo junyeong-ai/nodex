@@ -2503,6 +2503,7 @@ mod tests {
                         path: "docs/a.md".into(),
                         id: "doc-a".into(),
                         kind: "generic".into(),
+                        frontmatter: "id: \"a\"".into(),
                     }],
                     total: 1,
                     applied: false,

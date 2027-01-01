@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nodex_core::command_result::{MigrateResult, MigrationChange};
-use nodex_core::error::Error as CoreError;
+use nodex_core::error::{Error as CoreError, ParseError};
 use nodex_core::parser::Completion;
 use nodex_core::parser::frontmatter;
 use nodex_core::parser::identity;
@@ -39,11 +39,11 @@ fn symlink_skip_note(rel_path: &Path) -> String {
     )
 }
 
-/// `FileSkipped` note for an opened-but-unclosed frontmatter fence. One
-/// source for the two plan-phase sites that detect it.
-fn unclosed_fence_skip_note(rel_path: &Path) -> String {
+/// `FileSkipped` note for a file whose frontmatter cannot be told from its
+/// text: a fence left open, or a block that does not open the file.
+fn unreadable_block_skip_note(rel_path: &Path, error: &ParseError) -> String {
     format!(
-        "{} has an opened but unclosed frontmatter fence; not migrated — close the fence first",
+        "{} was not migrated: {error}",
         nodex_core::path_guard::forward_string(rel_path)
     )
 }
@@ -59,33 +59,32 @@ struct PlannedMigration {
     rendered: String,
 }
 
-/// What the apply phase decided for the bytes it just read — the file
-/// is re-classified from those exact bytes, so frontmatter that
-/// appeared between plan and apply is detected and skipped rather than
-/// buried under a second injected block.
-enum ApplyDecision {
+/// What was decided for the bytes the mutation seam read — the file is
+/// re-classified from those exact bytes, so frontmatter that appeared since
+/// the scan is detected and skipped rather than buried under a second
+/// injected block.
+enum Injection {
     /// Still bare: the document composed from the planned frontmatter
     /// and the body just read.
     Inject(String),
     /// No longer a migration target; the reason rides the warnings array.
-    Skip(&'static str),
+    Skip(String),
 }
 
 /// Re-classify bareness from `raw` (the bytes the mutation seam just
 /// read) and compose the injected document. Canonicalizes (BOM strip +
 /// CRLF→LF) before splitting — the same pre-pass the build parser runs
 /// — so a BOM / CRLF file is never misread as bare.
-fn classify_for_injection(raw: &str, rendered: &str) -> ApplyDecision {
+fn classify_for_injection(raw: &str, rendered: &str) -> Injection {
     let content = frontmatter::canonicalize(raw);
     match frontmatter::split_frontmatter(&content) {
-        Ok((None, body)) => ApplyDecision::Inject(format!("---\n{rendered}\n---\n{body}")),
-        Ok((Some(_), _)) => ApplyDecision::Skip(
-            "already has frontmatter (it appeared between plan and apply); not migrated — \
-             the existing block wins",
+        Ok((None, body)) => Injection::Inject(format!("---\n{rendered}\n---\n{body}")),
+        Ok((Some(_), _)) => Injection::Skip(
+            "was not migrated: frontmatter appeared in it while this ran, and the existing block \
+             wins"
+                .to_string(),
         ),
-        Err(_) => ApplyDecision::Skip(
-            "has an opened but unclosed frontmatter fence; not migrated — close the fence first",
-        ),
+        Err(error) => Injection::Skip(format!("was not migrated: {error}")),
     }
 }
 
@@ -187,7 +186,7 @@ pub fn run(
                 match frontmatter::split_frontmatter(&content) {
                     Ok((None, _)) => skip(symlink_skip_note(rel_path)),
                     Ok((Some(_), _)) => {}
-                    Err(_) => skip(unclosed_fence_skip_note(rel_path)),
+                    Err(error) => skip(unreadable_block_skip_note(rel_path, &error)),
                 }
             }
             continue;
@@ -209,16 +208,16 @@ pub fn run(
         // Canonicalize (BOM strip + CRLF→LF) before splitting — the same
         // pre-pass the build parser runs — so a CRLF / BOM file authored
         // outside nodex is detected as already having frontmatter rather
-        // than misread as bare and given a duplicate injected block. An
-        // opened-but-unclosed fence is neither bare nor parseable —
-        // injecting frontmatter would bury the malformed block in the
-        // body, so the file is skipped with a per-file warning (it also
-        // surfaces as a `parse_failure` violation in `check`).
+        // than misread as bare and given a duplicate injected block. A
+        // block the split refuses is neither bare nor parseable —
+        // injecting frontmatter would bury it in the body, so the file is
+        // skipped with a per-file warning (it also surfaces as a
+        // `parse_failure` violation in `check`).
         let content = frontmatter::canonicalize(&raw);
         let (yaml_opt, body) = match frontmatter::split_frontmatter(&content) {
             Ok(split) => split,
-            Err(_) => {
-                skip(unclosed_fence_skip_note(rel_path));
+            Err(error) => {
+                skip(unreadable_block_skip_note(rel_path, &error));
                 continue;
             }
         };
@@ -237,8 +236,7 @@ pub fn run(
                 }
             }
             None => {
-                // Bare — candidate for injection. Render now so the
-                // planning output matches what would be written.
+                // Bare — candidate for injection.
                 let kind = identity::infer_kind(rel_path, &config.identity);
                 let inferred_id = identity::infer_id(rel_path, &kind, &config.identity);
                 if !asked {
@@ -248,14 +246,11 @@ pub fn run(
                     });
                     continue;
                 }
-                let title = frontmatter::extract_h1(body, rel_path);
-                let rendered = nodex_core::scaffold::render_default_frontmatter(
+                let rendered = nodex_core::scaffold::frontmatter_of_bare(
+                    rel_path,
+                    body,
                     &inferred_id,
-                    &title,
-                    kind.as_str(),
-                    &[],
                     &config,
-                    today,
                 );
                 planned.push(PlannedMigration {
                     rel_path: rel_path.clone(),
@@ -309,40 +304,31 @@ pub fn run(
         }
     }
 
-    // ─── Phase 3 — apply ───────────────────────────────────────────
+    // ─── Phase 3 — gate, then write ────────────────────────────────
+    //
+    // A dry-run answers for what `--apply` would do, so both run every gate
+    // and only the write is withheld.
     //
     // Every write routes through the one core mutation seam: the transform
-    // re-classifies bareness from the bytes the seam just read (closing the
-    // plan/apply window — frontmatter that appeared in between is skipped,
-    // never buried under a second injected block), and the seam owns the
-    // symlink/containment backstop and the read. A read error on one planned
-    // file becomes a skip warning, never a batch abort. A dry-run reports the
-    // plan without touching the seam.
+    // re-classifies bareness from the bytes the seam just read (frontmatter
+    // that appeared since the scan is skipped, never buried under a second
+    // injected block), and the seam owns the symlink/containment backstop and
+    // the read. A read error on one planned file becomes a skip warning, never
+    // a batch abort.
     //
-    // The immutability lock is asked once for the whole batch, after every
-    // injection is planned: an injected block changes every field in it, so
-    // whether that is refused depends on what the project looks like with all
-    // of them landed. Under `--apply`, `changes` lists only files actually
-    // written; every skip rides the warnings array.
+    // `changes` lists only files that land; every skip rides the warnings
+    // array.
     let probe = super::git_checkout::write_baseline(root, &config)?;
     let mut changes = Vec::with_capacity(planned.len());
     let mut pending: Vec<(nodex_core::Planned, String, String)> = Vec::new();
     for p in planned {
-        if !apply {
-            changes.push(MigrationChange {
-                path: nodex_core::path_guard::forward_string(&p.rel_path),
-                id: p.id,
-                kind: p.kind,
-            });
-            continue;
-        }
-        let mut skip_note: Option<&'static str> = None;
+        let mut skip_note: Option<String> = None;
         let outcome = nodex_core::mutate::plan_file(
             root,
             &p.rel_path,
             |raw| match classify_for_injection(raw, &p.rendered) {
-                ApplyDecision::Inject(content) => Ok(Some(content)),
-                ApplyDecision::Skip(reason) => {
+                Injection::Inject(content) => Ok(Some(content)),
+                Injection::Skip(reason) => {
                     skip_note = Some(reason);
                     Ok(None)
                 }
@@ -369,47 +355,15 @@ pub fn run(
         }
     }
 
-    let injected: BTreeMap<std::path::PathBuf, (String, String)> = pending
-        .iter()
-        .map(|(plan, id, kind)| (plan.rel_path.clone(), (id.clone(), kind.clone())))
-        .collect();
-    let narrowing = nodex_core::narrow(
-        &probe,
-        root,
-        &config,
-        &[],
-        pending.into_iter().map(|(plan, ..)| plan).collect(),
-        today,
-    )?;
-    // What a lock kept back is only true of a file the write then reached; a
-    // file that fails to land was not migrated at all, and saying both would
-    // be two accounts of one file.
-    let mut kept: BTreeMap<std::path::PathBuf, String> = BTreeMap::new();
-    for held in narrowing.held {
-        let shown = nodex_core::path_guard::forward_string(&held.rel_path);
-        match held.kept {
-            nodex_core::Kept::Whole(lock) => warnings.push(nodex_core::Warning::new(
-                nodex_core::WarningCode::FileSkipped,
-                format!("{shown} is locked ({lock}); it was not migrated"),
-            )),
-            nodex_core::Kept::Parts(parts) => {
-                kept.insert(held.rel_path, nodex_core::named_parts(&parts));
-            }
-        }
-    }
     // The project the batch produces is asked of every rule before anything
-    // lands, as every other write is. nodex's own rules find nothing an
-    // injection introduces, since it writes only what each document already
-    // inferred, so what refuses here reads the bytes rather than the graph:
-    // an external rule.
-    if !narrowing.writable.is_empty() {
+    // lands, as every other write is. nodex's own rules, a lock among them,
+    // find nothing an injection introduces, since it writes only what each
+    // document already inferred, so what refuses here reads the bytes rather
+    // than the graph: an external rule.
+    if !pending.is_empty() {
         let before = nodex_core::builder::build_with_overlay(root, &config, &[])
             .context("graph build failed")?;
-        let proposal: Vec<_> = narrowing
-            .writable
-            .iter()
-            .map(nodex_core::Planned::proposed)
-            .collect();
+        let proposal: Vec<_> = pending.iter().map(|(plan, ..)| plan.proposed()).collect();
         let introduced = nodex_core::introduced(
             root,
             &config,
@@ -426,24 +380,26 @@ pub fn run(
         }
     }
     let mut failures = Vec::new();
-    for plan in &narrowing.writable {
+    for (plan, id, kind) in pending {
         let shown = nodex_core::path_guard::forward_string(&plan.rel_path);
-        let (id, kind) = &injected[&plan.rel_path];
         // One unwritable file is one skipped migration, for the reason every
         // other skip here is one: an abort leaves the files already written on
         // disk with the envelope reporting none of them.
-        match nodex_core::mutate::write_plan(root, plan) {
+        let landed = match apply {
+            true => nodex_core::mutate::write_plan(root, &plan),
+            false => Ok(()),
+        };
+        match landed {
             Ok(()) => {
-                if let Some(parts) = kept.get(&plan.rel_path) {
-                    warnings.push(nodex_core::Warning::new(
-                        nodex_core::WarningCode::FileSkipped,
-                        format!("{shown} was migrated without {parts}, which is locked"),
-                    ));
-                }
                 changes.push(MigrationChange {
                     path: shown,
-                    id: id.clone(),
-                    kind: kind.clone(),
+                    id,
+                    kind,
+                    frontmatter: frontmatter::split_frontmatter(&plan.content)
+                        .ok()
+                        .and_then(|(block, _)| block)
+                        .unwrap_or_default()
+                        .to_string(),
                 });
             }
             Err(e) => {
@@ -489,37 +445,37 @@ mod tests {
     fn classify_injects_into_a_still_bare_file() {
         let rendered = "id: \"doc\"\ntitle: \"Doc\"";
         match classify_for_injection("# Doc\nBody.\n", rendered) {
-            ApplyDecision::Inject(content) => {
+            Injection::Inject(content) => {
                 assert_eq!(
                     content,
                     "---\nid: \"doc\"\ntitle: \"Doc\"\n---\n# Doc\nBody.\n"
                 );
             }
-            ApplyDecision::Skip(reason) => panic!("bare file must inject, skipped: {reason}"),
+            Injection::Skip(reason) => panic!("bare file must inject, skipped: {reason}"),
         }
     }
 
     #[test]
-    fn classify_skips_when_frontmatter_appeared_between_plan_and_apply() {
-        // The plan/apply window: a file that was bare at plan time but
-        // carries frontmatter by apply time must be skipped, never
-        // given a second injected block on top of the existing one.
+    fn classify_skips_when_frontmatter_appeared_since_the_scan() {
+        // A file that was bare when it was scanned but carries frontmatter
+        // when it is read must be skipped, never given a second injected
+        // block on top of the existing one.
         let rendered = "id: \"doc\"\ntitle: \"Doc\"";
         let raced = "---\nid: someone-else\n---\n# Doc\n";
         match classify_for_injection(raced, rendered) {
-            ApplyDecision::Skip(reason) => assert!(reason.contains("already has frontmatter")),
-            ApplyDecision::Inject(content) => {
+            Injection::Skip(reason) => assert!(reason.contains("frontmatter appeared")),
+            Injection::Inject(content) => {
                 panic!("must not double-inject; would have written:\n{content}")
             }
         }
     }
 
     #[test]
-    fn classify_skips_a_fence_that_appeared_between_plan_and_apply() {
+    fn classify_skips_a_fence_that_appeared_since_the_scan() {
         let rendered = "id: \"doc\"";
         match classify_for_injection("---\nid: broken\n# never closed\n", rendered) {
-            ApplyDecision::Skip(reason) => assert!(reason.contains("unclosed")),
-            ApplyDecision::Inject(_) => panic!("an unclosed fence is not a bare file"),
+            Injection::Skip(reason) => assert!(reason.contains("missing closing delimiter")),
+            Injection::Inject(_) => panic!("an unclosed fence is not a bare file"),
         }
     }
 
@@ -529,8 +485,8 @@ mod tests {
         // authored outside nodex is never misread as bare.
         let raced = "\u{FEFF}---\r\nid: x\r\n---\r\nBody.\r\n";
         match classify_for_injection(raced, "id: \"doc\"") {
-            ApplyDecision::Skip(reason) => assert!(reason.contains("already has frontmatter")),
-            ApplyDecision::Inject(_) => panic!("BOM/CRLF frontmatter must be detected"),
+            Injection::Skip(reason) => assert!(reason.contains("frontmatter appeared")),
+            Injection::Inject(_) => panic!("BOM/CRLF frontmatter must be detected"),
         }
     }
 }

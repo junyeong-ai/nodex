@@ -1,50 +1,68 @@
 //! `migrate`.
 
 use crate::support::{
-    init_project, nodex, run_envelope, run_json, scratch, warning_msg, write_doc,
+    envelope_of, init_project, nodex, run_envelope, run_json, scratch, warning_msg, write_doc,
 };
 use serde_json::Value;
 use std::fs;
 
+/// What a path and a text say is written, what only the author knows is left
+/// for `check` to ask, and the plan shows the very block `--apply` writes.
 #[test]
-fn migrate_fills_required_fields_under_strict_schema() {
-    // `migrate --apply` walks `required_for(kind)` + `cross_field_for(kind)`
-    // through scaffold's shared frontmatter generator, so the injected
-    // frontmatter passes the same schema rules the document will be
-    // checked against.
+fn migrate_writes_only_what_the_document_says() {
     let tmp = scratch();
+    let root = tmp.path();
     fs::write(
-        tmp.path().join("nodex.toml"),
-        r#"
-[scope]
-include = ["**/*.md"]
-
-[schema]
-required = ["decision_date"]
-types = { decision_date = "date" }
-"#,
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n[kinds]\nallowed = [\"generic\", \"adr\"]\n\
+         [[identity.kind_rules]]\nglob = \"docs/adr/*\"\nkind = \"adr\"\n\
+         [schema]\nrequired = [\"created\", \"decision_date\"]\n\
+         types = { decision_date = \"date\" }\n",
     )
     .unwrap();
-    write_doc(tmp.path(), "bare.md", "# Bare Doc\nBody.\n");
+    write_doc(root, "docs/adr/0001.md", "# Use gRPC\n\nBody.\n");
+    write_doc(root, "docs/note.md", "Body.\n");
+    let before = envelope_of(nodex(root).arg("check"));
 
-    nodex(tmp.path())
-        .args(["migrate", "--apply"])
-        .assert()
-        .success();
+    let plan = run_json(nodex(root).arg("migrate"));
+    let applied = run_json(nodex(root).args(["migrate", "--apply"]));
+    assert_eq!(plan["changes"], applied["changes"]);
+    assert_eq!(
+        plan["changes"][0]["frontmatter"],
+        "id: \"adr-docs-adr-0001\"\ntitle: \"Use gRPC\"\nkind: \"adr\""
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("docs/note.md")).unwrap(),
+        "---\nid: \"generic-docs-note\"\n---\nBody.\n"
+    );
+    let after = envelope_of(nodex(root).arg("check"));
+    assert_eq!(after["data"]["violations"], before["data"]["violations"]);
+}
 
-    let content = fs::read_to_string(tmp.path().join("bare.md")).unwrap();
+/// Frontmatter that does not open the file is read by nothing, and a second
+/// block above it would bury it.
+#[test]
+fn frontmatter_below_line_one_is_named_and_never_buried() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_project(root);
+    let text = "<!-- owner: ops -->\n\n---\nid: deploy\nstatus: archived\n---\n# Deploy\n";
+    write_doc(root, "docs/deploy.md", text);
+
+    let check = envelope_of(nodex(root).arg("check"));
+    let found = &check["data"]["violations"][0];
+    assert_eq!(found["rule_id"], "parse_failure", "{check}");
     assert!(
-        content.contains("decision_date:"),
-        "required field must be written; got:\n{content}"
+        found["message"].as_str().unwrap().contains("line 3"),
+        "{found}"
     );
 
-    // Build + check should not flag any violation on the migrated doc.
-    nodex(tmp.path()).arg("build").assert().success();
-    let check = run_json(nodex(tmp.path()).arg("check"));
+    let migrated = run_envelope(nodex(root).args(["migrate", "--apply"]));
+    assert_eq!(migrated["data"]["total"], 0, "{migrated}");
+    assert_eq!(migrated["warnings"][0]["code"], "file_skipped");
     assert_eq!(
-        check.get("has_errors").and_then(Value::as_bool),
-        Some(false),
-        "migrated doc should pass check; got: {check}"
+        fs::read_to_string(root.join("docs/deploy.md")).unwrap(),
+        text
     );
 }
 
@@ -110,7 +128,7 @@ fn migrate_skips_unclosed_fence_file_with_a_warning() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.contains("docs/half.md") && w.contains("unclosed frontmatter fence")),
+            .any(|w| w.contains("docs/half.md") && w.contains("missing closing delimiter")),
         "the skip names the file and the cause: {warnings:?}"
     );
     assert_eq!(

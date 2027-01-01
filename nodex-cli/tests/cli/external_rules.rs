@@ -153,7 +153,7 @@ fn migrate_writes_nothing_an_external_rule_refuses() {
     write_doc(root, "docs/c.md", "# C\n");
     fs::write(
         root.join("tools/words.sh"),
-        WORDS.replace("FORBIDDEN", "kind: "),
+        WORDS.replace("FORBIDDEN", "'id: ..generic-docs-c'"),
     )
     .unwrap();
 

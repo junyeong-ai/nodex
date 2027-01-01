@@ -1,9 +1,7 @@
 //! `scaffold`.
 
-#[cfg(unix)]
-use crate::support::envelope_of;
 use crate::support::{
-    init_project, nodex, run_envelope, run_json, scratch, warning_msg, write_doc,
+    envelope_of, init_project, nodex, run_envelope, run_json, scratch, warning_msg, write_doc,
 };
 use serde_json::Value;
 use std::fs;
@@ -66,55 +64,93 @@ fn scaffold_writes_file_on_non_dry_run() {
     assert!(content.contains("title: \"Written\""));
 }
 
+/// A new document says what its creation makes true and nothing its author has
+/// not answered: what is left out is what `check` goes on reporting.
 #[test]
-fn scaffold_respects_global_schema_type_default() {
-    // A top-level `[schema] types = { priority = "integer" }` (no
-    // per-kind override) flows through scaffold's defaults so the
-    // generated frontmatter passes the same `FieldTypeRule` it would
-    // be checked against.
+fn scaffold_writes_only_what_it_knows() {
     let tmp = scratch();
+    let root = tmp.path();
     fs::write(
-        tmp.path().join("nodex.toml"),
-        r#"
-[scope]
-include = ["docs/**/*.md"]
-
-[[identity.kind_rules]]
-glob = "docs/**"
-kind = "guide"
-
-[[identity.id_rules]]
-kind = "guide"
-template = "guide-{stem}"
-
-[schema]
-required = ["priority"]
-types = { priority = "integer" }
-"#,
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n[schema]\n\
+         required = [\"created\", \"reviewed\", \"decision_date\", \"effort\", \"priority\"]\n\
+         types = { decision_date = \"date\", effort = \"integer\", team = \"string\" }\n\
+         enums = { priority = [\"critical\", \"low\"] }\n\
+         cross_field = [\n\
+         { when = \"team=core\", require = \"updated\" },\n\
+         { when = \"priority=critical\", require = \"owner\" },\n]\n",
     )
     .unwrap();
-    fs::create_dir_all(tmp.path().join("docs")).unwrap();
-    nodex(tmp.path()).arg("build").assert().success();
-    let data = run_json(
-        nodex(tmp.path())
-            .args(["scaffold", "--kind", "guide", "--title", "Test"])
-            .args(["--path", "docs/test.md"]),
+    let scaffold = |title: &str, more: &[&str]| {
+        nodex(root)
+            .args(["--today", "2026-03-04"])
+            .args(["scaffold", "--kind", "generic", "--title", title])
+            .args(["--path", &format!("docs/{title}.md")])
+            .args(more)
+            .output()
+            .unwrap()
+    };
+    let made: Value = serde_json::from_slice(&scaffold("a", &[]).stdout).unwrap();
+    assert_eq!(made["ok"], true, "{made}");
+    assert_eq!(
+        made["data"]["content"],
+        "---\nid: \"generic-docs-a\"\ntitle: \"a\"\nkind: \"generic\"\nstatus: \"active\"\n\
+         created: 2026-03-04\n---\n\n# a\n"
     );
-    assert_eq!(data.get("written").and_then(Value::as_bool), Some(true));
-    let content = fs::read_to_string(tmp.path().join("docs/test.md")).unwrap();
-    assert!(
-        content.contains("priority: 0"),
-        "expected integer default, got:\n{content}"
+    let findings: Vec<&str> = (made["warnings"].as_array().unwrap().iter())
+        .filter_map(warning_msg)
+        .collect();
+    for field in ["reviewed", "decision_date", "effort", "priority"] {
+        assert!(
+            findings.iter().any(|said| said.contains(field)),
+            "{field}: {findings:?}"
+        );
+    }
+    let check = envelope_of(nodex(root).arg("check")).to_string();
+    assert_eq!(
+        check.matches("missing required field").count(),
+        4,
+        "{check}"
     );
 
-    // Subsequent build + check should not flag the scaffolded file.
-    nodex(tmp.path()).arg("build").assert().success();
-    let check_data = run_json(nodex(tmp.path()).arg("check"));
-    assert_eq!(
-        check_data.get("has_errors").and_then(Value::as_bool),
-        Some(false),
-        "check should find no errors; got: {check_data}"
+    // A requirement a supplied value brings on is met where the answer is known.
+    let given = [
+        "--field=team=core",
+        "--field=reviewed=2026-03-01",
+        "--field=decision_date=2026-03-01",
+        "--field=effort=3",
+        "--field=priority=low",
+    ];
+    let made: Value = serde_json::from_slice(&scaffold("b", &given).stdout).unwrap();
+    let content = made["data"]["content"].as_str().unwrap();
+    assert!(
+        content.contains("priority: low\ncreated: 2026-03-04\nupdated: 2026-03-04\n"),
+        "{made}"
     );
+}
+
+/// The draft `check --content` accepts is a whole document, and a body is not:
+/// written below scaffold's own block, the draft's would be text.
+#[test]
+fn scaffold_refuses_a_body_that_opens_with_frontmatter() {
+    let tmp = scratch();
+    init_project(tmp.path());
+    let scaffold = |body: &str| {
+        nodex(tmp.path())
+            .args(["scaffold", "--kind", "generic", "--title", "D"])
+            .args(["--path", "docs/d.md", "--body", "-"])
+            .write_stdin(body.to_string())
+            .output()
+            .unwrap()
+    };
+    let refused = scaffold("---\nstatus: archived\nowner: kim\n---\n# D\n");
+    assert_eq!(refused.status.code(), Some(2));
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(refused["error"]["code"], "INVALID_ARGUMENT");
+    assert!(!tmp.path().join("docs/d.md").exists());
+
+    let ruled = scaffold("---\nA note: read this first.\n\n---\n# D\n");
+    assert!(ruled.status.success(), "a rule is not frontmatter");
 }
 
 #[test]
@@ -178,50 +214,6 @@ fn scaffold_rejects_non_md_extension() {
         parsed.pointer("/error/code").and_then(Value::as_str),
         Some("INVALID_ARGUMENT")
     );
-}
-
-#[test]
-fn scaffold_satisfies_cross_field_keyed_on_its_own_defaults() {
-    // The self-consistency invariant at its hardest: a `cross_field`
-    // whose `when` fires on a value scaffold ITSELF defaults (a required
-    // enum field) must still get its `require` field written. The
-    // renderer reparses the frontmatter-as-written and iterates to a
-    // fixpoint, and validation runs over the full overlay graph, so
-    // scaffold and `check` agree by construction.
-    let tmp = scratch();
-    let root = tmp.path();
-    fs::write(
-        root.join("nodex.toml"),
-        r#"
-[scope]
-include = ["docs/**/*.md"]
-[kinds]
-allowed = ["generic", "adr"]
-[[identity.id_rules]]
-kind = "*"
-template = "{kind}-{stem}"
-[schema]
-required = ["component"]
-enums = { component = ["auth", "billing"], severity = ["low", "high"] }
-cross_field = [{ when = "component exists", require = "severity" }]
-"#,
-    )
-    .unwrap();
-    nodex(root).arg("build").assert().success();
-
-    nodex(root)
-        .args(["scaffold", "--kind", "adr", "--title", "X"])
-        .args(["--path", "docs/x.md"])
-        .assert()
-        .success();
-    let written = fs::read_to_string(root.join("docs/x.md")).unwrap();
-    assert!(
-        written.contains("component:") && written.contains("severity:"),
-        "the cross_field require keyed on a defaulted field is written:\n{written}"
-    );
-    // The whole point: the tool's own check passes its own output.
-    nodex(root).arg("build").assert().success();
-    nodex(root).arg("check").assert().success();
 }
 
 #[test]
@@ -710,10 +702,9 @@ fn scaffold_field_supersedes_cycle_refused() {
 }
 
 #[test]
-fn scaffold_with_content_refuses_unfilled_required_placeholder_then_passes_with_field() {
-    // Strategy 3: supplying content engages the strict gate — the
-    // placeholder a default-only scaffold writes as an advisory now
-    // refuses, and --field is the documented remedy.
+fn scaffold_with_content_refuses_a_missing_required_field_then_passes_with_it() {
+    // Supplying content engages the strict gate: what a scaffold with none
+    // advises about refuses here, and --field is the documented remedy.
     let tmp = scratch();
     fs::write(
         tmp.path().join("nodex.toml"),
@@ -762,10 +753,8 @@ fn scaffold_with_content_refuses_unfilled_required_placeholder_then_passes_with_
 }
 
 #[test]
-fn scaffold_default_path_still_writes_with_placeholder_warnings() {
-    // Strategy 2: a default-only scaffold keeps the write-and-advise
-    // contract — the placeholder required field rides the warnings
-    // array, never a refusal.
+fn scaffold_without_content_writes_and_lists_what_to_fill_in() {
+    // The missing required field rides the warnings array, never a refusal.
     let tmp = scratch();
     fs::write(
         tmp.path().join("nodex.toml"),
@@ -789,7 +778,7 @@ fn scaffold_default_path_still_writes_with_placeholder_warnings() {
     assert!(
         warnings.iter().any(|w| w["code"] == "violations_introduced"
             && warning_msg(w).is_some_and(|m| m.contains("required_field"))),
-        "the unfilled placeholder is an advisory: {warnings:?}"
+        "the missing field is an advisory: {warnings:?}"
     );
     assert!(tmp.path().join("docs/advised.md").exists());
 }
@@ -857,34 +846,4 @@ fn scaffold_field_bad_builtin_value_refused_via_field_parse() {
         "{envelope}"
     );
     assert!(!tmp.path().join("docs/bad-date.md").exists());
-}
-
-#[test]
-fn scaffold_cross_field_when_keyed_on_supplied_field_emits_require() {
-    // The cross_field fixpoint reparses the frontmatter as written, so
-    // a `when` keyed on a *supplied* value fires and its `require`
-    // field is emitted (here with an enum-valid default).
-    let tmp = scratch();
-    fs::write(
-        tmp.path().join("nodex.toml"),
-        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [schema]\n\
-         enums = { component = [\"auth\", \"billing\"], auth_review = [\"pending\", \"done\"] }\n\
-         cross_field = [{ when = \"component=auth\", require = \"auth_review\" }]\n",
-    )
-    .unwrap();
-    let data = run_json(
-        nodex(tmp.path())
-            .args(["scaffold", "--kind", "generic", "--title", "Auth Thing"])
-            .args(["--path", "docs/auth-thing.md", "--field", "component=auth"]),
-    );
-    let content = data.get("content").and_then(Value::as_str).unwrap();
-    assert!(content.contains("component: auth"), "{content}");
-    assert!(
-        content.contains("auth_review: \"pending\""),
-        "the require keyed on the supplied value is emitted: {content}"
-    );
-
-    nodex(tmp.path()).arg("build").assert().success();
-    nodex(tmp.path()).arg("check").assert().success();
 }

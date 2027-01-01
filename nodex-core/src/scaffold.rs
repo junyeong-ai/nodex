@@ -1,12 +1,12 @@
 //! Scaffold new document nodes.
 //!
-//! Creates a valid frontmatter + body skeleton obeying the project's
-//! config (kind inference, id rules, required fields, enum defaults,
-//! cross-field constraints). AI agents use this to avoid frontmatter
-//! typos and missing-field errors when creating new documents — and,
-//! via [`ScaffoldSpec::body`] / [`ScaffoldSpec::fields`], to land real
-//! content through the one guarded creation seam instead of hand-
-//! writing files around it.
+//! Writes the frontmatter a new document has at birth — its identity, the
+//! status its kind starts at, today's date where the project asks when it was
+//! created or updated — and what the caller supplies
+//! ([`ScaffoldSpec::fields`], [`ScaffoldSpec::body`]). A field the project
+//! requires and nobody has answered yet is left out, so `check` goes on
+//! saying it is missing: a value written in its place would answer for the
+//! author.
 //!
 //! Creation paths come from `scaffold.paths` or an explicit path;
 //! classification globs never choose where a document is created.
@@ -17,9 +17,9 @@
 //! the composed document is overlaid, and the proposal answers for
 //! exactly the Error-severity violations it *introduces* — when the
 //! caller supplied content or the write replaces a document. A new
-//! document of config-derived defaults keeps its write-and-advise
-//! behaviour: the same findings ride the envelope as warnings, so a
-//! fill-me-in placeholder stays scaffoldable.
+//! document the caller supplied nothing for is written all the same: its own
+//! findings are the list of what to fill in, and ride the envelope as
+//! warnings.
 
 use globset::Glob;
 use jiff::civil::Date;
@@ -28,14 +28,13 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
-use crate::config::{Config, FieldType, parse_when};
+use crate::config::{Config, parse_when};
 use crate::error::{Error, Result};
 use crate::model::{Graph, Kind};
 use crate::parser::identity::infer_id;
 use crate::warning::Warning;
 
-/// User-supplied scaffold parameters. All override fields are optional;
-/// [`scaffold`] fills in the rest from config.
+/// User-supplied scaffold parameters. All override fields are optional.
 #[derive(Debug, Clone)]
 pub struct ScaffoldSpec {
     pub kind: Kind,
@@ -48,9 +47,8 @@ pub struct ScaffoldSpec {
     /// skeleton.
     pub body: Option<String>,
     /// Caller-supplied frontmatter fields as `(key, YAML value)` pairs,
-    /// rendered right after the four identity lines — they enter the
-    /// cross_field reparse-fixpoint, so a `when` keyed on a supplied value
-    /// fires by construction. A key whose value has a canonical source — a
+    /// rendered right after the four identity lines. A key whose value has a
+    /// canonical source — a
     /// dedicated spec field, config derivation, or the structural
     /// filesystem path — is refused (`validate_field_keys` names the exact
     /// set), as are duplicate keys.
@@ -120,6 +118,15 @@ pub fn scaffold(
         )));
     }
     validate_field_keys(&spec.fields)?;
+    if let Some(line) = (spec.body.as_deref())
+        .map(crate::parser::frontmatter::canonicalize)
+        .and_then(|body| crate::parser::frontmatter::authored_block(&body))
+    {
+        return Err(Error::InvalidArgument(format!(
+            "the body opens a frontmatter block on line {line}, and scaffold writes the document's \
+             own; pass the text below the block, and its fields with --field"
+        )));
+    }
 
     // 2. Build the before-graph live from the working tree (read-only,
     //    cache untouched) — the one graph that drives sequence
@@ -380,14 +387,13 @@ pub fn scaffold(
     // supplied real content or the write replaces a document: an introduced
     // Error-severity violation refuses the scaffold — every finding is
     // satisfiable via `--field` / a corrected body. Strategy 2 otherwise:
-    // config-derived defaults stay scaffoldable and the same findings ride
-    // the envelope as fill-me-in advisories.
+    // the same findings ride the envelope as the list of what to fill in.
     let replaces_document = before.graph.node_by_path(&rel_path).is_some();
     let refusal = if spec.body.is_some() || !spec.fields.is_empty() || replaces_document {
         introduced.refusal(format!("scaffold of {target:?}"))
     } else {
-        // A config-derived default is a placeholder, and a placeholder's own
-        // findings are the list of fields to fill in. Nothing else is: a
+        // A new document's own findings are the list of fields to fill in.
+        // Nothing else is: a
         // filename that duplicates somebody's number is a conflict *with*
         // them, not a to-do list, and no shape of input makes it one.
         introduced
@@ -578,104 +584,75 @@ fn sequence_maximum(graph: &Graph, matcher: &globset::GlobMatcher, pattern: &str
 
 // ─── frontmatter rendering ──────────────────────────────────────────
 
-/// Render a YAML frontmatter body (without `---` delimiters) that carries
-/// every field the project's `required` + `cross_field` rules ask of `kind`.
-/// A field only its author can fill is written empty, which `check` reports
-/// as missing until it is filled. Shared between `scaffold` (creating a new
-/// file, where `fields` carries the caller's supplied pairs) and `migrate`
-/// (injecting frontmatter into a bare file, `fields = &[]`).
-///
-/// Supplied `fields` render right after the four identity lines and
-/// enter `seen` before the defaults and the cross_field fixpoint, so a
-/// supplied value preempts its default and a `when` keyed on it fires
-/// by reparse, never by stand-in.
-pub fn render_default_frontmatter(
-    id: &str,
-    title: &str,
-    kind: &str,
-    fields: &[(String, String)],
-    config: &Config,
-    today: Date,
-) -> String {
-    let required: Vec<String> = config.required_for(kind).to_vec();
-    let today_field = today.to_string();
+/// The frontmatter of a new document, without its fences: its identity, the
+/// status its kind starts at, the supplied fields, and today's date as
+/// `created` or `updated` where a schema rule asks the document for it.
+fn render_frontmatter(id: &str, spec: &ScaffoldSpec, config: &Config, today: Date) -> String {
+    let kind = spec.kind.as_str();
+    let mut lines: Vec<String> = [
+        ("id", id),
+        ("title", &spec.title),
+        ("kind", kind),
+        ("status", config.initial_status_for(kind)),
+    ]
+    .into_iter()
+    .map(|(field, value)| quoted(field, value))
+    .chain(
+        spec.fields
+            .iter()
+            .map(|(key, value)| format!("{key}: {value}")),
+    )
+    .collect();
 
-    let mut lines: Vec<String> = Vec::new();
-
-    lines.push(format!("id: {}", crate::yaml_text::quote(id)));
-    lines.push(format!("title: {}", crate::yaml_text::quote(title)));
-    lines.push(format!("kind: {}", crate::yaml_text::quote(kind)));
-    lines.push(format!(
-        "status: {}",
-        crate::yaml_text::quote(config.initial_status_for(kind))
-    ));
-
-    let mut seen: std::collections::BTreeSet<String> = ["id", "title", "kind", "status"]
+    // Which conditional requirements apply is asked of the document those
+    // lines make, as `check` will ask it. One that does not parse has no
+    // answer, and the gate refuses it.
+    let asked_for = |field: &str| {
+        config
+            .required_for(kind)
+            .iter()
+            .any(|required| required == field)
+            || crate::parser::frontmatter::parse_frontmatter_with_relations(
+                Path::new("scaffold"),
+                &format!("---\n{}\n---\n", lines.join("\n")),
+                &config.parser.frontmatter_relations,
+            )
+            .is_ok_and(|(node, _)| {
+                config.cross_field_for(kind).iter().any(|rule| {
+                    let when = parse_when(&rule.when).expect("validated by Config::load");
+                    rule.require == field
+                        && crate::rules::schema::predicate_matches_node(&when, &node)
+                })
+            })
+    };
+    let born: Vec<String> = ["created", "updated"]
         .into_iter()
-        .map(String::from)
+        .filter(|field| !spec.fields.iter().any(|(key, _)| key == field) && asked_for(field))
+        .map(|field| format!("{field}: {today}"))
         .collect();
-    for (key, value) in fields {
-        lines.push(format!("{key}: {value}"));
-        seen.insert(key.clone());
-    }
-    for field in &required {
-        if seen.contains(field) {
-            continue;
-        }
-        lines.push(format!(
-            "{field}: {}",
-            default_for_field(field, kind, config, &today_field)
-        ));
-        seen.insert(field.clone());
-    }
-
-    // Honour cross_field (global + per-kind) with the reparse-the-real-
-    // node discipline the lifecycle write-seam uses: evaluate every
-    // predicate against a node parsed from the frontmatter *as written
-    // so far*, never a synthetic stand-in — so scaffold and `check`
-    // agree by construction about which predicates fire (a `when` keyed
-    // on a required/enum field scaffold itself just defaulted, or on a
-    // caller-supplied value, must see that value). Iterate to a
-    // fixpoint: one emitted `require` field can itself satisfy or
-    // trigger another `when`. Bounded by the cross_field count — each
-    // round emits only fields not yet `seen` and never removes one.
-    loop {
-        let snapshot = format!("---\n{}\n---\n", lines.join("\n"));
-        let Ok((node, _)) = crate::parser::frontmatter::parse_frontmatter_with_relations(
-            Path::new("scaffold"),
-            &snapshot,
-            &config.parser.frontmatter_relations,
-        ) else {
-            break;
-        };
-        let mut emitted = false;
-        for cf in config.cross_field_for(kind) {
-            if seen.contains(&cf.require) {
-                continue;
-            }
-            // `Config::load` parses every `cross_field.when`
-            // (`validate_cross_field_syntax`), so the predicate always
-            // parses here.
-            let predicate = parse_when(&cf.when).expect("validated by Config::load");
-            if !crate::rules::schema::predicate_matches_node(&predicate, &node)
-                || !crate::rules::schema::is_field_missing(&node, &cf.require)
-            {
-                continue;
-            }
-            lines.push(format!(
-                "{}: {}",
-                cf.require,
-                default_for_field(&cf.require, kind, config, &today_field)
-            ));
-            seen.insert(cf.require.clone());
-            emitted = true;
-        }
-        if !emitted {
-            break;
-        }
-    }
-
+    lines.extend(born);
     lines.join("\n")
+}
+
+/// The frontmatter of a document that has none, without its fences: what its
+/// path and its text say. What only its author knows, its status and its dates
+/// among them, is left out.
+pub fn frontmatter_of_bare(path: &Path, body: &str, id: &str, config: &Config) -> String {
+    let title = crate::parser::frontmatter::first_h1(body);
+    let kind = crate::parser::identity::declared_kind(path, &config.identity);
+    [
+        Some(quoted("id", id)),
+        title.map(|title| quoted("title", &title)),
+        kind.map(|kind| quoted("kind", kind.as_str())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+fn quoted(field: &str, value: &str) -> String {
+    format!("{field}: {}", crate::yaml_text::quote(value))
 }
 
 fn render_document(
@@ -685,14 +662,7 @@ fn render_document(
     config: &Config,
     today: Date,
 ) -> String {
-    let frontmatter = render_default_frontmatter(
-        id,
-        &spec.title,
-        spec.kind.as_str(),
-        &spec.fields,
-        config,
-        today,
-    );
+    let frontmatter = render_frontmatter(id, spec, config, today);
 
     if let Some(body) = &spec.body {
         // The supplied bytes ARE the body — composed verbatim after the
@@ -721,49 +691,6 @@ fn render_document(
     };
 
     format!("---\n{frontmatter}\n---\n\n# {body_heading}\n")
-}
-
-fn default_for_field(field: &str, kind: &str, config: &Config, today: &str) -> String {
-    // The merged (global + override) views, the ones the rules consume, so
-    // scaffold's defaults and check's expectations cannot drift.
-    // Every arm here returns a *rendered* YAML scalar, because the caller
-    // interpolates it straight into a frontmatter line. An enum value is the
-    // one arm whose text comes from the project rather than from this
-    // function, so it is the one that has to be quoted: a value carrying
-    // `: ` renders a line YAML cannot read, and the document the tool just
-    // wrote loses its node entirely — the write turning a missing field into
-    // a destroyed document. Quoting does not change the parsed value, so the
-    // enum rule still sees exactly what the config declared.
-    let enums = config.enums_for(kind);
-    if let Some(allowed) = enums.get(field)
-        && let Some(first) = allowed.first()
-    {
-        return crate::yaml_text::quote(first);
-    }
-
-    let types = config.types_for(kind);
-    if let Some(ty) = types.get(field) {
-        return match ty {
-            FieldType::Date => today.to_string(),
-            FieldType::Integer => "0".to_string(),
-            FieldType::Bool => "false".to_string(),
-            FieldType::String => "\"\"".to_string(),
-        };
-    }
-
-    if config.parser.is_relation_field(field) {
-        return "[]".to_string();
-    }
-
-    // Built-in field conventions
-    match field {
-        "created" | "updated" | "reviewed" => today.to_string(),
-        "owner" | "superseded_by" => "\"\"".to_string(),
-        // An empty list, not `""`: one string is a list of one, which
-        // would cite a document named "".
-        "supersedes" | "implements" | "related" | "tags" | "covers" => "[]".to_string(),
-        _ => "\"\"".to_string(),
-    }
 }
 
 // ─── collision detection ────────────────────────────────────────────

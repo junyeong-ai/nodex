@@ -884,57 +884,26 @@ fn dropping_a_chord_is_not_a_cycle_the_edit_closed() {
     );
 }
 
-/// Every default the renderer emits is a YAML scalar it produced, except the
-/// one whose text comes from the project — so that is the one that has to be
-/// quoted.
-///
-/// An enum value carrying `: ` rendered a line YAML cannot read, and the
-/// document the tool had just written lost its node entirely: a command whose
-/// whole claim is that it derives from config turned a missing field into a
-/// destroyed document.
+/// A status is the project's own text, and one carrying `: ` is a line YAML
+/// reads as something else unless it is quoted.
 #[test]
-fn a_config_derived_default_is_written_as_the_value_the_config_declared() {
+fn a_declared_initial_status_is_written_as_the_value_the_config_declared() {
     let tmp = scratch();
     let root = tmp.path();
     fs::write(
         root.join("nodex.toml"),
         "[scope]\ninclude = [\"docs/**/*.md\"]\n\
-         [kinds]\nallowed = [\"generic\"]\n\
-         [schema]\nrequired = [\"stage\"]\n\
-         [schema.enums]\nstage = [\"draft: early\", \"final\"]\n\
-         [detection]\norphan_ok_kinds = [\"generic\"]\n",
+         [statuses]\nallowed = [\"draft: early\", \"final\"]\nterminal = [\"final\"]\n\
+         initial = \"draft: early\"\n",
     )
     .unwrap();
-    write_doc(root, "docs/bare.md", "# Bare\n");
-    let before = envelope_of(nodex(root).arg("check"));
-    let rules: Vec<&str> = before
-        .pointer("/data/violations")
-        .and_then(Value::as_array)
-        .expect("violations")
-        .iter()
-        .filter_map(|v| v["rule_id"].as_str())
-        .collect();
-    assert_eq!(rules, ["required_field"]);
-
-    nodex(root).args(["migrate", "--apply"]).assert().success();
-    let after = envelope_of(nodex(root).arg("check"));
-    assert_eq!(
-        after.pointer("/data/violations").and_then(Value::as_array),
-        Some(&vec![]),
-        "the injection filled the field rather than destroying the document: {after}"
-    );
-
-    // And `scaffold`, which shares the renderer, writes the same value.
-    let content = run_envelope(
-        nodex(root)
-            .args(["scaffold", "--kind", "generic", "--title", "New"])
-            .args(["--path", "docs/new.md", "--dry-run"]),
-    );
-    let content = content
-        .pointer("/data/content")
-        .and_then(Value::as_str)
-        .expect("content");
-    assert!(content.contains("stage: \"draft: early\""), "{content}");
+    nodex(root)
+        .args(["scaffold", "--kind", "generic", "--title", "New"])
+        .args(["--path", "docs/new.md"])
+        .assert()
+        .success();
+    let node = run_json(nodex(root).args(["query", "node", "generic-docs-new"]));
+    assert_eq!(node["node"]["status"], "draft: early", "{node}");
 }
 
 /// A proposal that puts a document somewhere puts every directory on the way

@@ -8,6 +8,7 @@ exit: 0
     "applied": false,
     "changes": [
       {
+        "frontmatter": "id: \"generic-legacy\"\ntitle: \"Legacy note\"",
         "id": "generic-legacy",
         "kind": "generic",
         "path": "docs/legacy.md"

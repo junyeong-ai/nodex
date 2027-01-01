@@ -282,6 +282,12 @@ pub enum ParseError {
     #[error("frontmatter missing closing delimiter")]
     FrontmatterDelimiter,
 
+    #[error(
+        "frontmatter opens on line {line}, and only a block opening the file is read; move it to \
+         line 1"
+    )]
+    FrontmatterDisplaced { line: usize },
+
     #[error("frontmatter is not a YAML mapping")]
     FrontmatterShape,
 

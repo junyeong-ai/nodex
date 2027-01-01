@@ -54,6 +54,8 @@ pub struct MigrationChange {
     pub path: String,
     pub id: String,
     pub kind: String,
+    /// The block written above the document's text, without its fences.
+    pub frontmatter: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

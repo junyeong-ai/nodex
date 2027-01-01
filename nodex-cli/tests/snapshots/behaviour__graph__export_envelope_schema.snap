@@ -4372,6 +4372,10 @@ exit: 0
           "MigrationChange": {
             "description": "One planned (or applied) frontmatter injection inside `migrate`.",
             "properties": {
+              "frontmatter": {
+                "description": "The block written above the document's text, without its fences.",
+                "type": "string"
+              },
               "id": {
                 "type": "string"
               },
@@ -4385,7 +4389,8 @@ exit: 0
             "required": [
               "path",
               "id",
-              "kind"
+              "kind",
+              "frontmatter"
             ],
             "type": "object"
           },

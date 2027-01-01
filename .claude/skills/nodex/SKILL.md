@@ -59,8 +59,8 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 - A draft without `kind:` is judged as the kind its path infers, and the rules of the kind
   you meant stay silent. `nodex classify <path>` shows the inference.
 - `scaffold`, `rename`, `retarget`: run `--dry-run` first and read `warnings`.
-- `scaffold` fills a required field it can guess (today, `0`, the first allowed value),
-  and `check` accepts the guess. Set the real value.
+- `scaffold` and `migrate` leave out a required field they do not know, and `check` reports
+  it missing. Ask for the value; a made-up one passes.
 - Supersede: create the successor, then `nodex retarget <old> <new> --supersede`.
   `lifecycle supersede` leaves every citation on the old document.
 

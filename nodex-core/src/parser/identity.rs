@@ -25,8 +25,14 @@ pub const FALLBACK_KIND: &str = "generic";
 /// `fallback_id_template` — every document always gets an id.
 pub const FALLBACK_ID_TEMPLATE: &str = "{kind}-{path_slug}";
 
-/// Infer document kind from path using config rules. First match wins.
+/// The kind a document without one has: what [`declared_kind`] gives its
+/// path, else the fallback.
 pub fn infer_kind(path: &Path, identity: &IdentityConfig) -> Kind {
+    declared_kind(path, identity).unwrap_or_else(|| Kind::new(FALLBACK_KIND))
+}
+
+/// The kind the first `identity.kind_rules` entry matching `path` declares.
+pub fn declared_kind(path: &Path, identity: &IdentityConfig) -> Option<Kind> {
     let path_str = crate::path_guard::forward_string(path);
 
     for rule in &identity.kind_rules {
@@ -34,11 +40,10 @@ pub fn infer_kind(path: &Path, identity: &IdentityConfig) -> Kind {
             .expect("validated by Config::load")
             .compile_matcher();
         if matcher.is_match(&path_str) {
-            return Kind::new(&rule.kind);
+            return Some(Kind::new(&rule.kind));
         }
     }
-
-    Kind::new(FALLBACK_KIND)
+    None
 }
 
 /// Infer document id from path and kind using config template rules.

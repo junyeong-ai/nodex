@@ -1275,15 +1275,11 @@ fn scaffold_force_refuses_overwriting_a_frontmatter_frozen_record() {
     );
 }
 
-/// `migrate` injects a whole frontmatter block, which changes every field in
-/// it. A document born terminal (`statuses.initial` is itself terminal) has its
-/// locks armed from the baseline, so one of those fields is a write the
-/// project's own `check` rejects — and exactly that one is what the seam keeps
-/// back. Injecting the rest introduces nothing: the field the lock froze is
-/// still absent, so the finding the document already carried is the same
-/// finding it carries afterwards.
+/// A document born terminal has its locks armed from the baseline. `migrate`
+/// writes what the document already inferred, so a lock over every field it
+/// writes holds nothing against it.
 #[test]
-fn migrate_injects_around_a_field_the_baseline_locks() {
+fn migrate_moves_nothing_a_lock_holds() {
     let tmp = scratch();
     let project = tmp.path();
     let git = git_runner(project);
@@ -1293,42 +1289,26 @@ fn migrate_injects_around_a_field_the_baseline_locks() {
         "[scope]\ninclude = [\"docs/**/*.md\"]\n\
          [statuses]\nallowed = [\"sealed\", \"active\"]\nterminal = [\"sealed\"]\n\
          initial = \"sealed\"\n\
-         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n\
-         [schema]\nrequired = [\"owner\"]\n\
-         [[rules.frontmatter_immutable]]\nname = \"locked-owner\"\nfields = [\"owner\"]\n\
+         [[identity.kind_rules]]\nglob = \"docs/*\"\nkind = \"generic\"\n\
+         [[rules.frontmatter_immutable]]\nname = \"locked\"\n\
+         fields = [\"title\", \"kind\", \"status\"]\n\
+         [[rules.body_immutable]]\nname = \"frozen\"\nmode = \"frozen\"\n\
          [rules]\nimmutable_baseline = \"HEAD\"\n",
     )
     .unwrap();
-    let bare = "# Legacy\n\nno frontmatter at all\n";
-    write_doc(project, "docs/legacy.md", bare);
+    write_doc(
+        project,
+        "docs/legacy.md",
+        "# Legacy\n\nno frontmatter at all\n",
+    );
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "a bare legacy document"]);
 
-    let envelope = run_envelope(nodex(project).args(["migrate", "--apply"]));
-    assert_eq!(
-        envelope["data"]["total"], 1,
-        "what the lock does not freeze is still migrated: {envelope}"
-    );
-    assert!(
-        envelope
-            .get("warnings")
-            .and_then(Value::as_array)
-            .expect("warnings")
-            .iter()
-            .filter_map(warning_msg)
-            .any(|m| m.contains("frontmatter `owner`")
-                && m.contains("frontmatter_immutable/locked-owner")),
-        "and the field kept back is named with the rule that froze it: {envelope}"
-    );
-    let migrated = fs::read_to_string(project.join("docs/legacy.md")).unwrap();
-    assert!(
-        migrated.contains("id:") && !migrated.contains("owner:"),
-        "the block lands without the locked field: {migrated:?}"
-    );
-    assert!(
-        migrated.ends_with(bare),
-        "and the body is untouched: {migrated:?}"
-    );
+    let migrated = run_json(nodex(project).args(["migrate", "--apply"]));
+    assert_eq!(migrated["completion"], "complete", "{migrated}");
+    assert_eq!(migrated["total"], 1, "{migrated}");
+    let check = run_json(nodex(project).arg("check"));
+    assert_eq!(check["has_errors"], false, "{check}");
 }
 
 /// The config the part-granular lock fixtures share: a frozen body for one

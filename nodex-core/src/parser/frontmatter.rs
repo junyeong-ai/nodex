@@ -71,7 +71,8 @@ fn is_fence_line(line: &str) -> bool {
 /// for a fenceless document and
 /// [`ParseError::FrontmatterDelimiter`] for a fence that opens but
 /// never closes — an opened fence is a declaration of intent, never
-/// silently re-read as body prose.
+/// silently re-read as body prose. So is a block that opens further down
+/// ([`ParseError::FrontmatterDisplaced`]).
 ///
 /// Callers must pass content already run through [`canonicalize`] —
 /// line-ending and BOM concerns belong to that single seam.
@@ -82,7 +83,10 @@ pub fn split_frontmatter(
         return Ok((None, content));
     };
     if !is_fence_line(first_line) {
-        return Ok((None, content));
+        return match authored_block(content) {
+            Some(line) => Err(ParseError::FrontmatterDisplaced { line }),
+            None => Ok((None, content)),
+        };
     }
     let mut offset = 0usize;
     loop {
@@ -107,6 +111,26 @@ pub fn split_frontmatter(
             None => return Err(ParseError::FrontmatterDelimiter),
         }
     }
+}
+
+/// The line `text` opens a frontmatter block on, past any blank lines and HTML
+/// comments. A block between two rules is one only where its YAML sets a field
+/// every document has: a paragraph between rules can read as YAML, and does not
+/// say `status:`.
+pub(crate) fn authored_block(text: &str) -> Option<usize> {
+    let mut rest = text.trim_start();
+    while let Some(comment) = rest.strip_prefix("<!--") {
+        rest = comment.split_once("-->")?.1.trim_start();
+    }
+    if !is_fence_line(rest.split_once('\n')?.0) {
+        return None;
+    }
+    let (yaml, _) = split_frontmatter(rest).ok()?;
+    let block: yaml_serde::Value = yaml_serde::from_str(yaml?).ok()?;
+    crate::config::BUILTIN_FRONTMATTER_FIELDS
+        .iter()
+        .any(|field| block.get(field).is_some())
+        .then(|| text[..text.len() - rest.len()].matches('\n').count() + 1)
 }
 
 /// Parse frontmatter YAML into a partial Node (id/kind may need inference).
@@ -177,7 +201,13 @@ pub fn parse_frontmatter_with_relations(
     let title = raw
         .title
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| extract_h1(body, path));
+        .or_else(|| first_h1(body))
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("untitled")
+                .to_string()
+        });
 
     // Compute body fingerprints once, at the only place that owns the
     // body string. `body_hash` powers `body_immutable.frozen`;
@@ -450,11 +480,8 @@ fn coerce_string_list(
     }
 }
 
-/// Extract the first H1 heading via pulldown-cmark, concatenating its
-/// text + inline-code children. Falls back to the filename stem when
-/// no H1 exists. Re-exported by `parser` module for callers (migrate)
-/// that need title inference without a full document parse.
-pub fn extract_h1(body: &str, path: &Path) -> String {
+/// The first H1 heading that says anything, its text and inline code joined.
+pub fn first_h1(body: &str) -> Option<String> {
     use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 
     let mut depth: u32 = 0;
@@ -470,7 +497,7 @@ pub fn extract_h1(body: &str, path: &Path) -> String {
             Event::End(TagEnd::Heading(HeadingLevel::H1)) if depth > 0 => {
                 let trimmed = buf.trim();
                 if !trimmed.is_empty() {
-                    return trimmed.to_string();
+                    return Some(trimmed.to_string());
                 }
                 depth = 0;
                 buf.clear();
@@ -479,15 +506,29 @@ pub fn extract_h1(body: &str, path: &Path) -> String {
             _ => {}
         }
     }
-    path.file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("untitled")
-        .to_string()
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_is_frontmatter_by_the_fields_it_sets() {
+        for (text, line) in [
+            ("---\ntitle: x\n---\n", Some(1)),
+            ("\n  \n---\nstatus: archived\n---\n", Some(3)),
+            ("<!-- a\nb --> <!-- c -->\n---\ntags: [x]\n---\n", Some(3)),
+            ("# Title\n---\nstatus: archived\n---\n", None),
+            ("\n---\nNote: mind the gap\n---\n", None),
+            ("\n---\nplain words\n---\n", None),
+            ("\n---\nstatus: never closed\n", None),
+            ("<!-- never closed\n---\nid: a\n---\n", None),
+            ("", None),
+        ] {
+            assert_eq!(authored_block(text), line, "{text:?}");
+        }
+    }
 
     #[test]
     fn split_basic_frontmatter() {
@@ -810,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    fn extract_h1_handles_setext_and_inline() {
+    fn title_is_read_from_a_setext_heading_with_inline_code() {
         let content = "---\nid: x\n---\nMy `Title`\n=========\n\nBody";
         let path = Path::new("doc.md");
         let (node, _) = parse_frontmatter(path, content).unwrap();
