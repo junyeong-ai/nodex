@@ -126,7 +126,8 @@ fn migrate_rejects_self_collision_between_bare_files() {
     // (`{kind}-{stem}` template, both stems = "foo"). Migrating both
     // would write the same `id:` to both → next build fails with
     // DUPLICATE_ID. The atomic refuse must surface DUPLICATE_ID at
-    // exit 2 and leave both files byte-for-byte unchanged.
+    // exit 2 and leave both files byte-for-byte unchanged. A plan for one of
+    // them is refused too: the other holds the id it infers, written or not.
     let tmp = scratch();
     fs::write(
         tmp.path().join("nodex.toml"),
@@ -144,21 +145,35 @@ template = "{kind}-{stem}"
     write_doc(tmp.path(), "docs/foo.md", bare);
     write_doc(tmp.path(), "specs/foo.md", bare);
 
-    let output = nodex(tmp.path())
-        .args(["migrate", "--apply"])
-        .output()
-        .expect("ran");
-    assert_eq!(output.status.code(), Some(2));
-    let env: Value = serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim())
-        .expect("json envelope");
-    assert_eq!(
-        env.pointer("/error/code").and_then(Value::as_str),
-        Some("DUPLICATE_ID")
-    );
+    for args in [&["migrate", "--apply"][..], &["migrate", "docs/foo.md"]] {
+        let output = nodex(tmp.path()).args(args).output().expect("ran");
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let env: Value = serde_json::from_slice(&output.stdout).expect("json envelope");
+        assert_eq!(env["error"]["code"], "DUPLICATE_ID", "{args:?}: {env}");
+    }
     let docs_foo = fs::read_to_string(tmp.path().join("docs/foo.md")).unwrap();
     let specs_foo = fs::read_to_string(tmp.path().join("specs/foo.md")).unwrap();
     assert_eq!(docs_foo, bare, "first bare file must remain untouched");
     assert_eq!(specs_foo, bare, "second bare file must remain untouched");
+}
+
+#[test]
+fn migrate_refuses_a_named_path_that_is_no_document() {
+    let tmp = scratch();
+    init_project(tmp.path());
+    write_doc(tmp.path(), "docs/a.md", "# A\n");
+
+    let output = nodex(tmp.path())
+        .args(["migrate", "--apply", "docs/a.md", "docs/typo.md"])
+        .output()
+        .expect("ran");
+    assert_eq!(output.status.code(), Some(2));
+    let env: Value = serde_json::from_slice(&output.stdout).expect("json envelope");
+    assert_eq!(env["error"]["code"], "INVALID_ARGUMENT", "{env}");
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("docs/a.md")).unwrap(),
+        "# A\n"
+    );
 }
 
 #[test]

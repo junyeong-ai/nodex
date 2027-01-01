@@ -188,7 +188,7 @@ flowchart LR
 | `nodex build` | `graph.json`과 캐시 쓰기, `--full`은 기존 캐시 무시 |
 | `nodex status` | `graph.json`이 파일과 일치하는지 확인 |
 | `nodex classify <path>...` | 경로가 받게 될 kind, id, status |
-| `nodex migrate` | frontmatter 없는 파일에 넣을 내용 계획, `--apply`로 쓰기 |
+| `nodex migrate [<path>...]` | frontmatter 없는 파일(전체 또는 지정한 것)에 넣을 내용 계획, `--apply`로 쓰기 |
 | **찾기** | |
 | `nodex query search <keyword>` | id, 제목, 태그 검색 |
 | `nodex query nodes` | kind, status, 태그, 필드, 본문으로 거르기 |

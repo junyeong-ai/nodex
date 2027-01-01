@@ -46,8 +46,9 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
   content with `check --content`, and undo by hand before committing.
 - `orphan` and `stale_review` are not reasons to archive, and `lifecycle review` records
   that someone read the document.
-- `migrate --apply` writes frontmatter into every bare `.md` in scope, README.md included
-  under the default scope. Read the plan `nodex migrate` prints first.
+- `migrate --apply` without a path writes frontmatter into every bare `.md` in scope,
+  README.md included under the default scope. Name the documents, or read the plan
+  `nodex migrate` prints first.
 
 ## Editing
 

@@ -189,7 +189,7 @@ flowchart LR
 | `nodex build` | Write `graph.json` and the cache; `--full` ignores the old cache |
 | `nodex status` | Does `graph.json` match the files? |
 | `nodex classify <path>...` | The kind, id and status a path would get |
-| `nodex migrate` | Plan frontmatter for bare files; `--apply` writes it |
+| `nodex migrate [<path>...]` | Plan frontmatter for bare files, all or those named; `--apply` writes it |
 | **Find** | |
 | `nodex query search <keyword>` | Match id, title and tags |
 | `nodex query nodes` | Filter by kind, status, tag, field or body text |

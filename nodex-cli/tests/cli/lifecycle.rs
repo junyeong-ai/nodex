@@ -233,6 +233,7 @@ fn lifecycle_on_a_document_without_frontmatter_names_the_command_that_writes_one
     )
     .unwrap();
     write_doc(tmp.path(), "a.md", "# A\n");
+    write_doc(tmp.path(), "b.md", "# B\n");
     nodex(tmp.path()).arg("build").assert().success();
 
     let refused = envelope_of(nodex(tmp.path()).args([
@@ -246,7 +247,7 @@ fn lifecycle_on_a_document_without_frontmatter_names_the_command_that_writes_one
     let message = refused["error"]["message"].as_str().unwrap_or_default();
     assert!(
         message.contains("no frontmatter block to edit")
-            && message.contains("migrate --apply")
+            && message.contains("migrate --apply <path>")
             && !message.contains("parse error"),
         "{message}"
     );
@@ -256,9 +257,14 @@ fn lifecycle_on_a_document_without_frontmatter_names_the_command_that_writes_one
     );
 
     nodex(tmp.path())
-        .args(["migrate", "--apply"])
+        .args(["migrate", "--apply", "a.md"])
         .assert()
         .success();
+    assert_eq!(
+        fs::read_to_string(tmp.path().join("b.md")).unwrap(),
+        "# B\n",
+        "the remedy for one document writes no other"
+    );
     nodex(tmp.path())
         .args(["lifecycle", "set", "generic-a", "--status", "archived"])
         .assert()

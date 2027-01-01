@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::Args;
 use jiff::civil::Date;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nodex_core::command_result::{MigrateResult, MigrationChange};
@@ -15,6 +15,10 @@ use crate::format::emit_batch_write;
 /// Args for `nodex migrate`.
 #[derive(Args)]
 pub struct MigrateArgs {
+    /// Migrate only these documents, relative to the project root. Without
+    /// one, every document in scope that has no frontmatter
+    #[arg(value_name = "PATH")]
+    pub paths: Vec<String>,
     /// Actually write files (default: dry-run).
     #[arg(long)]
     pub apply: bool,
@@ -85,10 +89,10 @@ fn classify_for_injection(raw: &str, rendered: &str) -> ApplyDecision {
     }
 }
 
-/// Effective id of an existing (non-bare) file in scope. Held as a
-/// separate index so a bare file's inferred id can be checked against
-/// every already-pinned id without rebuilding the graph (which would
-/// itself fail with `DUPLICATE_ID` if the collision already existed).
+/// Effective id of a file in scope this run does not write. Held as a
+/// separate index so a planned id can be checked against every id already
+/// taken without rebuilding the graph (which would itself fail with
+/// `DUPLICATE_ID` if the collision already existed).
 struct ExistingId {
     rel_path: PathBuf,
     id: String,
@@ -115,30 +119,56 @@ pub fn run(
 
     let scan =
         nodex_core::builder::scanner::scan_scope(root, &config).context("scope scan failed")?;
-    // What was read bounds the plan, so both ways of reading nothing are
-    // stated. A scan that selected no file at all makes an empty plan
-    // indistinguishable from a project with no bare document left, and a
-    // document behind a boundary the walk did not cross is one this run will
-    // not migrate however complete the plan looks.
-    warnings.extend(nodex_core::builder::scanner::coverage_warning(
-        &scan, "migrate",
-    ));
-    warnings.extend(nodex_core::builder::scanner::boundary_warning(
-        &scan.unfollowed_in_scope,
-        "migrate",
-    ));
+    let mut named = BTreeSet::new();
+    for path in &args.paths {
+        let path = PathBuf::from(nodex_core::path_guard::normalize_for_lookup(path, root)?);
+        if !scan.admits(&path)? {
+            return Err(CoreError::InvalidArgument(format!(
+                "{:?} is no document in scope, so there is nothing to migrate there; \
+                 `nodex classify <path>` says how the scope reads it",
+                nodex_core::path_guard::forward_string(&path)
+            ))
+            .into());
+        }
+        named.insert(path);
+    }
+    if named.is_empty() {
+        // What was read bounds the plan, so both ways of reading nothing are
+        // stated. A scan that selected no file at all makes an empty plan
+        // indistinguishable from a project with no bare document left, and a
+        // document behind a boundary the walk did not cross is one this run
+        // will not migrate however complete the plan looks.
+        warnings.extend(nodex_core::builder::scanner::coverage_warning(
+            &scan, "migrate",
+        ));
+        warnings.extend(nodex_core::builder::scanner::boundary_warning(
+            &scan.unfollowed_in_scope,
+            "migrate",
+        ));
+    }
     let paths = scan.paths;
 
     // ─── Phase 1 — plan ────────────────────────────────────────────
     //
     // Walk every in-scope file, classify bare vs. has-frontmatter,
     // and record the effective id (explicit if pinned, inferred from
-    // path otherwise). No file is written in this phase.
+    // path otherwise). A file this run was not asked about still holds an
+    // id, and nothing else about it is this run's to report. No file is
+    // written in this phase.
     let mut planned: Vec<PlannedMigration> = Vec::new();
     let mut existing: Vec<ExistingId> = Vec::new();
     let completion = Completion::new(&config);
 
     for rel_path in &paths {
+        let asked = named.is_empty() || named.contains(rel_path);
+        let mut skip = |note: String| {
+            if asked {
+                warnings.push(nodex_core::Warning::new(
+                    nodex_core::WarningCode::FileSkipped,
+                    note,
+                ));
+            }
+        };
         let abs_path = root.join(rel_path);
         // Writer-skips / reader-follows: never write through a symlink —
         // the file itself, or a symlinked ancestor directory the scan
@@ -155,19 +185,9 @@ pub fn run(
             if let Ok(raw) = std::fs::read_to_string(&abs_path) {
                 let content = frontmatter::canonicalize(&raw);
                 match frontmatter::split_frontmatter(&content) {
-                    Ok((None, _)) => {
-                        warnings.push(nodex_core::Warning::new(
-                            nodex_core::WarningCode::FileSkipped,
-                            symlink_skip_note(rel_path),
-                        ));
-                    }
+                    Ok((None, _)) => skip(symlink_skip_note(rel_path)),
                     Ok((Some(_), _)) => {}
-                    Err(_) => {
-                        warnings.push(nodex_core::Warning::new(
-                            nodex_core::WarningCode::FileSkipped,
-                            unclosed_fence_skip_note(rel_path),
-                        ));
-                    }
+                    Err(_) => skip(unclosed_fence_skip_note(rel_path)),
                 }
             }
             continue;
@@ -179,12 +199,9 @@ pub fn run(
         let raw = match std::fs::read_to_string(&abs_path) {
             Ok(raw) => raw,
             Err(e) => {
-                warnings.push(nodex_core::Warning::new(
-                    nodex_core::WarningCode::FileSkipped,
-                    format!(
-                        "could not read in-scope file {}: {e}; skipped",
-                        nodex_core::path_guard::forward_string(rel_path)
-                    ),
+                skip(format!(
+                    "could not read in-scope file {}: {e}; skipped",
+                    nodex_core::path_guard::forward_string(rel_path)
                 ));
                 continue;
             }
@@ -201,10 +218,7 @@ pub fn run(
         let (yaml_opt, body) = match frontmatter::split_frontmatter(&content) {
             Ok(split) => split,
             Err(_) => {
-                warnings.push(nodex_core::Warning::new(
-                    nodex_core::WarningCode::FileSkipped,
-                    unclosed_fence_skip_note(rel_path),
-                ));
+                skip(unclosed_fence_skip_note(rel_path));
                 continue;
             }
         };
@@ -227,6 +241,13 @@ pub fn run(
                 // planning output matches what would be written.
                 let kind = identity::infer_kind(rel_path, &config.identity);
                 let inferred_id = identity::infer_id(rel_path, &kind, &config.identity);
+                if !asked {
+                    existing.push(ExistingId {
+                        rel_path: rel_path.clone(),
+                        id: inferred_id,
+                    });
+                    continue;
+                }
                 let title = frontmatter::extract_h1(body, rel_path);
                 let rendered = nodex_core::scaffold::render_default_frontmatter(
                     &inferred_id,

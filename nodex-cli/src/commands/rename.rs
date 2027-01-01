@@ -555,8 +555,8 @@ pub fn run(
                  to {to:?}: a reference naming {from:?} no longer resolves to it, and the \
                  immutability baseline, which pairs records by id, holds nothing for {to:?}. To \
                  keep {from:?}, give the document a frontmatter block with `id: {from}`; run \
-                 before a rename, `nodex migrate --apply` writes that block and the rename then \
-                 anchors the id"
+                 before a rename, `nodex migrate --apply <path>` writes that block and the rename \
+                 then anchors the id"
             ),
         ));
     }

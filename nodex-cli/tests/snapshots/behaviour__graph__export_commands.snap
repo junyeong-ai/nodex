@@ -667,6 +667,13 @@ exit: 0
         "path": [
           "migrate"
         ],
+        "positionals": [
+          {
+            "name": "paths",
+            "repeatable": true,
+            "required": false
+          }
+        ],
         "schema": "migrate"
       },
       {

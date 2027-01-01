@@ -97,7 +97,7 @@ pub enum Error {
     /// The document parses — the graph holds it — so this is not
     /// [`Self::Parse`]; it shares that code because either way the seam
     /// cannot edit the document as written, and the message names the remedy.
-    #[error("no frontmatter block to edit in {0}; `nodex migrate --apply` writes one")]
+    #[error("no frontmatter block to edit in {0}; `nodex migrate --apply <path>` writes one")]
     FrontmatterAbsent(PathBuf),
 
     /// `nodex.toml` declares something this binary cannot honour: a value
