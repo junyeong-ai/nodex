@@ -1155,6 +1155,17 @@ fn a_placeholder_scaffold_advises_about_itself_and_refuses_the_rest() {
     );
     nodex(root).arg("check").assert().success();
 
+    // Nor does a skeleton take the place of a document that holds the field
+    // it leaves out: that one had nothing left to fill in.
+    let output = nodex(root)
+        .args(["scaffold", "--kind", "generic", "--title", "Target"])
+        .args(["--path", "docs/target.md", "--force"])
+        .output()
+        .expect("ran");
+    let env: Value = serde_json::from_slice(&output.stdout).expect("json");
+    assert_eq!(env["error"]["code"], "CONTENT_VIOLATIONS", "{env}");
+    nodex(root).arg("check").assert().success();
+
     // And the placeholder's own finding still rides as the advisory it is.
     let env = run_envelope(
         nodex(root)

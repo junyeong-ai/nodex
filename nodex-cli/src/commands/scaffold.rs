@@ -45,7 +45,8 @@ pub struct ScaffoldArgs {
     /// Print the plan as JSON without writing the file
     #[arg(long)]
     pub dry_run: bool,
-    /// Overwrite existing file at the target path
+    /// Replace the file at the target path. Over a document, it engages the
+    /// strict gate, as `--body` does.
     #[arg(long)]
     pub force: bool,
     #[command(flatten)]

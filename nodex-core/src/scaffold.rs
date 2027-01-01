@@ -15,12 +15,11 @@
 //! `check --content <path>=<source>`: the before-graph is built live from the
 //! working tree (no `graph.json` snapshot, no prior `nodex build`),
 //! the composed document is overlaid, and the proposal answers for
-//! exactly the Error-severity violations it *introduces* (exact
-//! [`Violation`](crate::rules::Violation) equality against the before
-//! report) — when the caller supplied content. Config-derived default
-//! scaffolds keep their write-and-advise behaviour: the same findings
-//! ride the envelope as warnings, so a fill-me-in placeholder stays
-//! scaffoldable.
+//! exactly the Error-severity violations it *introduces* — when the
+//! caller supplied content or the write replaces a document. A new
+//! document of config-derived defaults keeps its write-and-advise
+//! behaviour: the same findings ride the envelope as warnings, so a
+//! fill-me-in placeholder stays scaffoldable.
 
 use globset::Glob;
 use jiff::civil::Date;
@@ -378,20 +377,19 @@ pub fn scaffold(
     )?;
 
     // Strategy 3 (the lifecycle write-seam precedent) when the caller
-    // supplied real content: an introduced Error-severity violation
-    // refuses the scaffold — every finding is satisfiable via `--field`
-    // / a corrected body. Strategy 2 otherwise: config-derived defaults
-    // stay scaffoldable and the same findings ride the envelope as
-    // fill-me-in advisories.
-    let refusal = if spec.body.is_some() || !spec.fields.is_empty() {
+    // supplied real content or the write replaces a document: an introduced
+    // Error-severity violation refuses the scaffold — every finding is
+    // satisfiable via `--field` / a corrected body. Strategy 2 otherwise:
+    // config-derived defaults stay scaffoldable and the same findings ride
+    // the envelope as fill-me-in advisories.
+    let replaces_document = before.graph.node_by_path(&rel_path).is_some();
+    let refusal = if spec.body.is_some() || !spec.fields.is_empty() || replaces_document {
         introduced.refusal(format!("scaffold of {target:?}"))
     } else {
         // A config-derived default is a placeholder, and a placeholder's own
         // findings are the list of fields to fill in. Nothing else is: a
-        // `--force` overwrite that rewrites this document under a different
-        // id strands every reference to the old one, and a filename that
-        // duplicates somebody's number is a conflict *with* them — neither is
-        // a to-do list, and no shape of input makes them one.
+        // filename that duplicates somebody's number is a conflict *with*
+        // them, not a to-do list, and no shape of input makes it one.
         introduced
             .owned_by_others(&id)
             .refusal(format!("scaffold of {target:?}"))
