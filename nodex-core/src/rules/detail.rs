@@ -737,8 +737,9 @@ impl ViolationDetails {
                 allowed,
             } => format!("field {field:?} has value {found:?}; expected one of {allowed:?}"),
             Self::UnknownField { field } => format!(
-                "unknown frontmatter field {field:?}; declare it in [schema].types or \
-                 [schema].enums (per-kind override allowed), or switch [schema].mode to \"lenient\""
+                "unknown frontmatter field {field:?}; correct its spelling, or, where the project \
+                 means it as a field of its own, declare it in [schema].types or [schema].enums \
+                 (per-kind override allowed)"
             ),
             Self::CrossField { when, require } => {
                 format!("when {when}, field {require:?} is required")
