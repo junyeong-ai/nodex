@@ -2,8 +2,8 @@
 //! same way by `check` and by the write seams.
 
 use crate::support::{
-    LOCKED_PROJECT_CONFIG, git_runner, init_project, nodex, reported, run_envelope, run_json,
-    scratch, snapshot_lock_project, walk_entries, warning_msg, write_doc,
+    LOCKED_PROJECT_CONFIG, creation_locked_config, git_runner, init_project, nodex, reported,
+    run_envelope, run_json, scratch, snapshot_lock_project, walk_entries, warning_msg, write_doc,
 };
 #[cfg(unix)]
 use crate::support::{adr, envelope_of, flow_project};
@@ -330,7 +330,7 @@ fn subdirectory_project(repo: &std::path::Path, decoy_status: &str) -> PathBuf {
         &project,
         "docs/a.md",
         "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n---\n\
-         # A\n\nsee [[generic-b]]\n",
+         # A\n\nsee [b](b.md)\n",
     );
     write_doc(
         &project,
@@ -372,13 +372,13 @@ fn immutability_locks_engage_for_a_subdirectory_project() {
     nodex(&project).arg("build").assert().success();
 
     let frozen_before = fs::read_to_string(project.join("docs/a.md")).unwrap();
-    let envelope = run_envelope(nodex(&project).args(["retarget", "generic-b", "generic-c"]));
+    let envelope = run_envelope(nodex(&project).args(["rename", "docs/b.md", "docs/moved.md"]));
     assert_eq!(
         envelope
             .pointer("/data/total_updated")
             .and_then(Value::as_u64),
         Some(0),
-        "a frozen body must not be repointed: {envelope}"
+        "a frozen body must not be rewritten: {envelope}"
     );
     assert!(
         envelope
@@ -625,20 +625,20 @@ fn a_checkout_filter_does_not_make_the_two_planes_read_different_documents() {
     let project = tmp.path();
     let git = git_runner(project);
     git(&["init", "-q"]);
-    fs::write(project.join("nodex.toml"), LOCKED_PROJECT_CONFIG).unwrap();
+    fs::write(project.join("nodex.toml"), creation_locked_config()).unwrap();
     fs::write(project.join(".gitattributes"), "*.md ident\n").unwrap();
     // The reference lives in frontmatter, so repointing it leaves the body
     // alone — and the body carries the stamp the checkout expands.
     write_doc(
         project,
         "docs/a.md",
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n\
          related: generic-b\n---\n# A\n\nstamp: $Id$\n",
     );
     write_doc(
         project,
         "docs/wired.md",
-        "---\nid: generic-wired\ntitle: W\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-wired\ntitle: W\nkind: generic\nstatus: active\n---\n\
          # W\n\nsee [[generic-b]]\n",
     );
     write_doc(
@@ -696,7 +696,7 @@ fn a_decomposed_document_name_is_locked_like_any_other() {
     let project = tmp.path();
     let git = git_runner(project);
     git(&["init", "-q"]);
-    fs::write(project.join("nodex.toml"), LOCKED_PROJECT_CONFIG).unwrap();
+    fs::write(project.join("nodex.toml"), creation_locked_config()).unwrap();
     // An explicit combining acute: a literal precomposed character here
     // would make the test prove nothing.
     let decomposed = "docs/cafe\u{301}.md";
@@ -709,7 +709,7 @@ fn a_decomposed_document_name_is_locked_like_any_other() {
             project,
             rel,
             &format!(
-                "---\nid: {id}\ntitle: T\nkind: generic\nstatus: archived\n---\n\
+                "---\nid: {id}\ntitle: T\nkind: generic\nstatus: active\n---\n\
                  # T\n\nsee [[generic-b]]\n"
             ),
         );
@@ -779,11 +779,11 @@ fn a_document_whose_name_holds_a_backslash_is_still_locked() {
     let project = tmp.path();
     let git = git_runner(project);
     git(&["init", "-q"]);
-    fs::write(project.join("nodex.toml"), LOCKED_PROJECT_CONFIG).unwrap();
+    fs::write(project.join("nodex.toml"), creation_locked_config()).unwrap();
     write_doc(
         project,
         "docs/back\\slash.md",
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n---\n\
          # A\n\nsee [[generic-b]]\n",
     );
     write_doc(
@@ -806,7 +806,7 @@ fn a_document_whose_name_holds_a_backslash_is_still_locked() {
     let sealed = project.join("docs/back\\slash.md");
     fs::write(
         &sealed,
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n---\n\
          # A\n\nsee [[generic-b]]\n\nedited\n",
     )
     .unwrap();
@@ -1684,11 +1684,11 @@ fn a_document_moved_since_the_baseline_is_still_the_same_document() {
     let project = tmp.path();
     let git = git_runner(project);
     git(&["init", "-q"]);
-    fs::write(project.join("nodex.toml"), LOCKED_PROJECT_CONFIG).unwrap();
+    fs::write(project.join("nodex.toml"), creation_locked_config()).unwrap();
     write_doc(
         project,
         "docs/old.md",
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n---\n\
          # A\n\nsee [[generic-b]]\n",
     );
     write_doc(
@@ -1710,7 +1710,7 @@ fn a_document_moved_since_the_baseline_is_still_the_same_document() {
     let moved = project.join("docs/new.md");
     fs::write(
         &moved,
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n---\n\
          # A\n\nsee [[generic-b]]\n\nedited after the move\n",
     )
     .unwrap();
@@ -1758,12 +1758,12 @@ fn a_document_whose_id_its_config_supplies_is_locked_like_any_other() {
     let project = tmp.path();
     let git = git_runner(project);
     git(&["init", "-q"]);
-    fs::write(project.join("nodex.toml"), LOCKED_PROJECT_CONFIG).unwrap();
+    fs::write(project.join("nodex.toml"), creation_locked_config()).unwrap();
     // No `id:` anywhere — every id comes from `identity.id_rules`.
     write_doc(
         project,
         "docs/old.md",
-        "---\ntitle: A\nkind: generic\nstatus: archived\n---\n# A\n\nsee [[generic-b]]\n",
+        "---\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n\nsee [[generic-b]]\n",
     );
     write_doc(
         project,
@@ -1781,7 +1781,7 @@ fn a_document_whose_id_its_config_supplies_is_locked_like_any_other() {
     let frozen = project.join("docs/old.md");
     fs::write(
         &frozen,
-        "---\ntitle: A\nkind: generic\nstatus: archived\n---\n\
+        "---\ntitle: A\nkind: generic\nstatus: active\n---\n\
          # A\n\nsee [[generic-b]]\n\nedited in place\n",
     )
     .unwrap();
@@ -1832,14 +1832,14 @@ fn a_document_reached_through_a_link_is_locked_by_the_rule_that_governs_it() {
     git(&["init", "-q"]);
     fs::write(
         project.join("nodex.toml"),
-        LOCKED_PROJECT_CONFIG.replace("[scope]\n", "[scope]\nfollow_symlinks = true\n"),
+        creation_locked_config().replace("[scope]\n", "[scope]\nfollow_symlinks = true\n"),
     )
     .unwrap();
     // Outside `scope.include`, so it is only ever reached through the link.
     write_doc(
         project,
         "sealed_source.md",
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n---\n\
          # A\n\nsee [[generic-b]]\n",
     );
     write_doc(
@@ -1859,7 +1859,7 @@ fn a_document_reached_through_a_link_is_locked_by_the_rule_that_governs_it() {
     write_doc(
         project,
         "real/v.md",
-        "---\nid: generic-v\ntitle: V\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-v\ntitle: V\nkind: generic\nstatus: active\n---\n\
          # V\n\nsee [[generic-b]]\n",
     );
     std::os::unix::fs::symlink("../real", project.join("docs/vendor")).unwrap();
@@ -1872,13 +1872,13 @@ fn a_document_reached_through_a_link_is_locked_by_the_rule_that_governs_it() {
     write_doc(
         project,
         "docs/a.md",
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n---\n\
          # A\n\nsee [[generic-b]]\n\nan added line\n",
     );
     write_doc(
         project,
         "real/v.md",
-        "---\nid: generic-v\ntitle: V\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-v\ntitle: V\nkind: generic\nstatus: active\n---\n\
          # V\n\nsee [[generic-b]]\n\nan added line\n",
     );
     nodex(project).arg("build").assert().success();
@@ -2370,7 +2370,7 @@ fn a_symlinked_file_reports_the_symlink_rather_than_the_lock() {
     let project = tmp.path();
     let git = git_runner(project);
     git(&["init", "-q"]);
-    fs::write(project.join("nodex.toml"), LOCKED_PROJECT_CONFIG).unwrap();
+    fs::write(project.join("nodex.toml"), creation_locked_config()).unwrap();
     // The target lives *inside* the project root, so `reject_outside_root`
     // admits it and only the symlink predicate can decline the write — which
     // is what this test is named for. It sits outside `scope.include`, so the
@@ -2381,7 +2381,7 @@ fn a_symlinked_file_reports_the_symlink_rather_than_the_lock() {
     fs::create_dir_all(project.join("store")).unwrap();
     fs::write(
         &target,
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n---\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n---\n\
          # A\n\nsee [[generic-b]]\n",
     )
     .unwrap();

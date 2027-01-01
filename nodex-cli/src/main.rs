@@ -81,7 +81,7 @@ enum Command {
     Migrate(MigrateArgs),
     /// Move a document and rewrite what names its path: links, and the files `[citations]` reads
     Rename(RenameArgs),
-    /// Repoint references from one node id to another (e.g. after a supersession)
+    /// Repoint references from one node id to another (e.g. after a supersession), leaving those that record the past
     Retarget(RetargetArgs),
     /// Create a new document node with valid frontmatter
     Scaffold(ScaffoldArgs),

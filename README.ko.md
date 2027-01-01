@@ -299,7 +299,7 @@ flowchart LR
 | `history_unread` | 읽지 못한 커밋이 있어 그 커밋의 상태 변경은 검사하지 못함 |
 | `id_changed` | frontmatter 없는 문서를 옮겨 id가 바뀜. 옛 id를 쓰던 참조가 끊김 |
 | `ranking_unscored` | 점수가 없는 후보를 순위에서 제외함 |
-| `reference_kept` | 정책에 따라, 또는 자기 자신을 가리키게 되어 참조를 그대로 둠 |
+| `reference_kept` | 정책이 있거나, 과거의 기록이거나, 자기 자신을 가리키게 되어 참조를 그대로 둠 |
 | `scope_coverage` | 아무 파일과도 맞지 않는 glob, 읽거나 해석하지 못한 파일, 또는 kind 규칙이 없는 문서가 있음 |
 | `threshold_undeclared` | 목록에 필요한 기준이 설정에 없음. 비어 있어도 문제가 없다는 뜻이 아님 |
 | `violations_introduced` | `scaffold`가 만든 문서에 아직 채울 필드가 있음 |

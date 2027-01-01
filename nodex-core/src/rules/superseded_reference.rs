@@ -34,7 +34,8 @@ use serde_json::{Map, Value, json};
 
 use crate::config::Config;
 use crate::diff::Touched;
-use crate::model::{Graph, ReferenceProtection};
+use crate::model::edge::SUPERSEDED_BY_RELATION;
+use crate::model::{Graph, Node, ReferenceProtection};
 use crate::query::structure::{Direction, adjacent};
 
 use super::{
@@ -43,6 +44,42 @@ use super::{
 };
 
 const SUCCESSION: &str = "supersedes";
+
+/// What makes a citation a record of its day rather than a claim about what
+/// is current, so that no succession asks it to move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OnRecord {
+    /// It says who replaced whom.
+    Succession,
+    /// The project lists its relation
+    /// (`detection.superseded_reference_ok_relations`).
+    Relation,
+    /// Its document is no longer maintained.
+    Terminal,
+    /// The project lists its document's kind
+    /// (`detection.superseded_reference_ok_kinds`).
+    Kind,
+}
+
+impl OnRecord {
+    /// Why what `source` cites along `relation` stays as it was written,
+    /// where it does. The rule asks nothing of such a citation and `retarget`
+    /// leaves it, both by this one answer.
+    pub fn of(config: &Config, source: &Node, relation: &str) -> Option<Self> {
+        let listed = &config.detection.superseded_reference_ok_relations;
+        if [SUCCESSION, SUPERSEDED_BY_RELATION].contains(&relation) {
+            Some(Self::Succession)
+        } else if listed.iter().any(|listed| listed == relation) {
+            Some(Self::Relation)
+        } else if config.is_terminal(source.status.as_str()) {
+            Some(Self::Terminal)
+        } else if config.is_superseded_reference_ok_kind(source.kind.as_str()) {
+            Some(Self::Kind)
+        } else {
+            None
+        }
+    }
+}
 
 pub struct SupersededReferenceRule;
 
@@ -108,26 +145,13 @@ impl Rule for SupersededReferenceRule {
         let mut unjudged = 0;
         let mut violations = Vec::new();
         for edge in ctx.graph.edges() {
-            if edge.relation == SUCCESSION
-                || ctx
-                    .config
-                    .detection
-                    .superseded_reference_ok_relations
-                    .contains(&edge.relation)
-            {
-                continue;
-            }
             let (Some(source), Some(target)) = (
                 ctx.graph.node(&edge.source),
                 edge.target.id().and_then(|id| ctx.graph.node(id)),
             ) else {
                 continue;
             };
-            if source.id == target.id
-                || ctx.config.is_terminal(source.status.as_str())
-                || ctx
-                    .config
-                    .is_superseded_reference_ok_kind(source.kind.as_str())
+            if source.id == target.id || OnRecord::of(ctx.config, source, &edge.relation).is_some()
             {
                 continue;
             }

@@ -300,7 +300,7 @@ A warning says what the answer does not cover. The command still ran.
 | `history_unread` | Some commits could not be read, so their status moves are not judged |
 | `id_changed` | A renamed document without frontmatter got a new id; references that use the old id broke |
 | `ranking_unscored` | Candidates without a score were left out of a ranking |
-| `reference_kept` | A reference was left alone, by policy or because it would point at itself |
+| `reference_kept` | A reference was left alone: by policy, because it records the past, or because it would point at itself |
 | `scope_coverage` | A glob matched nothing, a file was not read or did not parse, or a document has no kind rule |
 | `threshold_undeclared` | The listing needs a threshold the config does not set, so empty does not mean clean |
 | `violations_introduced` | `scaffold` wrote a document with fields still to fill in |

@@ -812,43 +812,42 @@ fn is_id_reference(
         )
 }
 
-/// How many parsed body references resolve to `id` — the references
-/// [`rewrite_references`] has a replacement for, counted where a repoint
-/// is not going to be written and the caller still owes an account of what
-/// it declined to move.
+/// The relation of each parsed body reference resolving to `id`: the
+/// references [`rewrite_references`] has a replacement for, told where the
+/// caller owes an account of those it declined to move.
 ///
 /// Occurrences, not readers and not edges. `[[old]]` found by the wikilink
 /// reader and by a `\[\[(old)\]\]` pattern is one place in the body whatever
-/// relation each binds it under, and a rewrite writes it once — so counting
+/// relation each binds it under, and a rewrite writes it once, so counting
 /// readers would send someone looking for two of something the document
-/// holds one of. The graph may well hold two edges there; that is a fact
-/// about the graph, and `query backlinks` is where it is asked.
-pub fn count_references(
+/// holds one of.
+pub fn relations_naming(
     content: &str,
     id: &str,
     source_dir: &Path,
     bound: &Bindings,
     parser: &ParserConfig,
-) -> std::result::Result<usize, crate::error::ParseError> {
+) -> std::result::Result<Vec<String>, crate::error::ParseError> {
     let content = crate::parser::frontmatter::canonicalize(content);
     let References { spans, .. } = references(content.as_ref(), parser)?;
-    let mut counted = std::collections::BTreeSet::new();
-    for span in &spans {
+    let mut named = std::collections::BTreeMap::new();
+    for span in spans {
         if binding(span.form.syntax(), &span.target, source_dir, bound, parser).as_deref()
             == Some(id)
         {
-            counted.insert((span.start, span.end));
+            named.entry((span.start, span.end)).or_insert(span.relation);
         }
     }
-    Ok(counted.len())
+    Ok(named.into_values().collect())
 }
 
 /// Rewrite every parsed body reference resolving to `old_id` to name `new_id`,
 /// returning what the rewrite did — the document when it changed, and
-/// every reference it had a replacement for and could not write.
+/// every reference it had a replacement for and could not write. One of a
+/// relation `keeps` answers for is left as it is.
 ///
 /// `source_dir` is the scanned file's parent directory; `bound` is the
-/// project the references are resolved against, shared with [`count_references`].
+/// project the references are resolved against, shared with [`relations_naming`].
 pub fn rewrite_references(
     content: &str,
     old_id: &str,
@@ -856,6 +855,7 @@ pub fn rewrite_references(
     source_dir: &Path,
     bound: &Bindings,
     parser: &ParserConfig,
+    keeps: impl Fn(&str) -> bool,
 ) -> std::result::Result<Rewritten, crate::error::ParseError> {
     let content = crate::parser::frontmatter::canonicalize(content);
     let content = content.as_ref();
@@ -866,7 +866,7 @@ pub fn rewrite_references(
         .map(|span| {
             let syntax = span.form.syntax();
             let named = binding(syntax, &span.target, source_dir, bound, parser);
-            let repoint = if named.as_deref() == Some(old_id) {
+            let repoint = if named.as_deref() == Some(old_id) && !keeps(&span.relation) {
                 let mut paths = Vec::new();
                 if is_id_reference(&span, old_id, source_dir, bound, parser) {
                     paths.push(new_id.to_string());
@@ -1871,6 +1871,20 @@ fn overlaps(start: usize, end: usize, ranges: &[(usize, usize)]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`rewrite_references`] with nothing kept.
+    fn repointed(
+        content: &str,
+        old_id: &str,
+        new_id: &str,
+        source_dir: &Path,
+        bound: &Bindings,
+        parser: &ParserConfig,
+    ) -> std::result::Result<Rewritten, crate::error::ParseError> {
+        rewrite_references(content, old_id, new_id, source_dir, bound, parser, |_| {
+            false
+        })
+    }
     use crate::config::LinkPattern;
     use std::collections::BTreeSet;
 
@@ -2038,7 +2052,7 @@ mod tests {
             (Path::new("docs/new.md"), "new"),
         ]);
         assert_eq!(
-            rewrite_references(
+            repointed(
                 "[o](/docs/old.md)",
                 "old",
                 "new",
@@ -2897,7 +2911,7 @@ mod tests {
             }],
             ..ParserConfig::default()
         };
-        let out = rewrite_references(
+        let out = repointed(
             "see [[old]] and @cite(old)",
             "old",
             "new",
@@ -2921,7 +2935,7 @@ mod tests {
             wikilink_enabled: true,
             ..ParserConfig::default()
         };
-        let out = rewrite_references(
+        let out = repointed(
             "para line\n    see [[old-id]] more\n",
             "old-id",
             "new-id",
@@ -2986,7 +3000,7 @@ mod tests {
             }],
             ..ParserConfig::default()
         };
-        let out = rewrite_references(
+        let out = repointed(
             "@cite( old-id )\n",
             "old-id",
             "new-id",
@@ -3016,7 +3030,7 @@ mod tests {
             }],
             ..ParserConfig::default()
         };
-        let out = rewrite_references(
+        let out = repointed(
             "old-id\nsee [[old-id]] too\n",
             "old-id",
             "---",
@@ -3845,7 +3859,7 @@ mod tests {
             }],
             ..ParserConfig::default()
         };
-        let out = rewrite_references(
+        let out = repointed(
             "see `@cite( old-id )`\n",
             "old-id",
             "new-id",
@@ -3940,7 +3954,7 @@ mod tests {
             ..ParserConfig::default()
         };
         assert_eq!(
-            rewrite_references(
+            repointed(
                 "see [[old]]\n",
                 "old",
                 "new",
@@ -3973,7 +3987,7 @@ mod tests {
             ..ParserConfig::default()
         };
         assert!(
-            rewrite_references(
+            repointed(
                 "old-id\nid: accidental\n---\nsee [[other]]\n",
                 "old-id",
                 "---",
@@ -4005,7 +4019,7 @@ mod tests {
             ..ParserConfig::default()
         };
         assert!(
-            rewrite_references(
+            repointed(
                 "old-id\n\nsee [[other]]\n",
                 "old-id",
                 "~~~",
@@ -4037,7 +4051,7 @@ mod tests {
             ..ParserConfig::default()
         };
         assert!(
-            rewrite_references(
+            repointed(
                 "cite `old-id`",
                 "old-id",
                 "new`id",
@@ -4067,7 +4081,7 @@ mod tests {
             }],
             ..ParserConfig::default()
         };
-        let out = rewrite_references(
+        let out = repointed(
             "see [[old]] and @cite(old)",
             "old",
             "paren)id",
@@ -4091,7 +4105,7 @@ mod tests {
         // `[[old-spec]]` must not match id `old` (substring), and prose `old`
         // is never a capture.
         assert!(
-            rewrite_references(
+            repointed(
                 "[[old-spec]] and old in prose",
                 "old",
                 "new",
@@ -4116,7 +4130,7 @@ mod tests {
         p.extensions = vec![".md".into()];
         let scope: BTreeSet<String> = ["old.md".to_string()].into_iter().collect();
         assert!(
-            rewrite_references(
+            repointed(
                 "see [[old]]",
                 "old",
                 "new",
@@ -4132,7 +4146,7 @@ mod tests {
         // With no file `old.md` in scope, the same wikilink is a genuine
         // id reference and is retargeted.
         assert_eq!(
-            rewrite_references(
+            repointed(
                 "see [[old]]",
                 "old",
                 "new",
@@ -4161,7 +4175,7 @@ mod tests {
             ..ParserConfig::default()
         };
         let content = "cite `old-id`\nrun `use old-id here`\n```\n`old-id`\n```\nbare old-id\n";
-        let out = rewrite_references(
+        let out = repointed(
             content,
             "old-id",
             "new-id",
@@ -4185,7 +4199,7 @@ mod tests {
         // A wikilink inside an inline code span or a fenced block is a sample,
         // not a reference — a mutating rewrite must leave it alone.
         let content = "real [[old]]\n`[[old]]`\n```\n[[old]]\n```\n";
-        let out = rewrite_references(
+        let out = repointed(
             content,
             "old",
             "new",
@@ -4206,7 +4220,7 @@ mod tests {
         let mut p = parser();
         p.wikilink_enabled = true;
         let content = "---\nid: doc\nnote: \"[[old]]\"\n---\nBody [[old]].";
-        let out = rewrite_references(
+        let out = repointed(
             content,
             "old",
             "new",

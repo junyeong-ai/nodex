@@ -118,6 +118,13 @@ trigger = "terminal"
 kinds = ["generic"]
 "#;
 
+/// [`LOCKED_PROJECT_CONFIG`] holding a body from the commit that records it,
+/// for a live document: `retarget` leaves what a retired one cites whether or
+/// not a lock holds it.
+pub(crate) fn creation_locked_config() -> String {
+    LOCKED_PROJECT_CONFIG.replace("trigger = \"terminal\"", "trigger = \"creation\"")
+}
+
 /// Every path under `dir`, recursively — for assertions about what a run
 /// left behind.
 pub(crate) fn walk_entries(dir: &std::path::Path) -> Vec<PathBuf> {

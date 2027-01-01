@@ -3,49 +3,26 @@
 //! Frontmatter relations and parsed body references, including Markdown paths,
 //! are rewritten through the resolver. Prose mentions are outside this surface.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::config::{ParserConfig, RepointPolicy};
+use crate::config::{Config, ParserConfig, RepointPolicy};
 use crate::error::Result;
 use crate::model::Node;
 use crate::parser::editor::FrontmatterEditor;
 use crate::parser::frontmatter::split_frontmatter;
-use crate::reference_rewrite::rewrite_references;
+use crate::reference_rewrite::{relations_naming, rewrite_references};
+use crate::rules::superseded_reference::OnRecord;
 
 /// Built-in list-valued ID fields; project fields carry their own policy.
 /// A narrower set than [`crate::model::edge::ID_RESOLVED_RELATIONS`] by
-/// design: `superseded_by` is a scalar, handled separately below.
+/// design: `superseded_by` is a scalar, edited separately below.
 const LIST_RELATION_FIELDS: [&str; 3] = ["supersedes", "implements", "related"];
 
-/// The field that records succession itself, left out of what the successor
-/// reports keeping.
-///
-/// Not because a repoint may not touch it — a *third* document's
-/// `supersedes: [old]` is repointed like any other reference, and its own
-/// succession record moves with it. Because on the successor it is
-/// definitional: `supersedes: [old]` there is exactly what makes this
-/// document old's successor, so it is present in every succession that ever
-/// happens, and a report naming it would be a signal that is always on. It
-/// is left standing for the same reason as everything else in that document —
-/// a repoint does not rewrite the document it points at — and reporting it
-/// would say only what the caller established by invoking the command.
-///
-/// `superseded_by` is not its twin here: on the successor it claims the
-/// *predecessor* replaced it, which contradicts the repoint rather than
-/// recording it, and is reported like any other reference.
-///
-/// The residual is that `lifecycle supersede A B` followed by `retarget A B`,
-/// with nothing else naming A, reports `total_updated: 0` and no warning —
-/// while `query backlinks A` shows B reaching A through `supersedes`. That
-/// edge is the succession itself and this command is not what discloses it.
-const SUCCESSION_FIELD: &str = "supersedes";
-
 /// What a retarget did to one document: the rewritten content when it
-/// changed, every body reference it had a replacement for and left
-/// standing, and — for the successor — the references it declined to move.
+/// changed, every body reference it had a replacement for and could not
+/// write, and what goes on naming the predecessor because it should.
 ///
-/// Policy-retained fields are reported separately from successor self-edges.
 /// Frontmatter relation fields carry no spelling of their own — an id
 /// field holds the id — so there is nothing there a rewrite can fail to
 /// respell, and everything [`Self::refused`] reports comes from the body.
@@ -53,94 +30,53 @@ const SUCCESSION_FIELD: &str = "supersedes";
 pub struct Retargeted {
     pub content: Option<String>,
     pub refused: Vec<String>,
-    pub self_edges: SelfEdges,
-    pub kept_fields: Vec<String>,
+    pub kept: BTreeMap<KeptBecause, KeptSites>,
 }
 
-impl Retargeted {
-    /// The outcome for a document a repoint may rewrite — every document but
-    /// the successor, and so the one with no reference a replacement could
-    /// turn on itself.
-    fn rewritten(content: Option<String>, refused: Vec<String>, kept_fields: Vec<String>) -> Self {
-        Self {
-            content,
-            refused,
-            self_edges: SelfEdges::default(),
-            kept_fields,
-        }
-    }
+/// Why a reference to the predecessor is no reference to move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum KeptBecause {
+    /// The successor holds it, and would come to name itself.
+    Successor,
+    /// Its field declares `retarget = "keep"`.
+    Declared,
+    /// It says what was so when it was written.
+    OnRecord(OnRecord),
 }
 
-/// Predecessor references retained in the successor to avoid self-references.
-/// The `supersedes` succession record is exempt; other frontmatter sites are
-/// named by field and parsed body sites are counted once per occurrence.
-#[derive(Debug, Default)]
-pub struct SelfEdges {
+/// Where a document goes on naming the predecessor: the frontmatter fields by
+/// name, and how many places in its body.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct KeptSites {
     pub fields: Vec<String>,
     pub body_references: usize,
 }
 
-impl SelfEdges {
-    /// How many references the successor kept: an id field holds one, and
-    /// each body reference is one.
+impl KeptSites {
+    /// An id field holds one reference, and each body reference is one.
     pub fn len(&self) -> usize {
         self.fields.len() + self.body_references
     }
 
-    /// Whether the successor held nothing a repoint would otherwise have
-    /// moved.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-
-    /// What `node` holds that names `old_id` and a repoint declines to move.
-    fn held_by(
-        node: &Node,
-        old_id: &str,
-        content: &str,
-        source_dir: &Path,
-        bound: &crate::builder::resolver::Bindings,
-        parser: &ParserConfig,
-    ) -> Result<Self> {
-        Ok(Self {
-            fields: relation_fields(parser)
-                .map(|(field, _)| field)
-                .filter(|field| *field != SUCCESSION_FIELD)
-                .filter(|field| {
-                    node.relation_values(field)
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|v| v == old_id)
-                })
-                .chain((node.superseded_by.as_deref() == Some(old_id)).then_some("superseded_by"))
-                .map(str::to_string)
-                .collect(),
-            body_references: crate::reference_rewrite::count_references(
-                content, old_id, source_dir, bound, parser,
-            )
-            .map_err(|source| crate::error::Error::Parse {
-                path: node.path.clone(),
-                source,
-            })?,
-        })
     }
 }
 
 /// Rewrite every reference to `old_id` in `content` so it names `new_id`.
 ///
 /// Covers built-in ID fields, declared fields with `retarget = "repoint"`,
-/// and body references
-/// (Markdown paths, wikilinks and configured patterns). The document whose own id is `new_id` is
-/// never rewritten — a repoint does not rewrite the document it points at —
-/// and it is the one document that reports what it kept, in
-/// [`Retargeted::self_edges`].
+/// and body references (Markdown paths, wikilinks and configured patterns).
+/// What [`KeptBecause`] names is left as it is and reported, but for one: the
+/// successor's own `supersedes: [old]`, which is what makes it the successor
+/// and would be in the report of every succession there is.
 pub fn retarget_document(
     content: &str,
     node: &Node,
     old_id: &str,
     new_id: &str,
     bound: &crate::builder::resolver::Bindings,
-    parser: &ParserConfig,
+    config: &Config,
 ) -> Result<Retargeted> {
     // Operate on the same canonical form the builder parsed (BOM stripped,
     // CRLF → LF), so `split_frontmatter` — which only recognizes `---\n` —
@@ -150,85 +86,97 @@ pub fn retarget_document(
     let canonical = crate::parser::frontmatter::canonicalize(content);
     let content = canonical.as_ref();
     let source_dir = node.path.parent().unwrap_or_else(|| Path::new(""));
+    let parser = &config.parser;
+    let unreadable = |source| crate::error::Error::Parse {
+        path: node.path.clone(),
+        source,
+    };
 
-    if node.id == new_id {
-        return Ok(Retargeted {
-            self_edges: SelfEdges::held_by(node, old_id, content, source_dir, bound, parser)?,
-            ..Retargeted::default()
-        });
+    let because = |relation: &str| match node.id == new_id {
+        true => Some(KeptBecause::Successor),
+        false => OnRecord::of(config, node, relation).map(KeptBecause::OnRecord),
+    };
+    let mut kept: BTreeMap<KeptBecause, KeptSites> = BTreeMap::new();
+    let mut edits: Vec<(&str, Vec<(&str, Option<&str>)>)> = Vec::new();
+    for field in relation_fields(parser) {
+        let values = node.relation_values(field.name).unwrap_or_default();
+        if !values.iter().any(|value| value == old_id) {
+            continue;
+        }
+        let declared = (field.policy == RepointPolicy::Keep).then_some(KeptBecause::Declared);
+        match because(field.relation).or(declared) {
+            Some(KeptBecause::Successor) if field.name == "supersedes" => {}
+            Some(why) => kept.entry(why).or_default().fields.push(field.name.into()),
+            None => edits.push((field.name, replace_dedup(values, old_id, new_id))),
+        }
+    }
+    if node.superseded_by.as_deref() == Some(old_id) {
+        let why = because("superseded_by").expect("a succession is on record");
+        let sites = kept.entry(why).or_default();
+        sites.fields.push("superseded_by".into());
+    }
+    for why in relations_naming(content, old_id, source_dir, bound, parser)
+        .map_err(unreadable)?
+        .iter()
+        .filter_map(|relation| because(relation))
+    {
+        kept.entry(why).or_default().body_references += 1;
     }
 
-    let kept_fields = relation_fields(parser)
-        .filter(|(_, policy)| *policy == RepointPolicy::Keep)
-        .filter(|(field, _)| {
-            node.relation_values(field)
-                .unwrap_or_default()
-                .iter()
-                .any(|value| value == old_id)
-        })
-        .map(|(field, _)| field.to_string())
-        .collect();
-    let relation_edits: Vec<_> = relation_fields(parser)
-        .filter(|(_, policy)| *policy == RepointPolicy::Repoint)
-        .filter_map(|(field, _)| {
-            let values = node.relation_values(field).unwrap_or_default();
-            values
-                .iter()
-                .any(|v| v == old_id)
-                .then(|| (field, replace_dedup(values, old_id, new_id)))
-        })
-        .collect();
-    let retarget_superseded_by = node.superseded_by.as_deref() == Some(old_id);
-
-    let body_rewrite = rewrite_references(content, old_id, new_id, source_dir, bound, parser)
-        .map_err(|source| crate::error::Error::Parse {
-            path: node.path.clone(),
-            source,
-        })?;
-
-    let refused = body_rewrite.refused;
-    if relation_edits.is_empty() && !retarget_superseded_by && body_rewrite.content.is_none() {
-        return Ok(Retargeted::rewritten(None, refused, kept_fields));
+    let body = rewrite_references(
+        content,
+        old_id,
+        new_id,
+        source_dir,
+        bound,
+        parser,
+        |relation| because(relation).is_some(),
+    )
+    .map_err(unreadable)?;
+    let mut rewritten = body.content;
+    if !edits.is_empty() {
+        // Body rewriting leaves frontmatter untouched, so the frontmatter of
+        // whatever content it left is the one to edit.
+        let working = rewritten.unwrap_or_else(|| content.to_string());
+        let (yaml, body) = split_frontmatter(&working).map_err(unreadable)?;
+        let yaml = yaml.expect("node with relation frontmatter has a frontmatter block");
+        let mut editor = FrontmatterEditor::parse(yaml, &node.path)?;
+        for (field, values) in &edits {
+            editor.edit_list(field, values);
+        }
+        rewritten = Some(format!("---\n{}---\n{body}", editor.render()));
     }
-
-    // Body rewriting leaves frontmatter untouched, so apply it first and
-    // edit the frontmatter of whatever content we then hold.
-    let working = body_rewrite.content.unwrap_or_else(|| content.to_string());
-    if relation_edits.is_empty() && !retarget_superseded_by {
-        return Ok(Retargeted::rewritten(Some(working), refused, kept_fields));
-    }
-
-    let (yaml, body) =
-        split_frontmatter(&working).map_err(|source| crate::error::Error::Parse {
-            path: node.path.clone(),
-            source,
-        })?;
-    // Relation fields and `superseded_by` are frontmatter, so a node
-    // carrying them always has a frontmatter block to edit.
-    let yaml = yaml.expect("node with relation frontmatter has a frontmatter block");
-    let mut editor = FrontmatterEditor::parse(yaml, &node.path)?;
-    for (field, values) in &relation_edits {
-        editor.edit_list(field, values);
-    }
-    if retarget_superseded_by {
-        editor.set("superseded_by", new_id);
-    }
-    Ok(Retargeted::rewritten(
-        Some(format!("---\n{}---\n{body}", editor.render())),
-        refused,
-        kept_fields,
-    ))
+    Ok(Retargeted {
+        content: rewritten,
+        refused: body.refused,
+        kept,
+    })
 }
 
-fn relation_fields(parser: &ParserConfig) -> impl Iterator<Item = (&str, RepointPolicy)> {
+/// A frontmatter field holding ids, with the relation it declares.
+struct RelationField<'a> {
+    name: &'a str,
+    relation: &'a str,
+    policy: RepointPolicy,
+}
+
+fn relation_fields(parser: &ParserConfig) -> impl Iterator<Item = RelationField<'_>> {
     LIST_RELATION_FIELDS
         .into_iter()
-        .map(|field| (field, RepointPolicy::Repoint))
+        .map(|field| RelationField {
+            name: field,
+            relation: field,
+            policy: RepointPolicy::Repoint,
+        })
         .chain(
             parser
                 .frontmatter_relations
                 .iter()
-                .map(|entry| (entry.field.as_str(), entry.retarget)),
+                .map(|entry| RelationField {
+                    name: entry.field.as_str(),
+                    relation: entry.relation(),
+                    policy: entry.retarget,
+                }),
         )
 }
 
@@ -295,25 +243,16 @@ mod tests {
         }
     }
 
-    fn parser() -> ParserConfig {
-        ParserConfig::default()
+    fn project() -> Config {
+        Config::default()
     }
 
     /// A parser that reads `[[wikilink]]`, so the body carries id
     /// references at all.
-    fn wikilink_parser() -> ParserConfig {
-        ParserConfig {
-            wikilink_enabled: true,
-            ..ParserConfig::default()
-        }
-    }
-
-    #[test]
-    fn the_succession_field_is_one_a_repoint_would_otherwise_move() {
-        // The exclusion says something only while the field is one the
-        // non-successor path repoints; naming a field outside that set would
-        // leave the successor reporting every relation it holds.
-        assert!(LIST_RELATION_FIELDS.contains(&SUCCESSION_FIELD));
+    fn wikilink_project() -> Config {
+        let mut config = Config::default();
+        config.parser.wikilink_enabled = true;
+        config
     }
 
     #[test]
@@ -327,7 +266,7 @@ mod tests {
             "spec-old",
             "spec-new",
             &bound_of(&BTreeSet::new()),
-            &parser(),
+            &project(),
         )
         .unwrap()
         .content
@@ -337,24 +276,70 @@ mod tests {
         assert!(out.contains("other"), "unrelated value preserved: {out}");
     }
 
+    /// A third document's succession, whatever a retired one says and what a
+    /// kind or a relation the project lists cites were so when written: each
+    /// stays and is named, while a claim beside them moves.
     #[test]
-    fn rewrites_superseded_by_scalar() {
-        let mut n = node("doc");
-        n.superseded_by = Some("spec-old".into());
-        let content = "---\nid: doc\nsuperseded_by: spec-old\n---\n# Doc\n";
-        let out = retarget_document(
-            content,
-            &n,
-            "spec-old",
-            "spec-new",
-            &bound_of(&BTreeSet::new()),
-            &parser(),
-        )
-        .unwrap()
-        .content
-        .expect("changed");
-        assert!(out.contains("spec-new"), "out: {out}");
-        assert!(!out.contains("spec-old"), "out: {out}");
+    fn what_is_on_record_stays_and_is_named() {
+        let mut config = wikilink_project();
+        config.statuses.terminal = vec!["retired".into()];
+        config.detection.superseded_reference_ok_kinds = vec!["log".into()];
+        config.detection.superseded_reference_ok_relations = vec!["implements".into()];
+        let kept = |node: Node, content: &str| {
+            let bound = Bindings::of([
+                (Path::new("old.md"), "spec-old"),
+                (Path::new("new.md"), "spec-new"),
+            ]);
+            retarget_document(content, &node, "spec-old", "spec-new", &bound, &config).unwrap()
+        };
+        let sites = |fields: &[&str], body_references| KeptSites {
+            fields: fields.iter().map(|field| (*field).to_string()).collect(),
+            body_references,
+        };
+
+        let mut older = node("older");
+        older.superseded_by = Some("spec-old".into());
+        older.related = vec!["spec-old".into()];
+        older.implements = vec!["spec-old".into()];
+        let out = kept(
+            older,
+            "---\nsuperseded_by: spec-old\nrelated: [spec-old]\nimplements: [spec-old]\n---\n\
+             [[spec-old]]\n",
+        );
+        let written = out.content.expect("the claims move");
+        assert!(written.contains("superseded_by: spec-old\n"), "{written}");
+        assert!(written.contains("implements: [spec-old]\n"), "{written}");
+        assert!(written.ends_with("[[spec-new]]\n"), "{written}");
+        assert_eq!(written.matches("spec-new").count(), 2, "{written}");
+        assert_eq!(
+            out.kept,
+            BTreeMap::from([
+                (
+                    KeptBecause::OnRecord(OnRecord::Succession),
+                    sites(&["superseded_by"], 0)
+                ),
+                (
+                    KeptBecause::OnRecord(OnRecord::Relation),
+                    sites(&["implements"], 0)
+                ),
+            ])
+        );
+
+        for (status, kind, why) in [
+            ("retired", "generic", OnRecord::Terminal),
+            ("active", "log", OnRecord::Kind),
+        ] {
+            let mut record = node("record");
+            record.status = Status::new(status);
+            record.kind = Kind::new(kind);
+            record.related = vec!["spec-old".into()];
+            let out = kept(record, "---\nrelated: [spec-old]\n---\n[[spec-old]]\n");
+            assert_eq!(out.content, None);
+            assert_eq!(
+                out.kept,
+                BTreeMap::from([(KeptBecause::OnRecord(why), sites(&["related"], 1))])
+            );
+        }
     }
 
     #[test]
@@ -368,7 +353,7 @@ mod tests {
             "spec-old",
             "spec-new",
             &bound_of(&BTreeSet::new()),
-            &parser(),
+            &project(),
         )
         .unwrap()
         .content
@@ -390,11 +375,11 @@ mod tests {
             "spec-old",
             "spec-new",
             &Bindings::default(),
-            &parser(),
+            &project(),
         )
         .unwrap();
         assert!(out.content.is_none());
-        assert!(out.self_edges.is_empty(), "{:?}", out.self_edges);
+        assert!(out.kept.is_empty(), "{:?}", out.kept);
     }
 
     #[test]
@@ -415,12 +400,13 @@ mod tests {
             "spec-old",
             "spec-new",
             &Bindings::of([(Path::new("old.md"), "spec-old")]),
-            &wikilink_parser(),
+            &wikilink_project(),
         )
         .unwrap();
         assert!(out.content.is_none(), "the successor is never rewritten");
-        assert_eq!(out.self_edges.fields, ["implements", "related"]);
-        assert_eq!(out.self_edges.body_references, 2);
+        let kept = &out.kept[&KeptBecause::Successor];
+        assert_eq!(kept.fields, ["implements", "related"]);
+        assert_eq!(kept.body_references, 2);
     }
 
     #[test]
@@ -438,11 +424,11 @@ mod tests {
             "spec-old",
             "spec-new",
             &Bindings::default(),
-            &parser(),
+            &project(),
         )
         .unwrap();
         assert!(out.content.is_none(), "the successor is never rewritten");
-        assert_eq!(out.self_edges.fields, ["superseded_by"]);
+        assert_eq!(out.kept[&KeptBecause::Successor].fields, ["superseded_by"]);
     }
 
     #[test]
@@ -451,15 +437,12 @@ mod tests {
         // same relation is one span, one relation, one target — the graph
         // holds it once and a rewrite writes it once, so the account of what
         // a repoint left has to say one too.
-        let parser = ParserConfig {
-            wikilink_enabled: true,
-            link_patterns: vec![crate::config::LinkPattern {
-                pattern: r"\[\[([^\]]+)\]\]".to_string(),
-                relation: "references".to_string(),
-                code_spans: false,
-            }],
-            ..ParserConfig::default()
-        };
+        let mut config = wikilink_project();
+        config.parser.link_patterns = vec![crate::config::LinkPattern {
+            pattern: r"\[\[([^\]]+)\]\]".to_string(),
+            relation: "references".to_string(),
+            code_spans: false,
+        }];
         let mut n = node("spec-new");
         n.related = vec!["spec-old".into()];
         let content = "---\nid: spec-new\nrelated: [spec-old]\n---\n# N\n\nonce: [[spec-old]]\n";
@@ -469,10 +452,10 @@ mod tests {
             "spec-old",
             "spec-new",
             &Bindings::of([(Path::new("old.md"), "spec-old")]),
-            &parser,
+            &config,
         )
         .unwrap();
-        assert_eq!(out.self_edges.body_references, 1, "{:?}", out.self_edges);
+        assert_eq!(out.kept[&KeptBecause::Successor].body_references, 1);
     }
 
     #[test]
@@ -490,11 +473,12 @@ mod tests {
             "spec-old",
             "spec-new",
             &bound_of(&world),
-            &wikilink_parser(),
+            &wikilink_project(),
         )
         .unwrap();
-        assert_eq!(out.self_edges.fields, ["related"]);
-        assert_eq!(out.self_edges.body_references, 0);
+        let kept = &out.kept[&KeptBecause::Successor];
+        assert_eq!(kept.fields, ["related"]);
+        assert_eq!(kept.body_references, 0);
     }
 
     #[test]
@@ -508,7 +492,7 @@ mod tests {
                 "spec-old",
                 "spec-new",
                 &Bindings::default(),
-                &parser()
+                &project()
             )
             .unwrap()
             .content
@@ -531,7 +515,7 @@ mod tests {
             "spec-old",
             "spec-new",
             &bound_of(&BTreeSet::new()),
-            &parser(),
+            &project(),
         )
         .unwrap()
         .content

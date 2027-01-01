@@ -119,8 +119,10 @@ pub enum WarningCode {
     /// reference the project tolerates losing, a build before anything else
     /// mentions it.
     FileSkipped,
-    /// A mutation preserved a reference by its declared retarget or rename
-    /// policy, or because moving it would create a self-reference.
+    /// A mutation preserved a reference that was not its to move: by the
+    /// retarget or rename policy declared for it, because it records what was
+    /// so when it was written, or because its document would come to name
+    /// itself.
     ///
     /// Its own code rather than a [`Self::FileSkipped`] whose message happens
     /// to ask for nothing: a consumer branches on the vocabulary, so "I could

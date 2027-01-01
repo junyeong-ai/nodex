@@ -5,6 +5,8 @@ use std::path::Path;
 
 use nodex_core::command_result::RetargetResult;
 use nodex_core::error::Error as CoreError;
+use nodex_core::retarget::{KeptBecause, KeptSites};
+use nodex_core::rules::superseded_reference::OnRecord;
 
 use crate::format::emit_batch_write;
 
@@ -25,11 +27,16 @@ pub struct RetargetArgs {
     pub baseline: super::baseline::BaselineArg,
 }
 
-/// The successor's own references to the predecessor, named as the sites
-/// that hold them: a frontmatter field by its name, body references by
-/// their count — an id reference spells the id verbatim, so quoting one
-/// would repeat the id the message already carries twice.
-fn self_edge_sites(held: &nodex_core::retarget::SelfEdges) -> String {
+/// What `shown` holds that goes on naming `old`, and why no repoint was going
+/// to move it: nothing later has a reason to say so, since each names a document
+/// that still exists.
+fn kept_note(
+    shown: &str,
+    node: &nodex_core::Node,
+    because: KeptBecause,
+    held: &KeptSites,
+    args: &RetargetArgs,
+) -> String {
     let mut sites: Vec<String> = held
         .fields
         .iter()
@@ -40,7 +47,36 @@ fn self_edge_sites(held: &nodex_core::retarget::SelfEdges) -> String {
         1 => sites.push("1 body reference".to_string()),
         n => sites.push(format!("{n} body references")),
     }
-    sites.join("; ")
+    let goes_on = match held.len() {
+        1 => "goes on naming",
+        _ => "go on naming",
+    };
+    let why = match because {
+        KeptBecause::Successor => format!(
+            "it is `{}` itself, and a repoint does not rewrite the document it points at",
+            args.new_id
+        ),
+        KeptBecause::Declared => "the field declares `retarget = \"keep\"`".to_string(),
+        KeptBecause::OnRecord(OnRecord::Succession) => {
+            "it records which document replaced which".to_string()
+        }
+        KeptBecause::OnRecord(OnRecord::Relation) => {
+            "`detection.superseded_reference_ok_relations` lists the relation".to_string()
+        }
+        KeptBecause::OnRecord(OnRecord::Terminal) => format!(
+            "the document is {}, so what it cites stays as it was written",
+            node.status
+        ),
+        KeptBecause::OnRecord(OnRecord::Kind) => format!(
+            "`detection.superseded_reference_ok_kinds` lists its kind, {}",
+            node.kind
+        ),
+    };
+    format!(
+        "{shown}: {} {goes_on} `{}`, because {why}",
+        sites.join(" and "),
+        args.old_id
+    )
 }
 
 pub fn run(
@@ -141,13 +177,7 @@ pub fn run(
         // order — nothing downstream has a reason to mention it, which
         // is why the command does.
         let mut refused: Vec<String> = Vec::new();
-        // The successor's own references to the predecessor, which a repoint
-        // declines to move. Unlike every other skip here they leave nothing
-        // wrong behind — so nothing later has a reason to mention them, and
-        // an empty `references_updated` would read the same whether they
-        // existed or the project referenced the predecessor nowhere.
-        let mut self_edges = nodex_core::retarget::SelfEdges::default();
-        let mut kept_fields = Vec::new();
+        let mut standing = std::collections::BTreeMap::new();
         let retarget = |content: &str| {
             if !node.matches_content(content) {
                 return Err(CoreError::WriteConflict(node.path.clone()));
@@ -158,11 +188,10 @@ pub fn run(
                 &args.old_id,
                 &args.new_id,
                 &bound,
-                &config.parser,
+                &config,
             )?;
             refused = retargeted.refused;
-            self_edges = retargeted.self_edges;
-            kept_fields = retargeted.kept_fields;
+            standing = retargeted.kept;
             Ok(retargeted.content)
         };
         // The reader-follows / writer-skips symlink discipline and the read
@@ -179,30 +208,11 @@ pub fn run(
             nodex_core::mutate::PlanOutcome::Skipped(warning) => skipped.push(warning),
             nodex_core::mutate::PlanOutcome::Unchanged => {}
         }
-        for field in kept_fields {
-            kept.push(format!(
-                "{shown} frontmatter `{field}` keeps naming `{}` by its declared retarget policy",
-                args.old_id
-            ));
-        }
-        if !self_edges.is_empty() {
-            let new = &args.new_id;
-            let old = &args.old_id;
-            let sites = self_edge_sites(&self_edges);
-            kept.push(if self_edges.len() == 1 {
-                format!(
-                    "{shown} is `{new}` itself, and a repoint does not rewrite the document it \
-                     points at, so its own reference to `{old}` ({sites}) was left standing and \
-                     goes on naming `{old}`"
-                )
-            } else {
-                format!(
-                    "{shown} is `{new}` itself, and a repoint does not rewrite the document it \
-                     points at, so its own references to `{old}` ({sites}) were left standing \
-                     and go on naming `{old}`"
-                )
-            });
-        }
+        kept.extend(
+            standing
+                .iter()
+                .map(|(because, held)| kept_note(&shown, node, *because, held, &args)),
+        );
         for reference in refused {
             skipped.push(format!(
                 "{shown} reference \"{reference}\" still names `{}`: no rewrite of it to `{}` \

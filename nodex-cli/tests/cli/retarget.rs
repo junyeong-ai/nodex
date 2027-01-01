@@ -301,13 +301,11 @@ fn retarget_counts_every_body_form_the_successor_keeps() {
          supersedes: [spec-s1, generic-leaf]\nrelated: [spec-s1]\n---\n\
          # L\n\n[[spec-s1]], `@cite(spec-s1)`, @cite(spec-s1), [t](old.md)\n",
     );
-    // Not the successor, so its own `supersedes` is an ordinary reference
-    // and moves like any other.
     write_doc(
         root,
         "docs/third.md",
         "---\nid: generic-third\ntitle: T\nkind: generic\nstatus: active\n\
-         supersedes: [spec-s1]\n---\nt\n",
+         related: [spec-s1]\n---\nt\n",
     );
     nodex(root).arg("build").assert().success();
 
@@ -316,7 +314,7 @@ fn retarget_counts_every_body_form_the_successor_keeps() {
         env.pointer("/data/references_updated/0")
             .and_then(Value::as_str),
         Some("docs/third.md"),
-        "a non-successor `supersedes` is repointed: {env}"
+        "a document but the successor is repointed: {env}"
     );
     let warnings = env.get("warnings").and_then(Value::as_array).expect("warn");
     let named = warnings
@@ -429,5 +427,49 @@ fn composed_replacement_refuses_an_external_predecessor_before_citations_change(
         fs::read_to_string(root.path().join("docs/use.md"))
             .unwrap()
             .contains("[[new]]")
+    );
+}
+
+/// A succession two generations long keeps who replaced whom: retiring the
+/// second for a third moves the claims about what is current and no record.
+#[test]
+fn a_second_supersession_keeps_the_first_on_record() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_project(root);
+    for (id, fields, body) in [
+        ("v1", "status: superseded\nsuperseded_by: v2\n", ""),
+        ("v2", "status: active\n", ""),
+        ("v3", "status: active\n", ""),
+        ("guide", "status: active\n", "Use [v2](v2.md).\n"),
+        ("note", "status: archived\n", "We chose [v2](v2.md).\n"),
+    ] {
+        write_doc(
+            root,
+            &format!("docs/{id}.md"),
+            &format!("---\nid: {id}\ntitle: {id}\n{fields}---\n{body}"),
+        );
+    }
+    let env = run_envelope(nodex(root).args(["retarget", "v2", "v3", "--supersede"]));
+    assert_eq!(env["data"]["completion"], "complete", "{env}");
+    let read = |name: &str| fs::read_to_string(root.join(format!("docs/{name}.md"))).unwrap();
+    assert!(read("guide").contains("(v3.md)"));
+    assert!(read("note").contains("(v2.md)"));
+    assert!(read("v1").contains("superseded_by: v2"));
+    let kept: Vec<&str> = env["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|warning| warning["code"] == "reference_kept")
+        .filter_map(warning_msg)
+        .collect();
+    assert_eq!(kept.len(), 2, "{env}");
+    assert!(
+        kept.iter()
+            .any(|note| note.starts_with("docs/v1.md: frontmatter `superseded_by`"))
+    );
+    assert!(
+        kept.iter()
+            .any(|note| note.starts_with("docs/note.md: 1 body reference"))
     );
 }

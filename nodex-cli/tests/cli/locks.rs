@@ -498,7 +498,7 @@ fn retarget_proceeds_when_only_the_frontmatter_changes_on_a_body_locked_doc() {
          terminal = [\"archived\"]\ninitial = \"active\"\n\
          [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n\
          [rules]\nimmutable_baseline = \"HEAD\"\n\
-         [[rules.body_immutable]]\nname = \"frozen\"\nmode = \"frozen\"\nkinds = [\"adr\"]\n",
+         [[rules.body_immutable]]\nname = \"frozen\"\ntrigger = \"creation\"\nmode = \"frozen\"\nkinds = [\"adr\"]\n",
     )
     .unwrap();
     // Archived adr, body-locked, with an id relation in frontmatter and
@@ -506,7 +506,7 @@ fn retarget_proceeds_when_only_the_frontmatter_changes_on_a_body_locked_doc() {
     write_doc(
         root,
         "docs/a.md",
-        "---\nid: ADR-a\ntitle: A\nkind: adr\nstatus: archived\nrelated: generic-old\n---\n# A\nno id reference in the body.\n",
+        "---\nid: ADR-a\ntitle: A\nkind: adr\nstatus: active\nrelated: generic-old\n---\n# A\nno id reference in the body.\n",
     );
     write_doc(
         root,
@@ -555,13 +555,13 @@ fn retarget_skips_a_relation_field_locked_by_frontmatter_immutable() {
          terminal = [\"archived\"]\ninitial = \"active\"\n\
          [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n\
          [rules]\nimmutable_baseline = \"HEAD\"\n\
-         [[rules.frontmatter_immutable]]\nname = \"sealed-relations\"\nfields = [\"related\"]\n",
+         [[rules.frontmatter_immutable]]\nname = \"sealed-relations\"\ntrigger = \"creation\"\nfields = [\"related\"]\n",
     )
     .unwrap();
     write_doc(
         root,
         "docs/sealed.md",
-        "---\nid: generic-sealed\ntitle: S\nkind: generic\nstatus: archived\nrelated: generic-old\n---\n# S\n",
+        "---\nid: generic-sealed\ntitle: S\nkind: generic\nstatus: active\nrelated: generic-old\n---\n# S\n",
     );
     write_doc(
         root,
@@ -652,11 +652,11 @@ fn moved_file_lock_probe_judges_kind_at_the_before_path() {
 }
 
 #[test]
-fn rename_and_retarget_skip_locked_bodies_with_a_warning() {
+fn rename_skips_locked_bodies_with_a_warning() {
     // Writer-skips for immutability locks, mirroring the symlink
-    // discipline: a rewrite check would flag as a body_immutable (or a
-    // relation-field frontmatter_immutable) violation is not performed —
-    // frozen history keeps its original spelling, surfaced as a warning.
+    // discipline: a rewrite check would flag as a body_immutable violation
+    // is not performed — frozen history keeps its original spelling,
+    // surfaced as a warning.
     let tmp = scratch();
     let root = tmp.path();
     let git = git_runner(root);
@@ -667,18 +667,13 @@ fn rename_and_retarget_skip_locked_bodies_with_a_warning() {
          terminal = [\"archived\"]\ninitial = \"active\"\n\
          [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{kind}-{stem}\"\n\
          [rules]\nimmutable_baseline = \"HEAD\"\n\
-         [[rules.body_immutable]]\nname = \"frozen-when-archived\"\nmode = \"frozen\"\n\
-         [[rules.frontmatter_immutable]]\nname = \"seal-related\"\nfields = [\"related\"]\n",
+         [[rules.body_immutable]]\nname = \"frozen-when-archived\"\nmode = \"frozen\"\n",
     )
     .unwrap();
-    // The archived doc references the soon-to-move target both in body
-    // (a path link the rename rebases — body_immutable territory) and
-    // frontmatter (an id relation retarget repoints — frontmatter_immutable
-    // territory); the active doc references it in body only.
     write_doc(
         root,
         "docs/frozen.md",
-        "---\nid: generic-frozen\ntitle: F\nkind: generic\nstatus: archived\nrelated: generic-target\n---\n# F\n\nSee [t](target.md).\n",
+        "---\nid: generic-frozen\ntitle: F\nkind: generic\nstatus: archived\n---\n# F\n\nSee [t](target.md).\n",
     );
     write_doc(
         root,
@@ -689,11 +684,6 @@ fn rename_and_retarget_skip_locked_bodies_with_a_warning() {
         root,
         "docs/target.md",
         "---\nid: generic-target\ntitle: T\nkind: generic\nstatus: active\n---\n# T\n",
-    );
-    write_doc(
-        root,
-        "docs/successor.md",
-        "---\nid: generic-successor\ntitle: S\nkind: generic\nstatus: active\n---\n# S\n",
     );
     git(&["init", "-q"]);
     git(&["add", "-A"]);
@@ -727,27 +717,6 @@ fn rename_and_retarget_skip_locked_bodies_with_a_warning() {
         fs::read_to_string(root.join("docs/frozen.md")).unwrap(),
         frozen_before,
         "frozen history untouched"
-    );
-
-    // retarget: the frozen doc's locked `related` relation is left
-    // untouched — the rewrite would change a frontmatter_immutable field,
-    // so it is skipped with that lock's warning.
-    nodex(root).arg("build").assert().success();
-    let env = run_envelope(nodex(root).args(["retarget", "generic-target", "generic-successor"]));
-    assert_eq!(env.get("ok").and_then(Value::as_bool), Some(true));
-    assert_eq!(env["data"]["completion"], "partial");
-    let warnings = env.get("warnings").and_then(Value::as_array).expect("warn");
-    assert!(
-        warnings
-            .iter()
-            .filter_map(warning_msg)
-            .any(|w| w.contains("frozen.md") && w.contains("frontmatter_immutable/seal-related")),
-        "{warnings:?}"
-    );
-    assert_eq!(
-        fs::read_to_string(root.join("docs/frozen.md")).unwrap(),
-        frozen_before,
-        "frozen history untouched by retarget"
     );
 }
 
@@ -1387,11 +1356,12 @@ immutable_baseline = "HEAD"
 [[rules.body_immutable]]
 name = "frozen"
 mode = "frozen"
-trigger = "terminal"
+trigger = "creation"
 kinds = ["generic"]
 [[rules.frontmatter_immutable]]
 name = "owner-locked"
 fields = ["owner"]
+trigger = "creation"
 "#;
 
 fn part_locked_project(project: &std::path::Path) {
@@ -1423,7 +1393,7 @@ fn retarget_repoints_a_relation_a_frozen_body_shares_a_file_with() {
     write_doc(
         project,
         "docs/a.md",
-        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: archived\n\
+        "---\nid: generic-a\ntitle: A\nkind: generic\nstatus: active\n\
          related: [generic-old]\n---\n# A\n\nat the time of writing, [[generic-old]] governed\n",
     );
     let git = git_runner(project);
@@ -1473,7 +1443,7 @@ fn retarget_holds_back_a_whole_write_to_an_already_drifted_record() {
     write_doc(
         project,
         "docs/notes/n.md",
-        "---\nid: note-n\ntitle: N\nkind: note\nstatus: archived\nowner: alice\n---\n\
+        "---\nid: note-n\ntitle: N\nkind: note\nstatus: active\nowner: alice\n---\n\
          # N\n\nsee [[generic-old]]\n",
     );
     let git = git_runner(project);
@@ -1484,7 +1454,7 @@ fn retarget_holds_back_a_whole_write_to_an_already_drifted_record() {
     write_doc(
         project,
         "docs/notes/n.md",
-        "---\nid: note-n\ntitle: N\nkind: note\nstatus: archived\nowner: bob\n---\n\
+        "---\nid: note-n\ntitle: N\nkind: note\nstatus: active\nowner: bob\n---\n\
          # N\n\nsee [[generic-old]]\n",
     );
 
