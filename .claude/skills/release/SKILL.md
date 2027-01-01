@@ -13,8 +13,8 @@ Push to `main` and push the tag only when the person releasing has approved this
    this tree's `nodex export envelope-schema`, the previous
    `nodex-commands-v<previous>.json`, this tree's `nodex export commands`. A non-empty
    `breaking` or `additive` list is a minor bump. So is an incompatible change neither
-   manifest shows: an exit code, a default, an accepted value, flags that combine.
-   Otherwise a patch.
+   manifest shows: an exit code, a default, an accepted value, flags that combine, what a
+   field means. Otherwise a patch.
 2. **Bump.** Start from the files of the previous `chore: release` commit, then search
    the tree, `.claude` included, for the old version, and on a minor bump for its
    `X.Y`, which the version pins in the documents name. Rebuild, export again, and the
