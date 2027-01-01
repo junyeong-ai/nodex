@@ -37,6 +37,7 @@ exit: 0
                       "reference_kept",
                       "scope_coverage",
                       "threshold_undeclared",
+                      "unmatched_term",
                       "violations_introduced"
                     ],
                     "type": "string"
@@ -4644,10 +4645,71 @@ exit: 0
               "path"
             ],
             "type": "object"
+          },
+          "UnresolvedCause": {
+            "description": "Why a reference target could not be resolved. Stable JSON surface so\nexternal tooling can branch on the cause without string-matching\n`reason` strings — and the typed vocabulary\n`[[detection.unresolved_policy]]` rows declare their `cause` in.\n\nThe resolver records a cause on every [`ResolvedTarget::Unresolved`]\nat the refusal site; the unresolved-edge classifier\n(`query::issues`) refines the path-shaped [`Self::Missing`] into\n[`Self::TargetUnparsed`] / [`Self::ExcludedFromScope`] through its\n`Graph::parse_failures` and disk probes. [`Display`] renders each\ncause's one human prose line — the single source every `reason`\nstring derives from.\n\n[`Display`]: std::fmt::Display",
+            "oneOf": [
+              {
+                "const": "id_not_found",
+                "description": "An id relation (`supersedes` / `superseded_by` / `implements` /\n`related`) whose value isn't a known node id.",
+                "type": "string"
+              },
+              {
+                "const": "missing",
+                "description": "A document reference no rung of the ladder bound — neither a path\nin scope nor a node id. The build records every unbound reference\nwith this cause but one naming a document it could not graph\n(`TargetUnparsed`), and never stats the disk; a *reported* `Missing`\nhas additionally survived the classifier's disk probe, so no file on\ndisk under the project root answers it either.",
+                "type": "string"
+              },
+              {
+                "const": "target_unparsed",
+                "description": "A reference whose file is in scope but failed to parse and so has\nno node — the path is recorded in\n[`crate::model::Graph::parse_failures`]. The reference is not\nexcluded-by-design and not missing: fixing the target document\nresolves it.",
+                "type": "string"
+              },
+              {
+                "const": "excluded_from_scope",
+                "description": "A reference whose file exists on disk but isn't in the graph's\nscan scope.",
+                "type": "string"
+              },
+              {
+                "const": "escapes_source",
+                "description": "A path that walks above the source file's directory via `..`\nsegments. Refused as a security guard, never resolved.",
+                "type": "string"
+              },
+              {
+                "const": "absolute",
+                "description": "A path opening with `/` in a wikilink, a link pattern or a `covers`\nentry. A Markdown link's is read from the project root instead.",
+                "type": "string"
+              }
+            ]
+          },
+          "UnresolvedSuccession": {
+            "properties": {
+              "cause": {
+                "$ref": "#/$defs/UnresolvedCause"
+              },
+              "relation": {
+                "description": "`supersedes`, or `superseded_by` for a successor.",
+                "type": "string"
+              },
+              "source": {
+                "description": "The listed document recording it.",
+                "type": "string"
+              },
+              "target": {
+                "description": "What it wrote.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "relation",
+              "target",
+              "cause"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "A list answer, in the query's deterministic order.",
+        "description": "A supersession lineage, and where it may go on unseen.",
         "properties": {
           "items": {
             "items": {
@@ -4669,13 +4731,21 @@ exit: 0
             "format": "uint",
             "minimum": 0,
             "type": "integer"
+          },
+          "unresolved": {
+            "description": "Each predecessor or successor a listed document records that names no\ndocument: the lineage continues there, or the record is misspelled.",
+            "items": {
+              "$ref": "#/$defs/UnresolvedSuccession"
+            },
+            "type": "array"
           }
         },
         "required": [
           "items",
-          "total"
+          "total",
+          "unresolved"
         ],
-        "title": "Listing",
+        "title": "Lineage",
         "type": "object"
       },
       "query.components": {
@@ -4784,7 +4854,7 @@ exit: 0
                 "type": "string"
               },
               "paths": {
-                "description": "The asked paths the document covers, normalized, in the order asked.",
+                "description": "The asked paths the document covers, whole or some file in, normalized,\nin the order asked.",
                 "items": {
                   "type": "string"
                 },

@@ -12,7 +12,7 @@ use crate::format::emit_read_with;
 
 use super::{
     NodesArgs, RecentArgs, SearchArgs, reject_empty_csv_entries, reject_unknown_vocabulary,
-    reject_zero_u32, reject_zero_usize,
+    reject_zero_u32, reject_zero_usize, unmatched,
 };
 
 /// True when `field` is one of the five `NodeRef` identity spine
@@ -96,7 +96,9 @@ pub(crate) fn run_nodes(root: &Path, args: NodesArgs, pretty: bool) -> Result<()
     }
 
     let BuildOutcome {
-        graph, warnings, ..
+        graph,
+        mut warnings,
+        ..
     } = builder::read(root, &config)?;
     let filter = nodex_core::NodeFilter {
         kinds: args.kind,
@@ -106,6 +108,7 @@ pub(crate) fn run_nodes(root: &Path, args: NodesArgs, pretty: bool) -> Result<()
         field_equals,
         missing_fields: args.missing,
     };
+    warnings.extend(unmatched(filter.unheld(&graph)));
     // Route each requested field: identity spine projects in place,
     // everything else enriches `attrs`. With no `--fields`, project the
     // full spine explicitly so the default listing always carries the

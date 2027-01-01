@@ -73,7 +73,8 @@ pub enum QueryCommand {
         #[arg(long, requires = "with_body", value_name = "START:END")]
         body_lines: Option<String>,
     },
-    /// Reverse lookup: docs claiming authority over source-code paths
+    /// Documents whose `covers` names these source paths, a directory holding
+    /// one, or a file in one asked about. A link in a document's text is no claim
     CoveredBy {
         #[arg(required = true)]
         paths: Vec<String>,
@@ -303,6 +304,19 @@ pub fn run(root: &Path, query: QueryCommand, pretty: bool, today: Date) -> Resul
             relations,
         } => traverse::run_dependents(root, &id, depth, relations, pretty),
     }
+}
+
+/// The question's own words that nothing in the project answers to.
+fn unmatched(terms: Vec<String>) -> Option<nodex_core::Warning> {
+    (!terms.is_empty()).then(|| {
+        nodex_core::Warning::new(
+            nodex_core::WarningCode::UnmatchedTerm,
+            format!(
+                "{}; check the spelling before you read this answer as none",
+                terms.join("; ")
+            ),
+        )
+    })
 }
 
 fn reject_empty_csv_entries(flag: &str, values: &[String]) -> Result<()> {

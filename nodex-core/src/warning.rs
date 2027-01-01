@@ -169,6 +169,11 @@ pub enum WarningCode {
     /// under the later one, so what the config's own change did shows in
     /// neither.
     ConfigChanged,
+    /// Something the question names was not found where it was looked for: a
+    /// path nothing stands at, a tag or a field value no document holds, an
+    /// id no revision read carries. An empty answer beside it is as likely a
+    /// slip of the question.
+    UnmatchedTerm,
 }
 
 impl WarningCode {
@@ -195,6 +200,7 @@ impl WarningCode {
         Self::ChangeStart,
         Self::OutsideRange,
         Self::ConfigChanged,
+        Self::UnmatchedTerm,
     ];
 }
 
@@ -274,7 +280,8 @@ mod tests {
                 | WarningCode::FileReplaced
                 | WarningCode::ChangeStart
                 | WarningCode::OutsideRange
-                | WarningCode::ConfigChanged => {}
+                | WarningCode::ConfigChanged
+                | WarningCode::UnmatchedTerm => {}
             }
         }
         for (i, a) in WarningCode::ALL.iter().enumerate() {
@@ -282,7 +289,7 @@ mod tests {
                 assert_ne!(a, b, "WarningCode::ALL has a duplicate entry");
             }
         }
-        assert_eq!(WarningCode::ALL.len(), 17);
+        assert_eq!(WarningCode::ALL.len(), 18);
     }
 
     #[test]

@@ -1642,7 +1642,9 @@ impl Sides {
         let after_root = checkout.hold(&after.required_tree(repository)?)?;
         let config = nodex_core::Config::load_recorded(&after_root, after.name())?;
         let declared = nodex_core::Config::declared(&after_root);
-        let after_build = checkout.graph_held(&config, RefRead::Project)?;
+        let after_build = checkout
+            .graph_held(&config, RefRead::Project)
+            .with_context(|| format!("the project at {} could not be graphed", after.name()))?;
         let before_build =
             checkout.graph(&before_tree, &config, RefRead::PriorOf(&after_build.graph))?;
         // Neither ref depends on the working tree's config, so one that does

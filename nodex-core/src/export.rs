@@ -1526,7 +1526,7 @@ fn per_command_schemas() -> Map<String, Value> {
     use crate::query::search::SearchEntry;
     use crate::query::similar::SimilarityEntry;
     use crate::query::structure::{Component, Neighborhood};
-    use crate::query::traverse::{BacklinkListing, ChainEntry, CoveredByEntry, NodeEntry};
+    use crate::query::traverse::{BacklinkListing, CoveredByEntry, Lineage, NodeEntry};
     use crate::query::{DetectionListing, Listing};
     use crate::scaffold::ScaffoldResult;
 
@@ -1543,7 +1543,7 @@ fn per_command_schemas() -> Map<String, Value> {
     );
     out.insert("query.search".into(), schema_of::<Listing<SearchEntry>>());
     out.insert("query.backlinks".into(), schema_of::<BacklinkListing>());
-    out.insert("query.chain".into(), schema_of::<Listing<ChainEntry>>());
+    out.insert("query.chain".into(), schema_of::<Lineage>());
     out.insert(
         "query.orphans".into(),
         schema_of::<DetectionListing<OrphanEntry>>(),

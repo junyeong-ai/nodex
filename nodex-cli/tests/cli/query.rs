@@ -1,7 +1,7 @@
 //! `query` leaves.
 
-use crate::support::{init_project, nodex, run_envelope, run_json, scratch, write_doc};
-use serde_json::Value;
+use crate::support::{git_runner, init_project, nodex, run_envelope, run_json, scratch, write_doc};
+use serde_json::{Value, json};
 use std::fs;
 
 #[test]
@@ -1811,4 +1811,112 @@ fn similarity_rejects_unused_target_tags_and_discloses_unrankable_queries() {
         absent["warnings"][0]["details"],
         serde_json::json!({"type":"ranking_unscored", "count":1, "reason":"target_without_signals"})
     );
+}
+
+/// A question naming something the project does not hold is answered empty like
+/// one that has no answer, so the answer says which of its words matched
+/// nothing.
+#[test]
+fn an_empty_answer_says_which_word_of_the_question_matched_nothing() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n[schema.enums]\npriority = [\"low\", \"high\"]\n\
+         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{stem}\"\n",
+    );
+    write_doc(
+        root,
+        "docs/a.md",
+        "---\ntags: [Auth]\npriority: high\ncovers: [src/auth/login.rs]\n---\n# Login\n",
+    );
+    write_doc(root, "src/auth/login.rs", "");
+    write_doc(root, "src/main.rs", "");
+    let git = git_runner(root);
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "x"]);
+
+    for (asked, unmatched) in [
+        (&["query", "nodes", "--tag", "auth"][..], None),
+        (
+            &["query", "nodes", "--tag", "auth,sesion"],
+            Some("\"sesion\""),
+        ),
+        (&["query", "nodes", "--where", "priority=high"], None),
+        (
+            &["query", "nodes", "--where", "priority=hihg"],
+            Some("priority=hihg"),
+        ),
+        (&["query", "covered-by", "src/auth"], None),
+        (&["query", "covered-by", "src/main.rs"], None),
+        (
+            &["query", "covered-by", "src/auht.rs"],
+            Some("nothing stands at src/auht.rs"),
+        ),
+        (
+            &["query", "similar", "--title", "T", "--parent-dir", "docs"],
+            None,
+        ),
+        (
+            &["query", "similar", "--title", "T", "--parent-dir", "doc"],
+            Some("\"doc\""),
+        ),
+        (&["history", "a"], None),
+        (&["history", "b"], Some("no document \"b\"")),
+        (&["history", "--path", "docs/b.md"], None),
+        (
+            &["history", "--path", "old/b.md"],
+            Some("old/b.md is no path"),
+        ),
+    ] {
+        let env = run_envelope(nodex(root).args(asked));
+        let said: Vec<&str> = (env["warnings"].as_array().into_iter().flatten())
+            .filter(|warning| warning["code"] == "unmatched_term")
+            .filter_map(|warning| warning["message"].as_str())
+            .collect();
+        match unmatched {
+            None => assert!(said.is_empty(), "{asked:?}: {said:?}"),
+            Some(term) => assert!(
+                said.len() == 1 && said[0].contains(term),
+                "{asked:?}: {said:?}"
+            ),
+        }
+    }
+    let covering = run_json(nodex(root).args(["query", "covered-by", "src/auth"]));
+    assert_eq!(covering["items"][0]["id"], "a", "a file in it is covered");
+}
+
+/// A chain ending at a record that reaches no document says so, so that a
+/// superseded decision is not read as one nothing replaced.
+#[test]
+fn a_chain_names_the_successor_it_could_not_follow() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(
+        root,
+        "nodex.toml",
+        "[statuses]\nallowed = [\"active\", \"superseded\"]\nterminal = [\"superseded\"]\n",
+    );
+    write_doc(
+        root,
+        "v1.md",
+        "---\nid: v1\nstatus: superseded\nsuperseded_by: v-2\n---\n# V1\n",
+    );
+    write_doc(root, "v2.md", "---\nid: v2\n---\n# V2\n");
+    let asked = || run_json(nodex(root).args(["query", "chain", "v1"]));
+    assert_eq!(
+        asked()["unresolved"],
+        json!([{ "source": "v1", "relation": "superseded_by", "target": "v-2",
+                 "cause": "id_not_found" }])
+    );
+    write_doc(
+        root,
+        "v1.md",
+        "---\nid: v1\nstatus: superseded\nsuperseded_by: v2\n---\n# V1\n",
+    );
+    let chain = asked();
+    assert_eq!(chain["unresolved"], json!([]));
+    assert_eq!(chain["total"], 2);
 }

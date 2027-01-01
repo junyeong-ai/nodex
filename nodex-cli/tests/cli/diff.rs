@@ -1,8 +1,8 @@
 //! `diff` and `impact`.
 
 use crate::support::{
-    error_code, git_runner, init_project, nodex, run_envelope, run_json, scratch, walk_entries,
-    write_doc,
+    envelope_of, error_code, git_runner, init_project, nodex, run_envelope, run_json, scratch,
+    walk_entries, write_doc,
 };
 use serde_json::Value;
 use std::fs;
@@ -363,5 +363,55 @@ fn a_clone_that_cannot_say_where_a_branch_left_says_so() {
             .as_str()
             .unwrap()
             .contains("shallow")
+    );
+}
+
+/// A supersession cycle an earlier commit holds cannot be corrected there, so
+/// it does not refuse a comparison that starts from it: the repair would be
+/// what it refuses. Where it is the later side's, the error names that side.
+#[test]
+fn a_cycle_in_the_past_does_not_refuse_its_repair() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [[rules.body_immutable]]\nname = \"b\"\nmode = \"frozen\"\ntrigger = \"creation\"\n",
+    );
+    write_doc(root, "docs/a.md", "---\nid: a\nsupersedes: b\n---\n# A\n");
+    write_doc(root, "docs/b.md", "---\nid: b\nsupersedes: a\n---\n# B\n");
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "a cycle"]);
+    write_doc(root, "docs/b.md", "---\nid: b\n---\n# B\n");
+    git(&["commit", "-qam", "repaired"]);
+
+    for args in [
+        &["diff", "HEAD~1", "HEAD"][..],
+        &["impact", "HEAD~1", "HEAD"],
+        &["check", "--since", "HEAD~1"],
+        &["check", "--since", "HEAD~1", "--introduced"],
+        &["check", "--baseline", "HEAD~1"],
+        &[
+            "rename",
+            "docs/b.md",
+            "docs/c.md",
+            "--dry-run",
+            "--baseline",
+            "HEAD~1",
+        ],
+    ] {
+        nodex(root).args(args).assert().success();
+    }
+    let refused = envelope_of(nodex(root).args(["diff", "HEAD", "HEAD~1"]));
+    assert_eq!(refused["error"]["code"], "CYCLE_DETECTED", "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("HEAD~1"),
+        "{refused}"
     );
 }

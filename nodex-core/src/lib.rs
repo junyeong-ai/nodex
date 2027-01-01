@@ -89,7 +89,7 @@ pub use query::structure::{
 };
 pub use query::traverse::{
     BacklinkEntry, ChainEntry, CoveredByEntry, IncomingEdgeRef, NodeEntry, OutgoingEdgeRef,
-    find_backlinks, find_chain, find_covered_by, find_node_entry,
+    find_backlinks, find_covered_by, find_lineage, find_node_entry,
 };
 pub use query::{DetectionOutcome, Listing, NodeRef, RankingOutcome};
 pub use rules::{

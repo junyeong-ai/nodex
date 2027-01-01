@@ -12,7 +12,7 @@ use crate::format::emit_read_with;
 
 use super::{
     SimilarityArgs, reject_non_finite_or_out_of_unit_range, reject_unknown_vocabulary,
-    reject_zero_usize,
+    reject_zero_usize, unmatched,
 };
 
 pub(crate) fn run_similar(root: &Path, args: SimilarityArgs, pretty: bool) -> Result<()> {
@@ -55,6 +55,19 @@ pub(crate) fn run_similar(root: &Path, args: SimilarityArgs, pretty: bool) -> Re
         mut warnings,
         ..
     } = builder::read(root, &config)?;
+
+    let empty = (filter.parent_dir.iter())
+        .filter(|dir| {
+            !(graph.nodes().values()).any(|node| node.path.parent() == Some(dir.as_path()))
+        })
+        .map(|dir| {
+            format!(
+                "no document stands directly in {:?}",
+                nodex_core::path_guard::forward_string(dir)
+            )
+        })
+        .collect();
+    warnings.extend(unmatched(empty));
 
     // clap's `ArgGroup(required=true)` on `similar_target` guarantees
     // exactly one of `--id` / `--title` was supplied; the third arm

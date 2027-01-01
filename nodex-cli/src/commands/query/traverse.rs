@@ -7,7 +7,7 @@ use nodex_core::Listing;
 
 use crate::format::emit_read_with;
 
-use super::{reject_zero_u32, reject_zero_usize};
+use super::{reject_zero_u32, reject_zero_usize, unmatched};
 
 pub(crate) fn run_backlinks(
     root: &Path,
@@ -41,8 +41,8 @@ pub(crate) fn run_chain(root: &Path, node_id: &str, pretty: bool) -> Result<()> 
         graph, warnings, ..
     } = builder::read(root, &config)?;
     graph.require_node(node_id)?;
-    let items = nodex_core::query::traverse::find_chain(&graph, node_id);
-    emit_read_with(Listing::new(items), warnings, &config, pretty);
+    let lineage = nodex_core::query::traverse::find_lineage(&graph, node_id);
+    emit_read_with(lineage, warnings, &config, pretty);
     Ok(())
 }
 
@@ -127,13 +127,21 @@ pub(crate) fn run_covered_by(root: &Path, code_paths: &[String], pretty: bool) -
         .map(|path| nodex_core::path_guard::normalize_for_lookup(path, root))
         .collect::<nodex_core::Result<Vec<_>>>()?;
     let BuildOutcome {
-        graph, warnings, ..
+        graph,
+        mut warnings,
+        ..
     } = builder::read(root, &config)?;
     let items = nodex_core::query::traverse::find_covered_by(
         &graph,
         &normalised.iter().map(String::as_str).collect::<Vec<_>>(),
         &config.parser.extensions,
     );
+    let absent = (normalised.iter())
+        .filter(|path| !items.iter().any(|item| item.paths.contains(path)))
+        .filter(|path| std::fs::symlink_metadata(root.join(path)).is_err())
+        .map(|path| format!("nothing stands at {path}"))
+        .collect();
+    warnings.extend(unmatched(absent));
     emit_read_with(Listing::new(items), warnings, &config, pretty);
     Ok(())
 }

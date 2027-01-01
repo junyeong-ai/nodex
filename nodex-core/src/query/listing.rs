@@ -65,6 +65,30 @@ pub struct NodeFilter {
 }
 
 impl NodeFilter {
+    /// Each tag and field value named here that no document holds, asked of
+    /// it alone: beside another category's an empty answer, or beside another
+    /// tag's matches a full one, hides it.
+    pub fn unheld(&self, graph: &Graph) -> Vec<String> {
+        let held = |one: NodeFilter| graph.nodes().values().any(|node| one.matches(node));
+        let tags = (self.tags.iter())
+            .filter(|tag| {
+                !held(NodeFilter {
+                    tags: vec![tag.to_string()],
+                    ..Default::default()
+                })
+            })
+            .map(|tag| format!("no document is tagged {tag:?}"));
+        let values = (self.field_equals.iter())
+            .filter(|equals| {
+                !held(NodeFilter {
+                    field_equals: vec![(*equals).clone()],
+                    ..Default::default()
+                })
+            })
+            .map(|(field, value)| format!("no document has {field}={value}"));
+        tags.chain(values).collect()
+    }
+
     fn matches(&self, node: &crate::model::Node) -> bool {
         if !self.kinds.is_empty() && !self.kinds.iter().any(|k| k == node.kind.as_str()) {
             return false;

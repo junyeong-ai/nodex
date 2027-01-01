@@ -202,7 +202,7 @@ flowchart LR
 | `nodex query chain <id>` | What it replaced and what replaced it |
 | `nodex query neighborhood <id>` | Everything within N hops |
 | `nodex query components` | Groups of connected documents |
-| `nodex query covered-by <path>...` | Documents that describe this code |
+| `nodex query covered-by <path>...` | Documents whose `covers` names this code |
 | **Check health** | |
 | `nodex check` | Run every rule |
 | `nodex query issues` | Orphans, stale documents, broken references and rule findings in one list |
@@ -305,6 +305,7 @@ A warning says what the answer does not cover. The command still ran.
 | `reference_kept` | A reference was left alone: by policy, because it records the past, or because it would point at itself |
 | `scope_coverage` | A glob matched nothing, a file was not read or did not parse, or a document has no kind rule |
 | `threshold_undeclared` | The listing needs a threshold the config does not set, so empty does not mean clean |
+| `unmatched_term` | A path, tag, value or id in the question was not found where it was looked for |
 | `violations_introduced` | `scaffold` wrote a document with fields still to fill in |
 
 <!-- /published:warning-codes -->

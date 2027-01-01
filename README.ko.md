@@ -201,7 +201,7 @@ flowchart LR
 | `nodex query chain <id>` | 대체한 문서와 대체된 문서의 계보 |
 | `nodex query neighborhood <id>` | N단계 안의 모든 문서 |
 | `nodex query components` | 서로 연결된 문서 묶음 |
-| `nodex query covered-by <path>...` | 이 코드를 설명하는 문서 |
+| `nodex query covered-by <path>...` | `covers`에 이 코드를 적은 문서 |
 | **상태 점검** | |
 | `nodex check` | 모든 규칙 검사 |
 | `nodex query issues` | 고립 문서, 낡은 문서, 깨진 참조, 규칙 위반을 한 목록으로 |
@@ -304,6 +304,7 @@ flowchart LR
 | `reference_kept` | 정책이 있거나, 과거의 기록이거나, 자기 자신을 가리키게 되어 참조를 그대로 둠 |
 | `scope_coverage` | 아무 파일과도 맞지 않는 glob, 읽거나 해석하지 못한 파일, 또는 kind 규칙이 없는 문서가 있음 |
 | `threshold_undeclared` | 목록에 필요한 기준이 설정에 없음. 비어 있어도 문제가 없다는 뜻이 아님 |
+| `unmatched_term` | 질문에 쓴 경로, 태그, 값, id를 찾아본 곳에서 찾지 못함 |
 | `violations_introduced` | `scaffold`가 만든 문서에 아직 채울 필드가 있음 |
 
 <!-- /published:warning-codes -->

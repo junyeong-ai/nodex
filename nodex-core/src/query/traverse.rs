@@ -91,8 +91,9 @@ pub struct BacklinkEntry {
 /// representation the builder materialises from both the `supersedes:`
 /// and `superseded_by:` authoring styles — so traversal is identical
 /// regardless of which side authored the relation. A dangling
-/// `supersedes` (unresolved target) carries no node and is skipped.
-pub fn find_chain(graph: &Graph, start_id: &str) -> Vec<ChainEntry> {
+/// `supersedes` (unresolved target) carries no node: [`find_lineage`] names
+/// it beside the chain.
+fn find_chain(graph: &Graph, start_id: &str) -> Vec<ChainEntry> {
     if graph.node(start_id).is_none() {
         return Vec::new();
     }
@@ -190,6 +191,53 @@ pub fn find_chain(graph: &Graph, start_id: &str) -> Vec<ChainEntry> {
 pub struct ChainEntry {
     #[serde(flatten)]
     pub node: NodeRef,
+}
+
+/// A supersession lineage, and where it may go on unseen.
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct Lineage {
+    #[serde(flatten)]
+    pub listing: super::Listing<ChainEntry>,
+    /// Each predecessor or successor a listed document records that names no
+    /// document: the lineage continues there, or the record is misspelled.
+    pub unresolved: Vec<UnresolvedSuccession>,
+}
+
+#[derive(Debug, serde::Serialize, JsonSchema)]
+pub struct UnresolvedSuccession {
+    /// The listed document recording it.
+    pub source: String,
+    /// `supersedes`, or `superseded_by` for a successor.
+    pub relation: String,
+    /// What it wrote.
+    pub target: String,
+    pub cause: crate::model::UnresolvedCause,
+}
+
+/// [`find_chain`], with every record in it that reaches no document.
+pub fn find_lineage(graph: &Graph, start_id: &str) -> Lineage {
+    let chain = find_chain(graph, start_id);
+    let unresolved = chain
+        .iter()
+        .flat_map(|entry| graph.outgoing_edges(&entry.node.id))
+        .filter(|edge| {
+            ["supersedes", crate::model::edge::SUPERSEDED_BY_RELATION]
+                .contains(&edge.relation.as_str())
+        })
+        .filter_map(|edge| match &edge.target {
+            crate::model::ResolvedTarget::Resolved { .. } => None,
+            crate::model::ResolvedTarget::Unresolved { raw, cause } => Some(UnresolvedSuccession {
+                source: edge.source.clone(),
+                relation: edge.relation.clone(),
+                target: raw.clone(),
+                cause: *cause,
+            }),
+        })
+        .collect();
+    Lineage {
+        listing: super::Listing::new(chain),
+        unresolved,
+    }
 }
 
 /// Find a node's full detail with incoming and outgoing edges,
@@ -297,7 +345,8 @@ pub struct OutgoingEdgeRef {
 /// Reads `covers` edges from the graph (frontmatter-declared coverage
 /// of out-of-graph artefacts). An entry covers the path it names and,
 /// when that path is a directory, everything beneath it — the reach git
-/// drift measures for the same entry. A covering document is listed once
+/// drift measures for the same entry. A directory asked about is reached by
+/// every entry inside it too. A covering document is listed once
 /// per relation, with the asked paths it covers, however many of its
 /// entries reach them.
 ///
@@ -353,7 +402,9 @@ pub fn find_covered_by(
         let reached: Vec<usize> = needles
             .iter()
             .enumerate()
-            .filter(|(_, needle)| covered.iter().any(|path| reaches(path, needle)))
+            .filter(|(_, needle)| {
+                (covered.iter()).any(|path| reaches(path, needle) || reaches(needle, path))
+            })
             .map(|(index, _)| index)
             .collect();
         if !reached.is_empty() {
@@ -377,13 +428,12 @@ pub fn find_covered_by(
         .collect()
 }
 
-/// Whether a `covers` entry naming `covered` reaches `needle`: the path
-/// itself, or one inside it. Compared by whole components, so `src/auth`
-/// does not reach `src/authz.rs`.
-fn reaches(covered: &str, needle: &str) -> bool {
-    match needle.strip_prefix(covered) {
+/// Whether `path` is `at`, or stands inside it. Compared by whole components,
+/// so `src/auth` does not reach `src/authz.rs`.
+fn reaches(at: &str, path: &str) -> bool {
+    match path.strip_prefix(at) {
         Some("") => true,
-        Some(rest) => !covered.is_empty() && rest.starts_with('/'),
+        Some(rest) => !at.is_empty() && rest.starts_with('/'),
         None => false,
     }
 }
@@ -418,7 +468,8 @@ pub struct CoveredByEntry {
     #[serde(flatten)]
     pub node: NodeRef,
     pub relation: String,
-    /// The asked paths the document covers, normalized, in the order asked.
+    /// The asked paths the document covers, whole or some file in, normalized,
+    /// in the order asked.
     pub paths: Vec<String>,
 }
 
@@ -628,7 +679,7 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_covers_the_paths_beneath_it_by_whole_components() {
+    fn a_directory_reaches_what_is_beneath_it_by_whole_components() {
         let graph = covering(&[("doc", &["src/auth/", "lib/one.rs"])]);
         let covered = |needle: &str| !find_covered_by(&graph, &[needle], &[]).is_empty();
 
@@ -637,7 +688,7 @@ mod tests {
         assert!(covered("src/auth/oauth/token.rs"), "any depth beneath it");
         assert!(covered("lib/one.rs"), "a covered file");
         assert!(!covered("src/authz.rs"), "a sibling sharing the prefix");
-        assert!(!covered("src"), "the directory holding the covered one");
+        assert!(covered("src"), "the directory holding the covered one");
     }
 
     /// A document is listed once per relation however many of its entries

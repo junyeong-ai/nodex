@@ -136,7 +136,8 @@ pub enum RefRead<'a> {
     /// `diff` / `impact` before side. A duplicate id there is a fact about a
     /// commit no present change can correct, so it is read against the
     /// judged project instead of refused: [`DuplicateId::graphed`] names the
-    /// claimant graphed as its record.
+    /// claimant graphed as its record. A supersession cycle there is such a
+    /// fact too, and is graphed as it stands, here and under [`Self::Prior`].
     PriorOf(&'a Graph),
 }
 
@@ -731,8 +732,11 @@ fn build_inner(
     // Logical relations retain every authored source.
     dedupe_edges(&mut edges);
 
-    // 8. Validate supersedes DAG
-    validate_supersedes_dag(&edges)?;
+    // 8. Validate supersedes DAG. A cycle a prior state holds is a fact about
+    //    a commit no present change can correct, as a duplicate id there is.
+    if !prior {
+        validate_supersedes_dag(&edges)?;
+    }
 
     // 9. Sort edges for deterministic output
     edges.sort_by(|a, b| {

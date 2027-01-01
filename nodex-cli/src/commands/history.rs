@@ -11,7 +11,8 @@ use super::git_checkout::ensure_repository;
 #[derive(Args)]
 pub struct HistoryArgs {
     /// Node identifier. Without it and `--path`, every document a commit or the
-    /// working tree removed whose id is gone is listed, without its body
+    /// working tree removed whose id is gone is listed, without its body. Only
+    /// paths today's `[scope]` admits are looked at, under today's ids
     #[arg(value_name = "ID", group = "document")]
     pub id: Option<String>,
     /// Project-relative file path (mutually exclusive with `<id>`)

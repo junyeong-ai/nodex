@@ -276,6 +276,26 @@ pub fn find_history(
     });
     let mut warnings = built.warnings;
     warnings.extend(kept.warnings());
+    let unsought = match subject {
+        Some(HistorySubject::Path(path))
+            if items.is_empty() && !ScopeSpelling::new(config)?.admits(Path::new(path)) =>
+        {
+            Some(format!(
+                "{path} is no path today's [scope] admits, and history is read only where it does; \
+                 `git log -- {path}` holds the rest"
+            ))
+        }
+        Some(HistorySubject::Id(id)) if items.is_empty() && present == Some(false) => {
+            Some(format!(
+                "no document {id:?} is in what was read: each file at a path today's [scope] \
+                 admits, under the id today's [identity] rules give it. `nodex history --path \
+                 <file>` finds one those rules name otherwise, and `git log` one that stood \
+                 elsewhere"
+            ))
+        }
+        _ => None,
+    };
+    warnings.extend(unsought.map(|message| Warning::new(WarningCode::UnmatchedTerm, message)));
     Ok(HistoryOutcome {
         report: HistoryReport {
             total: items.len(),

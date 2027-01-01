@@ -185,7 +185,8 @@ pub enum Error {
     /// which may have held it.
     #[error(
         "no removed document: {asked}. Read one the project holds from its file; `--path` \
-         names one by path, and `nodex history` lists every removed one{}",
+         names one by path, and `nodex history` lists every removed one. Only paths today's \
+         [scope] admits are looked at, under the ids today's [identity] rules give{}",
         if unparsed.is_empty() {
             String::new()
         } else {

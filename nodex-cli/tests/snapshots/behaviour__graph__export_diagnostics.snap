@@ -56,6 +56,7 @@ exit: 0
       "reference_kept",
       "scope_coverage",
       "threshold_undeclared",
+      "unmatched_term",
       "violations_introduced"
     ]
   },
