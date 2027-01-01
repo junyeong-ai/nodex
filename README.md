@@ -198,7 +198,7 @@ flowchart LR
 | `nodex query similar` | Documents like this one, or like a title |
 | **Follow links** | |
 | `nodex query backlinks <id>` | What points at it |
-| `nodex query dependents <id>` | What reaches it, over several hops |
+| `nodex query dependents <id>` | Every document that reaches it, `--depth` hops away at most (1 by default) |
 | `nodex query chain <id>` | What it replaced and what replaced it |
 | `nodex query neighborhood <id>` | Everything within N hops |
 | `nodex query components` | Groups of connected documents |

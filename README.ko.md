@@ -197,7 +197,7 @@ flowchart LR
 | `nodex query similar` | 어떤 문서나 제목과 비슷한 문서 |
 | **링크 따라가기** | |
 | `nodex query backlinks <id>` | 이 문서를 가리키는 문서 |
-| `nodex query dependents <id>` | 여러 단계를 거쳐 이 문서에 닿는 문서 |
+| `nodex query dependents <id>` | `--depth` 단계(기본 1) 안에서 이 문서에 닿는 모든 문서 |
 | `nodex query chain <id>` | 대체한 문서와 대체된 문서의 계보 |
 | `nodex query neighborhood <id>` | N단계 안의 모든 문서 |
 | `nodex query components` | 서로 연결된 문서 묶음 |
