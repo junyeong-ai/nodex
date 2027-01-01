@@ -259,7 +259,7 @@ Branch on `code` and `details`, not on `message`. `warnings` is absent when ther
 | Code | Cause | Do |
 |---|---|---|
 | `ALREADY_EXISTS` | A file is already at the target path | Choose another path, or edit that file |
-| `CONFIG_ERROR` | `nodex.toml` is invalid, or asks for what this run cannot do: a baseline git cannot resolve, history a shallow clone lacks, an external rule that fails | Fix what the message names; in CI, set `fetch-depth: 0` |
+| `CONFIG_ERROR` | `nodex.toml` is missing or invalid, or asks for what this run cannot do: a baseline git cannot resolve, history a shallow clone lacks, an external rule that fails | Fix what the message names; in CI, set `fetch-depth: 0` |
 | `CONTENT_VIOLATIONS` | The write would introduce errors | Fix the findings listed |
 | `CYCLE_DETECTED` | Documents supersede each other in a circle | Remove one `supersedes` or `superseded_by` |
 | `DUPLICATE_ID` | Two documents have one id | Give one its own `id` |

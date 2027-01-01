@@ -354,24 +354,66 @@ fn validate_source_filter(
 }
 
 impl Config {
-    /// Load config from a `nodex.toml` file. Returns default config if not found.
+    /// The configuration of the project at `root`, which has one.
     ///
     /// Config is validated for internal consistency before it is returned,
     /// so downstream code can assume that `enums` / `cross_field` references
     /// are well-formed.
     pub fn load(root: &Path) -> Result<Self> {
-        let path = root.join(crate::CONFIG_FILE);
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let content = std::fs::read_to_string(&path).map_err(|e| Error::Io {
-            path: path.clone(),
-            source: e,
-        })?;
-        let config: Self =
-            toml::from_str(&content).map_err(|e| Error::Config(format!("{path:?}: {e}")))?;
+        let shown = format!("{:?}", root.join(crate::CONFIG_FILE));
+        let Some(config) = Self::read(root, &shown)? else {
+            std::fs::metadata(root).map_err(|source| Error::Io {
+                path: root.to_path_buf(),
+                source,
+            })?;
+            return Err(Error::ConfigMissing {
+                root: root.to_path_buf(),
+                above: root
+                    .ancestors()
+                    .skip(1)
+                    .find(|dir| dir.join(crate::CONFIG_FILE).is_file())
+                    .map(Path::to_path_buf),
+            });
+        };
         config.validate()?;
         Ok(config)
+    }
+
+    /// The configuration `name`, a git ref or the index, records for the
+    /// project checked out at `root`. What is wrong with it is said of
+    /// `name`: the checkout is nodex's own, and no edit there repairs it.
+    pub fn load_recorded(root: &Path, name: &str) -> Result<Self> {
+        let shown = format!("{name}:{}", crate::CONFIG_FILE);
+        let config = Self::read(root, &shown)?.ok_or_else(|| {
+            Error::Config(format!(
+                "{name} records no {}, so there is no project to read there",
+                crate::CONFIG_FILE
+            ))
+        })?;
+        config.validate().map_err(|error| match error {
+            Error::Config(message) => Error::Config(format!("{shown}: {message}")),
+            other => other,
+        })?;
+        Ok(config)
+    }
+
+    /// `None` where there is no file, which a link to a missing one is not.
+    fn read(root: &Path, shown: &str) -> Result<Option<Self>> {
+        let path = root.join(crate::CONFIG_FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(content) => toml::from_str(&content)
+                .map(Some)
+                .map_err(|e| Error::Config(format!("{shown}: {e}"))),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::symlink_metadata(&path) {
+                    Ok(_) => Err(Error::Config(format!(
+                        "{shown} is a link to a file that is not there"
+                    ))),
+                    Err(_) => Ok(None),
+                }
+            }
+            Err(source) => Err(Error::Io { path, source }),
+        }
     }
 
     /// True when any rule this config registers reads a before-snapshot.

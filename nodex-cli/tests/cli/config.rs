@@ -199,3 +199,62 @@ fn empty_acyclic_relations_rejected_at_load() {
         Some("CONFIG_ERROR")
     );
 }
+
+/// Every answer depends on the configuration, so none is given on a guessed
+/// one: under defaults a gate passes and a lock holds nothing.
+#[test]
+fn a_directory_without_a_nodex_toml_is_refused_and_told_where_the_project_is() {
+    let tmp = scratch();
+    let root = tmp.path().canonicalize().unwrap();
+    let message = |dir: &std::path::Path| {
+        let output = nodex(dir).arg("check").output().expect("ran");
+        assert_eq!(output.status.code(), Some(2));
+        let envelope: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(envelope["error"]["code"], "CONFIG_ERROR");
+        envelope["error"]["message"].as_str().unwrap().to_string()
+    };
+    let below = root.join("docs/deep");
+    fs::create_dir_all(&below).unwrap();
+    assert!(message(&below).contains("nodex init"));
+
+    init_project(&root);
+    assert!(message(&below).contains(&format!("-C {root:?}")));
+
+    #[cfg(unix)]
+    {
+        fs::remove_file(root.join("nodex.toml")).unwrap();
+        std::os::unix::fs::symlink("gone.toml", root.join("nodex.toml")).unwrap();
+        assert!(message(&root).contains("link to a file that is not there"));
+    }
+}
+
+/// A ref or an index without the file is no project to compare, which says
+/// nothing of the working tree's own.
+#[test]
+fn a_ref_or_an_index_without_a_nodex_toml_is_named() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = crate::support::git_runner(root);
+    git(&["init", "-q", "-b", "main"]);
+    init_project(root);
+    write_doc(root, "docs/a.md", "# A\n");
+    git(&["add", "docs"]);
+    git(&["commit", "-qm", "a"]);
+    for (args, named) in [
+        (
+            &["check", "--staged"][..],
+            "the index records no nodex.toml",
+        ),
+        (&["diff", "HEAD", "HEAD"][..], "HEAD records no nodex.toml"),
+        (
+            &["impact", "HEAD", "HEAD"][..],
+            "HEAD records no nodex.toml",
+        ),
+    ] {
+        let output = nodex(root).args(args).output().expect("ran");
+        let envelope: Value = serde_json::from_slice(&output.stdout).expect("json");
+        assert_eq!(envelope["error"]["code"], "CONFIG_ERROR", "{envelope}");
+        let message = envelope["error"]["message"].as_str().unwrap();
+        assert!(message.contains(named), "{message}");
+    }
+}

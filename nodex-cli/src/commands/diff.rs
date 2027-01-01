@@ -36,7 +36,7 @@ pub fn run(root: &Path, args: DiffArgs, pretty: bool) -> Result<()> {
     // genuinely broken target ref surfaces as CONFIG_ERROR. Loaded as a
     // lens and not as a project: nothing here measures the checkout's own
     // location, which is no work tree of the repository.
-    let after_config = nodex_core::Config::load(&after_root)?;
+    let after_config = nodex_core::Config::load_recorded(&after_root, &args.after)?;
     // Each side is graphed as what its ref *records* and nothing else. An
     // unconfined build follows a link out of the checkout into the live
     // filesystem, so content neither ref carries enters the comparison and is

@@ -48,7 +48,7 @@ pub fn run(root: &Path, args: ImpactArgs, pretty: bool) -> Result<()> {
     // config format itself can still be impact-analysed. Its extensions
     // also recognise extension-less references to a removed file when
     // classifying danglers. Loaded as a lens, like `diff`'s.
-    let after_config = nodex_core::Config::load(&after_root)?;
+    let after_config = nodex_core::Config::load_recorded(&after_root, &args.after)?;
     // Both graphs carry the lens's relations and no others, so the lens is
     // the vocabulary `--relations` names: a relation it does not declare
     // matches no edge on either side.

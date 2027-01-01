@@ -107,6 +107,17 @@ pub enum Error {
     #[error("config error: {0}")]
     Config(String),
 
+    /// The directory a command was pointed at is no project. Every answer
+    /// depends on the configuration, so none is given on a guessed one: from
+    /// a directory below the project the guess would name other documents,
+    /// pass a failing check and write past a lock.
+    #[error("{}", missing_config(.root, .above.as_deref()))]
+    ConfigMissing {
+        root: PathBuf,
+        /// The nearest directory above that holds one.
+        above: Option<PathBuf>,
+    },
+
     /// The program an external rule declares could not answer for the
     /// documents it was given: it did not start, did not exit cleanly, or
     /// answered outside the protocol. Coded as config, whose remedy it
@@ -224,13 +235,28 @@ pub enum Error {
     Git { context: String, stderr: String },
 }
 
+fn missing_config(root: &std::path::Path, above: Option<&std::path::Path>) -> String {
+    match above {
+        Some(project) => format!(
+            "no nodex.toml in {root:?}, which is inside the project at {project:?}: run nodex \
+             there, or pass `-C {project:?}`; paths are written from that directory"
+        ),
+        None => format!(
+            "no nodex.toml in {root:?} or any directory above it: run nodex where the project's \
+             is, or `nodex init` to write one"
+        ),
+    }
+}
+
 impl Error {
     /// Stable error code consumed by the JSON envelope.
     pub fn code(&self) -> &'static str {
         match self {
             Self::Io { .. } => "IO_ERROR",
             Self::Parse { .. } | Self::FrontmatterAbsent(_) => "PARSE_ERROR",
-            Self::Config(_) | Self::ExternalRule { .. } => "CONFIG_ERROR",
+            Self::Config(_) | Self::ConfigMissing { .. } | Self::ExternalRule { .. } => {
+                "CONFIG_ERROR"
+            }
             Self::InvalidArgument(_) => "INVALID_ARGUMENT",
             Self::Locked { .. } => "LOCKED",
             Self::Internal(_) => "INTERNAL_ERROR",

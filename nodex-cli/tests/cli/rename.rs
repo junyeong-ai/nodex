@@ -64,6 +64,7 @@ fn a_rename_that_cannot_prepare_its_destination_does_not_anchor_the_source() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = scratch();
     let root = tmp.path();
+    init_project(root);
     let source = "---\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n";
     let reference = "---\nid: ref\n---\n[A](a.md)\n";
     write_doc(root, "docs/a.md", source);

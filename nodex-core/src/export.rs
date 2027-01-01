@@ -2335,6 +2335,7 @@ mod tests {
                 | Error::Parse { .. }
                 | Error::FrontmatterAbsent(_)
                 | Error::Config(_)
+                | Error::ConfigMissing { .. }
                 | Error::ExternalRule { .. }
                 | Error::InvalidArgument(_)
                 | Error::Locked { .. }
@@ -2364,6 +2365,10 @@ mod tests {
                 source: ParseError::FrontmatterShape,
             },
             Error::Config("x".into()),
+            Error::ConfigMissing {
+                root: p(),
+                above: None,
+            },
             Error::ExternalRule {
                 rule: "x".into(),
                 reason: "y".into(),

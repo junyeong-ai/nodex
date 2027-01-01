@@ -391,7 +391,7 @@ fn resolve_staged_target(
     let checkout = Checkout::acquire(&repository)?;
     let tree = staged_tree(&repository, &checkout)?;
     let files = checkout.hold(&tree)?;
-    let mut config = nodex_core::Config::load(&files)?;
+    let mut config = nodex_core::Config::load_recorded(&files, "the index")?;
     args.baseline.apply_to(&mut config);
     // Asked of the operator's tree, which is why this is not `load_project`:
     // the checkout under `.git` is no work tree for a rule that needs one.

@@ -258,7 +258,7 @@ flowchart LR
 | 코드 | 원인 | 할 일 |
 |---|---|---|
 | `ALREADY_EXISTS` | 대상 경로에 이미 파일이 있음 | 다른 경로를 쓰거나 그 파일을 편집 |
-| `CONFIG_ERROR` | `nodex.toml`이 잘못됐거나 이번 실행으로는 할 수 없는 것을 요구함: git이 찾지 못하는 기준선, shallow clone에 없는 이력, 실패한 외부 규칙 | 메시지가 짚은 곳을 수정. CI에서는 `fetch-depth: 0` 설정 |
+| `CONFIG_ERROR` | `nodex.toml`이 없거나 잘못됐거나, 이번 실행으로는 할 수 없는 것을 요구함: git이 찾지 못하는 기준선, shallow clone에 없는 이력, 실패한 외부 규칙 | 메시지가 짚은 곳을 수정. CI에서는 `fetch-depth: 0` 설정 |
 | `CONTENT_VIOLATIONS` | 쓰면 새 오류가 생김 | 나열된 문제를 수정 |
 | `CYCLE_DETECTED` | 문서들이 서로를 돌아가며 대체함 | `supersedes`나 `superseded_by` 하나를 제거 |
 | `DUPLICATE_ID` | 두 문서의 id가 같음 | 한쪽에 고유한 `id` 지정 |
