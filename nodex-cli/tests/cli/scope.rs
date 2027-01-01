@@ -129,6 +129,36 @@ fn an_exclude_that_kept_nothing_out_is_reported_unless_it_may_be_empty() {
     );
 }
 
+/// A query answers without the documents a mistyped include was to bring in,
+/// so it says so, as `check` does. An exclude that kept nothing out leaves an
+/// answer whole and is for `check` alone.
+#[test]
+fn a_query_names_an_include_that_matched_nothing() {
+    let tmp = scratch();
+    fs::write(
+        tmp.path().join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\", \"manuals/**/*.md\"]\nexclude = [\"vendor/**\"]\n\
+         [citations]\ninclude = [\"tools/**\"]\n",
+    )
+    .unwrap();
+    write_doc(tmp.path(), "docs/a.md", "---\nid: a\n---\n# A\n");
+    let named = |command: &[&str]| -> Vec<String> {
+        let envelope = run_envelope(nodex(tmp.path()).args(command));
+        (envelope["warnings"].as_array().into_iter().flatten())
+            .filter_map(warning_msg)
+            .map(|message| message.split_inclusive('"').take(2).collect())
+            .collect()
+    };
+    let scope = "scope.include pattern \"manuals/**/*.md\"";
+    let citations = "citations.include pattern \"tools/**\"";
+    assert_eq!(named(&["query", "nodes"]), [scope]);
+    assert_eq!(named(&["query", "orphans"]), [scope, citations]);
+    assert_eq!(
+        named(&["check"]),
+        [scope, "scope.exclude pattern \"vendor/**\"", citations]
+    );
+}
+
 /// An include pattern globset matches scans the documents it matches — and
 /// every plane says the same thing about them.
 ///

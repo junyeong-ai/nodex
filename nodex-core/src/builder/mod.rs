@@ -173,9 +173,10 @@ enum BuildMode<'a> {
     /// is the read-only working-tree build.
     Overlay(&'a [(PathBuf, Proposed)]),
     /// Read-only: graph the working tree to answer a question about its
-    /// documents. States what the answer cannot hold and leaves the config's
-    /// fit to the commands that judge the project. `cited` says whether the
-    /// answer depends on what cites them.
+    /// documents. States what the answer cannot hold, what an include pattern
+    /// that matched nothing was to bring in among it, and leaves the rest of
+    /// the config's fit to the commands that judge the project. `cited` says
+    /// whether the answer depends on what cites them.
     Read { cited: bool },
     /// Read-only: graph a materialised git ref, whose checkout root bounds
     /// what the ref recorded. The cache stays invocation-local and the scan
@@ -760,10 +761,14 @@ fn build_inner(
     // a foreign verb in the other four.
     //
     // A prior read states its reach and does not judge the config against
-    // the tree ([`RefRead`]).
+    // the tree ([`RefRead`]). With nothing scanned every declaration trivially
+    // matches nothing, so listing each would be pure noise over the one fact
+    // that explains them all, which `scanner::coverage_warning` states.
     let answers_only = matches!(mode, BuildMode::Read { .. });
-    let config_fit = if prior || answers_only {
+    let config_fit = if prior || selected.is_empty() {
         Vec::new()
+    } else if answers_only {
+        idle_scope_includes(config, &selected)
     } else {
         scope_coverage_warnings(config, &selected, &excludes_applied, &node_map)
     };
@@ -893,14 +898,13 @@ fn cite(
         return Ok(graph);
     }
     let read = crate::citations::read(files, checkout, config, &graph)?;
-    let mut disclosed = Vec::new();
+    let mut disclosed = idle_includes(
+        "citations",
+        &config.citations.include,
+        &read.scan.paths,
+        |_| String::new(),
+    );
     if judges_config {
-        disclosed.extend(idle_includes(
-            "citations",
-            &config.citations.include,
-            &read.scan.paths,
-            |_| String::new(),
-        ));
         disclosed.extend(idle_excludes(
             "citations",
             &config.citations.exclude,
@@ -972,6 +976,38 @@ fn idle_includes(
         .collect()
 }
 
+/// [`idle_includes`] of `scope.include`, naming the `scope.prune_dirs` entry
+/// that keeps the walk out of a pattern's area where one does.
+fn idle_scope_includes(config: &Config, selected: &[PathBuf]) -> Vec<String> {
+    // The same leading run the scan bounds reachability with, so the hint
+    // and the walk cannot disagree about what a pattern spells. A
+    // `prune_dirs` entry carries no glob metacharacter (validated at load),
+    // so a literal component equal to one can only be that directory: every
+    // path the pattern matches passes through it, which is what makes the
+    // hint a cause rather than a guess.
+    let leads = scanner::include_leads(&config.scope.include_globs());
+    let pruned_segment = |index: usize| -> Option<String> {
+        leads[index]
+            .literal_segments()
+            .iter()
+            .find(|seg| config.scope.prune_dirs.iter().any(|d| d == *seg))
+            .cloned()
+    };
+
+    idle_includes(
+        "scope",
+        &config.scope.include,
+        selected,
+        |index| match pruned_segment(index) {
+            Some(seg) => format!(
+                " — its path lies under {seg:?}, which scope.prune_dirs prunes from the walk; \
+                 remove {seg:?} from scope.prune_dirs to scan it"
+            ),
+            None => String::new(),
+        },
+    )
+}
+
 /// The exclude patterns that kept out nothing. One that does reads the same as
 /// one doing its job over a corpus with nothing to exclude — and the same as a
 /// gitignore spelling (`docs/drafts`, `!docs/keep.md`) that compiles, matches
@@ -1014,14 +1050,6 @@ fn scope_coverage_warnings(
     excludes_applied: &std::collections::BTreeSet<usize>,
     nodes: &IndexMap<String, Node>,
 ) -> Vec<String> {
-    // With nothing scanned every declaration trivially matches nothing, so
-    // listing each would be pure noise over the one fact that explains them
-    // all — which `scanner::coverage_warning` states, from the scan where it
-    // is established rather than from the build that happens to read it.
-    if selected.is_empty() {
-        return Vec::new();
-    }
-
     let rels: Vec<String> = selected
         .iter()
         .map(|p| crate::path_guard::forward_string(p))
@@ -1034,37 +1062,7 @@ fn scope_coverage_warnings(
 
     let mut out = Vec::new();
 
-    // A leading literal segment of `pattern` that `scope.prune_dirs`
-    // prunes — so the walk never descended into it and the include can
-    // never match, no matter what is on disk. Turns a misleading generic
-    // "matched no files" into a precise, actionable cause.
-    // The same leading run the scan bounds reachability with, so the hint
-    // and the walk cannot disagree about what a pattern spells. A
-    // `prune_dirs` entry carries no glob metacharacter (validated at load),
-    // so a literal component equal to one can only be that directory: every
-    // path this pattern matches passes through it, which is what makes the
-    // hint a cause rather than a guess.
-    let leads = scanner::include_leads(&config.scope.include_globs());
-    let pruned_segment = |index: usize| -> Option<String> {
-        leads[index]
-            .literal_segments()
-            .iter()
-            .find(|seg| config.scope.prune_dirs.iter().any(|d| d == *seg))
-            .cloned()
-    };
-
-    out.extend(idle_includes(
-        "scope",
-        &config.scope.include,
-        selected,
-        |index| match pruned_segment(index) {
-            Some(seg) => format!(
-                " — its path lies under {seg:?}, which scope.prune_dirs prunes from the walk; \
-                 remove {seg:?} from scope.prune_dirs to scan it"
-            ),
-            None => String::new(),
-        },
-    ));
+    out.extend(idle_scope_includes(config, selected));
     out.extend(idle_excludes(
         "scope",
         &config.scope.exclude,
@@ -2039,11 +2037,11 @@ mod tests {
     #[test]
     fn empty_scan_warns_once_so_a_mis_scoped_project_is_not_a_silent_false_pass() {
         let config = config_with(vec!["generic"]);
-        let nodes = build_map(vec![]);
-        assert!(scope_coverage_warnings(&config, &[], &Default::default(), &nodes).is_empty());
-
-        let warning = scanner::coverage_warning(&scanner::ScopeScan::default(), "graph")
-            .expect("an empty scan is disclosed by the scan itself");
+        let dir = tempfile::TempDir::new().unwrap();
+        let outcome = build(dir.path(), &config, true).expect("an empty project builds");
+        let [warning] = &outcome.warnings[..] else {
+            panic!("expected one warning, got {:?}", outcome.warnings);
+        };
         assert_eq!(warning.code, WarningCode::ScopeCoverage);
         assert!(
             warning.message.contains("scope matched no files"),
