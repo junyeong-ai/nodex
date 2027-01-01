@@ -167,15 +167,13 @@ pub(crate) fn run_search(root: &Path, args: SearchArgs, pretty: bool) -> Result<
         reject_empty_csv_entries("--status", statuses)?;
         reject_unknown_vocabulary("--status", statuses, &config.statuses.allowed)?;
     }
-    if let Some(n) = args.limit {
-        reject_zero_usize(n, "--limit")?;
-    }
+    reject_zero_usize(args.limit, "--limit")?;
     let BuildOutcome {
         graph, warnings, ..
     } = builder::read(root, &config)?;
     let items = nodex_core::search(&graph, &config.search.weights, &text, statuses.as_deref());
     emit_read_with(
-        Listing::capped(items, args.limit),
+        Listing::capped(items, Some(args.limit)),
         warnings,
         &config,
         pretty,

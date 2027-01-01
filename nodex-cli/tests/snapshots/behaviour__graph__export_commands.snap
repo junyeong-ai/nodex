@@ -132,6 +132,7 @@ exit: 0
             "takes_value": true
           },
           {
+            "default": "20",
             "long": "limit",
             "repeatable": false,
             "required": false,

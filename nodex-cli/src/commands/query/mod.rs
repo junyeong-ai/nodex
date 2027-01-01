@@ -136,10 +136,10 @@ pub struct SearchArgs {
     /// Filter by status (comma-separated)
     #[arg(long)]
     pub status: Option<String>,
-    /// Cap returned documents after ranking. `total` reports every matching
-    /// document, `returned` the cap.
-    #[arg(long)]
-    pub limit: Option<usize>,
+    /// Cap returned documents (applied after ranking; `total` still reports
+    /// every match).
+    #[arg(long, default_value_t = 20)]
+    pub limit: usize,
 }
 
 /// Args for `query nodes` — the generic listing's predicate flags plus
