@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use nodex_core::command_result::{MigrateResult, MigrationChange};
-use nodex_core::error::{Error as CoreError, ParseError};
+use nodex_core::error::Error as CoreError;
 use nodex_core::parser::Completion;
 use nodex_core::parser::frontmatter;
 use nodex_core::parser::identity;

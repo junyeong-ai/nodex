@@ -28,7 +28,8 @@ pub(crate) fn run_backlinks(
             nodex_core::query::traverse::find_backlinks(&graph, node_id),
             limit,
         ),
-        citations: graph.citations_of(node_id).into_iter().cloned().collect(),
+        citations: (graph.citations_of(node_id))
+            .map(|citations| citations.into_iter().cloned().collect()),
     };
     emit_read_with(listing, warnings, &config, pretty);
     Ok(())

@@ -2770,11 +2770,14 @@ exit: 0
                 ]
               },
               "citations": {
-                "description": "Where files `[citations]` names still cite it, by an id no document\ncarries now or a path none stands at.",
+                "description": "Where files `[citations]` names still cite it, by an id no document\ncarries now or a path none stands at. Absent where `[citations]` is not\nset, and no file was read for them.",
                 "items": {
                   "$ref": "#/$defs/Citation"
                 },
-                "type": "array"
+                "type": [
+                  "array",
+                  "null"
+                ]
               },
               "first_added": {
                 "anyOf": [
@@ -4572,11 +4575,14 @@ exit: 0
         "description": "Everything naming one document: the documents, and the files outside the\ngraph.",
         "properties": {
           "citations": {
-            "description": "Where files `[citations]` names cite the document, and where the\ndocuments among them write its path without referring to it. Not\ncounted in `total`, and never cut.",
+            "description": "Where files `[citations]` names cite the document, and where the\ndocuments among them write its path without referring to it. Not\ncounted in `total`, and never cut. Absent where `[citations]` is not\nset, and no file was read for them.",
             "items": {
               "$ref": "#/$defs/Citation"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "items": {
             "items": {
@@ -6471,10 +6477,14 @@ exit: 0
             "type": "array"
           },
           "stale": {
+            "description": "Absent where `[detection].stale_days` is not set, and staleness is not\ntracked.",
             "items": {
               "$ref": "#/$defs/StaleEntry"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "summary": {
             "$ref": "#/$defs/IssueSummary"
@@ -6494,7 +6504,6 @@ exit: 0
         },
         "required": [
           "orphans",
-          "stale",
           "unresolved_edges",
           "violations",
           "skipped_rules",
@@ -6967,11 +6976,14 @@ exit: 0
             ]
           },
           "citations": {
-            "description": "Where files `[citations]` names cite the document.",
+            "description": "Where files `[citations]` names cite the document. Absent where\n`[citations]` is not set, and no file was read for them.",
             "items": {
               "$ref": "#/$defs/Citation"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "incoming": {
             "items": {
@@ -7111,7 +7123,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "A detection listing with the population the detector could judge.",
+        "description": "A listing of the documents a judgment found, with how many it judged.",
         "properties": {
           "items": {
             "items": {
@@ -7129,6 +7141,7 @@ exit: 0
             ]
           },
           "subjects": {
+            "description": "The documents judged.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -7140,6 +7153,7 @@ exit: 0
             "type": "integer"
           },
           "unjudged": {
+            "description": "The documents asked about that lack the date they are judged by.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -7221,7 +7235,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "A list answer, in the query's deterministic order.",
+        "description": "A listing of the documents a judgment found, with how many it judged.",
         "properties": {
           "items": {
             "items": {
@@ -7238,8 +7252,20 @@ exit: 0
               "null"
             ]
           },
+          "subjects": {
+            "description": "The documents judged.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
           "total": {
             "description": "Every match, whether or not `items` holds it.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unjudged": {
+            "description": "The documents asked about that lack the date they are judged by.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -7247,9 +7273,11 @@ exit: 0
         },
         "required": [
           "items",
-          "total"
+          "total",
+          "subjects",
+          "unjudged"
         ],
-        "title": "Listing",
+        "title": "DetectionListing",
         "type": "object"
       },
       "query.search": {
@@ -7498,7 +7526,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "A detection listing with the population the detector could judge.",
+        "description": "A listing of the documents a judgment found, with how many it judged.",
         "properties": {
           "items": {
             "items": {
@@ -7516,6 +7544,7 @@ exit: 0
             ]
           },
           "subjects": {
+            "description": "The documents judged.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -7527,6 +7556,7 @@ exit: 0
             "type": "integer"
           },
           "unjudged": {
+            "description": "The documents asked about that lack the date they are judged by.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"

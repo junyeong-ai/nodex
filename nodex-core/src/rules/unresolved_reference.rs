@@ -166,11 +166,7 @@ impl Rule for UnresolvedReferenceRule {
                 )
             })
             .collect();
-        // Every unresolved edge is offered to every row; which one claims it
-        // is the ordered first-match. So the reach is the whole offer, and a
-        // row that claimed none of a large one is a row the project has
-        // outgrown — a distinction its own violation count cannot draw.
-        RuleRun::new(edges.len(), violations)
+        RuleRun::new(ctx.graph.edges().len(), violations)
     }
 }
 

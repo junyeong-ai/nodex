@@ -74,7 +74,10 @@ pub struct UnresolvedEdge {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IssueReport {
     pub orphans: Vec<OrphanEntry>,
-    pub stale: Vec<StaleEntry>,
+    /// Absent where `[detection].stale_days` is not set, and staleness is not
+    /// tracked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale: Option<Vec<StaleEntry>>,
     pub unresolved_edges: Vec<UnresolvedEdge>,
     /// What the rules that judge a record against its past compared it with.
     /// Absent where they compared it with no commit.
@@ -127,7 +130,7 @@ pub fn find_issues(
     today: Date,
 ) -> crate::error::Result<IssueReport> {
     let orphans = find_orphans(graph, config, today).entries;
-    let stale = find_stale(graph, config, today).map_or_else(Vec::new, |outcome| outcome.entries);
+    let stale = find_stale(graph, config, today).map(|outcome| outcome.entries);
     let probe = crate::builder::file_probe::FileProbe::default();
     let files = crate::builder::scanner::ProjectFiles::working_tree(root).with_probe(&probe);
     let diff = baseline.map(crate::rules::Comparison::diff);
@@ -951,7 +954,12 @@ mod tests {
                 .collect()
         };
         let orphans: Vec<&str> = report.orphans.iter().map(|o| o.node.id.as_str()).collect();
-        let stale: Vec<&str> = report.stale.iter().map(|s| s.node.id.as_str()).collect();
+        let stale: Vec<&str> = report
+            .stale
+            .iter()
+            .flatten()
+            .map(|s| s.node.id.as_str())
+            .collect();
         assert_eq!(
             gated("orphan"),
             orphans,

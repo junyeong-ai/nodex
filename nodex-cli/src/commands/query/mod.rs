@@ -113,7 +113,8 @@ pub enum QueryCommand {
         depth: u32,
     },
     /// Every node whose dependency chain reaches `<id>` within `--depth`
-    /// hops (reverse traversal, follows incoming edges only).
+    /// hops (reverse traversal, follows incoming edges only). The code citing
+    /// it is no node: `query backlinks` lists that.
     Dependents {
         id: String,
         /// Expand to N hops (default 1: the documents that reference `<id>`

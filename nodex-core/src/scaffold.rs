@@ -821,6 +821,7 @@ mod tests {
             rules: RulesConfig {
                 naming: vec![NamingRuleConfig {
                     glob: "docs/decisions/**".into(),
+                    may_be_empty: false,
                     pattern: r"^\d{4}-[a-z0-9-]+\.md$".into(),
                     sequential: true,
                     unique: true,

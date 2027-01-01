@@ -342,6 +342,20 @@ fn a_name_that_still_stands_is_not_broken() {
 }
 
 #[test]
+fn no_citation_is_told_from_no_file_read_for_one() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    let asked = || {
+        ["backlinks", "node"]
+            .map(|query| run_json(nodex(root).args(["query", query, "adr-c"]))["citations"].clone())
+    };
+    assert_eq!(asked(), [json!([]), json!([])]);
+    write_doc(root, "nodex.toml", "");
+    assert_eq!(asked(), [Value::Null, Value::Null]);
+}
+
+#[test]
 fn a_citations_section_that_reads_nothing_is_said_or_refused() {
     let tmp = scratch();
     let root = tmp.path();

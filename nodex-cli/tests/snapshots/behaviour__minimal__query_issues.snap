@@ -41,12 +41,6 @@ exit: 0
         "unjudged": 0
       },
       {
-        "rule_id": "field_type",
-        "subjects": 0,
-        "unit": "nodes",
-        "unjudged": 0
-      },
-      {
         "rule_id": "orphan",
         "subjects": 3,
         "unit": "nodes",
@@ -56,12 +50,6 @@ exit: 0
         "rule_id": "parse_failure",
         "subjects": 3,
         "unit": "files",
-        "unjudged": 0
-      },
-      {
-        "rule_id": "required_field",
-        "subjects": 0,
-        "unit": "nodes",
         "unjudged": 0
       },
       {
@@ -78,7 +66,7 @@ exit: 0
       },
       {
         "rule_id": "unresolved_reference",
-        "subjects": 1,
+        "subjects": 3,
         "unit": "edges",
         "unjudged": 0
       }

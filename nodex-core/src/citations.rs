@@ -556,15 +556,17 @@ fn cite(
 
 /// What still names each of `documents` (a path and an id), none of which
 /// `graph` holds under that name, in the order given: asked of the files
-/// `graph` was read beside.
+/// `graph` was read beside, `None` where none was read for citations.
 pub(crate) fn of_removed(
     files: ProjectFiles<'_>,
     graph: &Graph,
     documents: &[(&str, &str)],
-) -> Result<Vec<Vec<Citation>>> {
-    let citing = &graph.citations().files;
+) -> Result<Option<Vec<Vec<Citation>>>> {
+    let Some(Citations { files: citing, .. }) = graph.citations() else {
+        return Ok(None);
+    };
     if citing.is_empty() || documents.is_empty() {
-        return Ok(vec![Vec::new(); documents.len()]);
+        return Ok(Some(vec![Vec::new(); documents.len()]));
     }
     let removed = Names::of(
         documents
@@ -577,19 +579,21 @@ pub(crate) fn of_removed(
     // that stands is not what was written.
     let (mut sites, _) = cite(&Proposal::of(files), citing, names)?;
     sites.retain(|site| !standing.holds(&site.name));
-    Ok(documents
-        .iter()
-        .map(|(path, id)| {
-            sites
-                .iter()
-                .filter(|site| match &site.name {
-                    Name::Id(named) => named == id,
-                    Name::Path(named) => named == path,
-                })
-                .cloned()
-                .collect()
-        })
-        .collect())
+    Ok(Some(
+        documents
+            .iter()
+            .map(|(path, id)| {
+                sites
+                    .iter()
+                    .filter(|site| match &site.name {
+                        Name::Id(named) => named == id,
+                        Name::Path(named) => named == path,
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .collect(),
+    ))
 }
 
 /// A citation of a name the project answered to before a change and does not
@@ -629,7 +633,7 @@ pub(crate) fn broken(
     let cited = of_removed(files, graph, &documents)?;
     let mut broken: Vec<BrokenCitation> = gone
         .iter()
-        .zip(cited)
+        .zip(cited.into_iter().flatten())
         .flat_map(|((path, id, to), sites)| {
             let stands = files.holds(Path::new(path), false);
             sites
@@ -668,7 +672,10 @@ pub struct Repointed {
 /// and a string or a link may have to escape.
 pub fn repoint(root: &Path, graph: &Graph, from: &str, to: &str) -> Result<Vec<Repointed>> {
     let moved = Name::Path(from.to_string());
-    let citing: HashSet<&str> = (graph.citations().sites.iter())
+    let Some(citations) = graph.citations() else {
+        return Ok(Vec::new());
+    };
+    let citing: HashSet<&str> = (citations.sites.iter())
         .filter(|site| site.name == moved)
         .map(|site| site.path.as_str())
         .collect();
@@ -682,7 +689,7 @@ pub fn repoint(root: &Path, graph: &Graph, from: &str, to: &str) -> Result<Vec<R
         source,
     })?;
     let mut repointed = Vec::new();
-    for CitingFile { path, file } in &graph.citations().files {
+    for CitingFile { path, file } in &citations.files {
         let path = crate::path_guard::forward_string(path);
         if !citing.contains(path.as_str()) {
             continue;

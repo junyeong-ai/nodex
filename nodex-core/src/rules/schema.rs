@@ -297,13 +297,8 @@ impl Rule for UnknownFieldRule {
     fn check(&self, ctx: &RuleContext<'_>) -> RuleRun {
         let (graph, config) = (ctx.graph, ctx.config);
         let mut violations = Vec::new();
-        let mut subjects = 0;
 
         for node in graph.nodes().values() {
-            if node.attrs.is_empty() {
-                continue;
-            }
-            subjects += 1;
             let declared = config.declared_fields_for(node.kind.as_str());
             for key in node.attrs.keys() {
                 if !declared.contains(key) {
@@ -318,7 +313,7 @@ impl Rule for UnknownFieldRule {
             }
         }
 
-        RuleRun::new(subjects, violations)
+        RuleRun::new(graph.nodes().len(), violations)
     }
 }
 

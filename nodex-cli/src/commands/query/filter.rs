@@ -6,7 +6,7 @@ use nodex_core::query::recent::{RecentFilter, RecentSince};
 
 use nodex_core::builder::{self, BuildOutcome};
 
-use nodex_core::Listing;
+use nodex_core::query::{DetectionListing, Listing};
 
 use crate::format::emit_read_with;
 
@@ -211,9 +211,13 @@ pub(crate) fn run_recent(root: &Path, args: RecentArgs, pretty: bool, today: Dat
         kind: args.kind,
         field: args.field.into(),
     };
-    let items = nodex_core::query::recent::find_recent(&graph, &filter, today);
+    let outcome = nodex_core::query::recent::find_recent(&graph, &filter, today);
     emit_read_with(
-        Listing::capped(items, Some(args.limit)),
+        DetectionListing {
+            listing: Listing::capped(outcome.entries, Some(args.limit)),
+            subjects: outcome.subjects,
+            unjudged: outcome.unjudged,
+        },
         warnings,
         &config,
         pretty,

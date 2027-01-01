@@ -57,12 +57,6 @@ exit: 0
         "unjudged": 0
       },
       {
-        "rule_id": "field_type",
-        "subjects": 0,
-        "unit": "nodes",
-        "unjudged": 0
-      },
-      {
         "rule_id": "orphan",
         "subjects": 6,
         "unit": "nodes",
@@ -94,7 +88,7 @@ exit: 0
       },
       {
         "rule_id": "unresolved_reference",
-        "subjects": 2,
+        "subjects": 7,
         "unit": "edges",
         "unjudged": 0
       }

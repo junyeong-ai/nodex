@@ -904,23 +904,27 @@ fn rules_with_classification(
     let mut rules: Vec<Box<dyn Rule>> = vec![
         Box::new(parse::ParseFailureRule),
         Box::new(parse::FieldParseRule),
-        Box::new(schema::RequiredFieldRule),
-        Box::new(schema::FieldTypeRule),
         Box::new(schema::FieldEnumRule),
-        Box::new(schema::CrossFieldRule),
     ];
-    if matches!(config.schema.mode, crate::config::SchemaMode::Strict) {
+    let schema = &config.schema;
+    if !schema.required.is_empty() || schema.overrides.iter().any(|ov| !ov.required.is_empty()) {
+        rules.push(Box::new(schema::RequiredFieldRule));
+    }
+    if !schema.types.is_empty() || schema.overrides.iter().any(|ov| !ov.types.is_empty()) {
+        rules.push(Box::new(schema::FieldTypeRule));
+    }
+    if !schema.cross_field.is_empty()
+        || (schema.overrides.iter()).any(|ov| !ov.cross_field.is_empty())
+    {
+        rules.push(Box::new(schema::CrossFieldRule));
+    }
+    if matches!(schema.mode, crate::config::SchemaMode::Strict) {
         rules.push(Box::new(schema::UnknownFieldRule));
     }
-    if !config.schema.require_explicit.is_empty() {
+    if !schema.require_explicit.is_empty() {
         rules.push(Box::new(schema::ExplicitFieldRule));
     }
-    if config
-        .schema
-        .overrides
-        .iter()
-        .any(|ov| !ov.forbidden.is_empty())
-    {
+    if schema.overrides.iter().any(|ov| !ov.forbidden.is_empty()) {
         rules.push(Box::new(schema::ForbiddenFieldRule));
     }
     if let Some(stale_days) = config.detection.stale_days {
@@ -1340,7 +1344,7 @@ mod tests {
         assert_eq!(placed("unresolved_reference"), Severity::Error);
         assert_eq!(placed("orphan"), Severity::Warning);
         assert_eq!(placed("unresolved_reference/departed"), Severity::Warning);
-        assert_eq!(placed("required_field"), Severity::Error);
+        assert_eq!(placed("field_enum"), Severity::Error);
     }
 
     #[test]

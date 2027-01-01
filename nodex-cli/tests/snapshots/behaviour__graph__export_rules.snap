@@ -25,27 +25,18 @@ exit: 0
         "source": "builtin"
       },
       {
-        "description": "Every required frontmatter field (global plus per-kind override) must be set",
-        "diff_aware": false,
-        "id": "required_field",
-        "judges_steps": false,
-        "params": {},
-        "severity": "error",
-        "source": "builtin"
-      },
-      {
-        "description": "Typed fields must parse as their declared type (date / integer / bool)",
-        "diff_aware": false,
-        "id": "field_type",
-        "judges_steps": false,
-        "params": {},
-        "severity": "error",
-        "source": "builtin"
-      },
-      {
         "description": "Enum-constrained fields must hold a value from their declared allowed set",
         "diff_aware": false,
         "id": "field_enum",
+        "judges_steps": false,
+        "params": {},
+        "severity": "error",
+        "source": "builtin"
+      },
+      {
+        "description": "Every required frontmatter field (global plus per-kind override) must be set",
+        "diff_aware": false,
+        "id": "required_field",
         "judges_steps": false,
         "params": {},
         "severity": "error",

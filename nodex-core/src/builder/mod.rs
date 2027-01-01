@@ -921,7 +921,7 @@ fn cite(
         "citations",
         &config.citations.include,
         &read.scan.paths,
-        |_| String::new(),
+        |_| IDLE.into(),
     );
     if judges_config {
         disclosed.extend(idle_excludes(
@@ -963,6 +963,10 @@ fn cite(
     );
     Ok(graph.with_citations(read.citations))
 }
+
+/// What an author does about a declaration that selected nothing.
+const IDLE: &str =
+    "; correct it, or mark it `may_be_empty = true` if nothing is there yet or not always";
 
 /// The include patterns that selected nothing, unless the project said one may
 /// be empty: a typo'd glob reads the same as an area with nothing in it.
@@ -1022,7 +1026,7 @@ fn idle_scope_includes(config: &Config, selected: &[PathBuf]) -> Vec<String> {
                 " — its path lies under {seg:?}, which scope.prune_dirs prunes from the walk; \
                  remove {seg:?} from scope.prune_dirs to scan it"
             ),
-            None => String::new(),
+            None => IDLE.into(),
         },
     )
 }
@@ -1092,8 +1096,18 @@ fn scope_coverage_warnings(
         let m = matcher(&rule.glob);
         if !rule.may_be_empty && !rels.iter().any(|r| m.is_match(r)) {
             out.push(format!(
-                "identity.kind_rules glob {:?} (kind {:?}) matched no files",
+                "identity.kind_rules glob {:?} (kind {:?}) matched no files{IDLE}",
                 rule.glob, rule.kind
+            ));
+        }
+    }
+
+    for rule in &config.rules.naming {
+        let m = matcher(&rule.glob);
+        if !rule.may_be_empty && !rels.iter().any(|r| m.is_match(r)) {
+            out.push(format!(
+                "rules.naming glob {:?} matched no files{IDLE}",
+                rule.glob
             ));
         }
     }
@@ -1122,7 +1136,7 @@ fn scope_coverage_warnings(
                     .is_none_or(|m| m.is_match(crate::path_guard::forward_string(&n.path)))
         });
         if !applies {
-            out.push(format!("{} applied to no node", describe(index)));
+            out.push(format!("{} applied to no node{IDLE}", describe(index)));
         }
     }
 
@@ -1785,7 +1799,9 @@ mod tests {
         let messages = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
         assert_eq!(
             messages,
-            vec!["scope.include pattern \"unreachable/**/*.md\" matched no files".to_string()],
+            vec![format!(
+                "scope.include pattern \"unreachable/**/*.md\" matched no files{IDLE}"
+            )],
             "a declaration that claimed nothing is reported; one that claimed emptiness is not, \
              whatever the walk's reason for missing it"
         );
@@ -1835,17 +1851,30 @@ mod tests {
             may_be_empty: false,
         }];
 
+        let naming = |glob: &str, may_be_empty| crate::config::NamingRuleConfig {
+            glob: glob.into(),
+            may_be_empty,
+            pattern: ".*".into(),
+            sequential: false,
+            unique: false,
+        };
+        config.rules.naming = vec![naming("specs/**", true), naming("doc/**", false)];
+
         let paths = vec![PathBuf::from("docs/a.md")];
         let nodes = build_map(vec![node("a", "generic")]);
         let messages = scope_coverage_warnings(&config, &paths, &Default::default(), &nodes);
         assert_eq!(
             messages,
             vec![
-                "identity.kind_rules glob \"nowhere/**/*.md\" (kind \"spec\") matched no files"
-                    .to_string(),
-                "identity.id_rules[0] (kind \"spec\", glob \"elsewhere/**/*.md\") applied to no \
-                 node"
-                    .to_string(),
+                format!(
+                    "identity.kind_rules glob \"nowhere/**/*.md\" (kind \"spec\") matched no \
+                     files{IDLE}"
+                ),
+                format!("rules.naming glob \"doc/**\" matched no files{IDLE}"),
+                format!(
+                    "identity.id_rules[0] (kind \"spec\", glob \"elsewhere/**/*.md\") applied to \
+                     no node{IDLE}"
+                ),
             ],
             "an include that may be empty takes no sibling's report with it"
         );

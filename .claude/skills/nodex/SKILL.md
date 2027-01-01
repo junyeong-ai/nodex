@@ -79,13 +79,13 @@ documents alone: code that names the old one is yours to read and repoint.
   Where `baseline.changed` is 0, a lock compared each record with itself.
 - `check --since` covers only what the range touched and does not mention standing errors.
   Gate with `check`; `query issues` exits 0 whatever it lists.
-- `NOT_FOUND` also covers a file that does not parse, which `nodex check` reports, and one
-  out of scope, which `nodex classify <path>` tells.
+- `NOT_FOUND` also covers a document out of scope, which `nodex classify <path>` tells.
 - `query search` matches id, title and tags; body text is `query nodes --body-contains`.
 - An empty `query similar` means no shared title word, tag or neighbour, not "no duplicate".
 - `query backlinks` lists every link, and under `citations` the code that names the
-  document and the documents that write its path as text; `query dependents` lists each
-  linking document once and none of those.
+  document and the documents that write its path as text. Without that key `[citations]` is
+  not set and no code was read, by `rename` and `check --remove` neither: `grep` for the id
+  and the path. `query dependents` lists each linking document once and no citation.
 - A lineage can fork: the current documents in `query chain` are those with a non-terminal
   `status`, not the last one.
 - `diff` and `impact` read both refs under the later `nodex.toml`, so a config change shows

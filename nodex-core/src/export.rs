@@ -1562,7 +1562,10 @@ fn per_command_schemas() -> Map<String, Value> {
         "query.similar".into(),
         schema_of::<Listing<SimilarityEntry>>(),
     );
-    out.insert("query.recent".into(), schema_of::<Listing<RecentEntry>>());
+    out.insert(
+        "query.recent".into(),
+        schema_of::<DetectionListing<RecentEntry>>(),
+    );
     out.insert("query.components".into(), schema_of::<Listing<Component>>());
     out.insert("query.neighborhood".into(), schema_of::<Neighborhood>());
     out.insert("query.dependents".into(), schema_of::<DependentsReport>());
@@ -1983,37 +1986,64 @@ mod tests {
     }
 
     #[test]
-    fn rules_manifest_includes_always_active_schema_rules() {
-        let m = export_rules(&Config::default());
-        let ids = rule_ids(&m);
-        for expected in ["required_field", "field_type", "field_enum", "cross_field"] {
-            assert!(
-                ids.contains(&expected),
-                "default config must list {expected}; got {ids:?}"
+    fn a_rule_is_listed_once_the_config_gives_it_something_to_judge() {
+        let ids = |config: &str| {
+            let config: Config = toml::from_str(config).expect("a config that parses");
+            config.validate().expect("a config load accepts");
+            let listed: std::collections::BTreeSet<String> = (export_rules(&config).rules)
+                .into_iter()
+                .map(|rule| rule.id)
+                .collect();
+            listed
+        };
+        let bare = ids("");
+        assert_eq!(
+            bare.iter().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "acyclic_relation",
+                "field_enum",
+                "field_parse",
+                "orphan",
+                "parse_failure",
+                "superseded_reference",
+                "unresolved_reference",
+            ]
+        );
+        for (config, adds) in [
+            ("[schema]\nrequired = [\"owner\"]\n", "required_field"),
+            ("[schema.types]\npriority = \"string\"\n", "field_type"),
+            (
+                "[[schema.cross_field]]\nwhen = \"status=active\"\nrequire = \"owner\"\n",
+                "cross_field",
+            ),
+            (
+                "[[schema.overrides]]\nkinds = [\"generic\"]\nrequired = [\"owner\"]\n",
+                "required_field",
+            ),
+            (
+                "[[schema.overrides]]\nkinds = [\"generic\"]\nforbidden = [\"owner\"]\n",
+                "forbidden_field",
+            ),
+            ("[schema]\nmode = \"strict\"\n", "unknown_field"),
+            (
+                "[schema]\nrequire_explicit = [\"kind\"]\n",
+                "explicit_field",
+            ),
+            ("[detection]\nstale_days = 90\n", "stale_review"),
+            ("[detection]\ngit_drift_threshold = 5\n", "git_drift"),
+            ("[citations]\ninclude = [\"src/**\"]\n", "removed_citation"),
+            (
+                "[[rules.naming]]\nglob = \"docs/**\"\npattern = \"^[a-z]+\"\n",
+                "filename_pattern",
+            ),
+        ] {
+            let listed = ids(config);
+            assert_eq!(
+                listed.difference(&bare).collect::<Vec<_>>(),
+                [adds],
+                "{config}"
             );
         }
-    }
-
-    #[test]
-    fn rules_manifest_omits_strict_only_rule_in_lenient_mode() {
-        let m = export_rules(&Config::default());
-        assert!(
-            !rule_ids(&m).contains(&"unknown_field"),
-            "lenient mode must not advertise the strict-only rule"
-        );
-    }
-
-    #[test]
-    fn rules_manifest_includes_strict_only_rule_in_strict_mode() {
-        let mut c = Config::default();
-        c.schema.mode = crate::config::SchemaMode::Strict;
-        assert!(rule_ids(&export_rules(&c)).contains(&"unknown_field"));
-    }
-
-    #[test]
-    fn rules_manifest_omits_stale_review_when_disabled() {
-        let m = export_rules(&Config::default());
-        assert!(!rule_ids(&m).contains(&"stale_review"));
     }
 
     #[test]
@@ -2027,12 +2057,6 @@ mod tests {
             .find(|r| r.id == "stale_review")
             .expect("stale_review should be listed when stale_days is set");
         assert_eq!(entry.params["stale_days"].as_u64(), Some(90));
-    }
-
-    #[test]
-    fn rules_manifest_omits_git_drift_when_disabled() {
-        let m = export_rules(&Config::default());
-        assert!(!rule_ids(&m).contains(&"git_drift"));
     }
 
     #[test]
@@ -2092,12 +2116,6 @@ mod tests {
     }
 
     #[test]
-    fn rules_manifest_omits_frontmatter_immutable_when_unset() {
-        let m = export_rules(&Config::default());
-        assert!(!rule_ids(&m).contains(&"frontmatter_immutable"));
-    }
-
-    #[test]
     fn rules_manifest_emits_one_entry_per_frontmatter_immutable_block() {
         // Mirrors `rules_manifest_emits_one_entry_per_body_immutable_block`
         // — each `[[rules.frontmatter_immutable]]` becomes its own
@@ -2122,21 +2140,6 @@ mod tests {
         assert_eq!(entry.params["fields"][0].as_str(), Some("id"));
         assert_eq!(entry.source, RuleSource::Config);
         assert!(entry.diff_aware);
-    }
-
-    #[test]
-    fn rules_manifest_omits_naming_rules_when_unconfigured() {
-        let m = export_rules(&Config::default());
-        for forbidden in [
-            "filename_pattern",
-            "sequential_numbering",
-            "unique_numbering",
-        ] {
-            assert!(
-                !rule_ids(&m).contains(&forbidden),
-                "{forbidden} must be absent without rules.naming"
-            );
-        }
     }
 
     #[test]

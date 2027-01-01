@@ -434,18 +434,20 @@ pub fn run(
     let mut left_in_documents = nodex_core::citations::left_in_documents(
         &before.graph,
         old_path,
-        (before.graph.citations().documents.iter()).filter_map(|path| {
-            let stands = if path == old_rel { new_rel } else { path };
-            if held_back.contains(stands) {
-                return None;
-            }
-            let text = match writable.iter().find(|plan| plan.rel_path == stands) {
-                Some(plan) => plan.content.clone(),
-                None if stands == new_rel => destination.clone()?,
-                None => std::fs::read_to_string(root.join(path)).ok()?,
-            };
-            Some((nodex_core::path_guard::forward_string(stands), text))
-        }),
+        (before.graph.citations().into_iter())
+            .flat_map(|citations| &citations.documents)
+            .filter_map(|path| {
+                let stands = if path == old_rel { new_rel } else { path };
+                if held_back.contains(stands) {
+                    return None;
+                }
+                let text = match writable.iter().find(|plan| plan.rel_path == stands) {
+                    Some(plan) => plan.content.clone(),
+                    None if stands == new_rel => destination.clone()?,
+                    None => std::fs::read_to_string(root.join(path)).ok()?,
+                };
+                Some((nodex_core::path_guard::forward_string(stands), text))
+            }),
     )?;
     // What a document writes beside the references it keeps is of the same day.
     left_in_documents.retain(|citation| {
@@ -562,6 +564,7 @@ pub fn run(
                 .graph
                 .citations_of(&document.id)
                 .into_iter()
+                .flatten()
                 // What documents write is read again as the move leaves it.
                 .filter(|citation| {
                     before

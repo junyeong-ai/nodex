@@ -49,7 +49,7 @@ pub struct Graph {
     meta: GraphMeta,
     incoming: BTreeMap<String, Vec<usize>>,
     outgoing: BTreeMap<String, Vec<usize>>,
-    citations: Citations,
+    citations: Option<Citations>,
     cited: BTreeMap<String, Vec<usize>>,
 }
 
@@ -69,7 +69,7 @@ impl Graph {
             meta,
             incoming,
             outgoing,
-            citations: Citations::default(),
+            citations: None,
             cited: BTreeMap::new(),
         }
     }
@@ -77,24 +77,29 @@ impl Graph {
     /// This graph, knowing what cites its documents.
     pub(crate) fn with_citations(mut self, citations: Citations) -> Self {
         self.cited = citations.by_document(&self);
-        self.citations = citations;
+        self.citations = Some(citations);
         self
     }
 
-    /// What is cited without being referred to. Not part of `graph.json`, which
-    /// answers for the documents and their edges alone.
-    pub fn citations(&self) -> &Citations {
-        &self.citations
+    /// What is cited without being referred to, where a file was read for it.
+    /// Not part of `graph.json`, which answers for the documents and their
+    /// edges alone.
+    pub fn citations(&self) -> Option<&Citations> {
+        self.citations.as_ref()
     }
 
-    /// Where `id` is cited without being referred to, in path and line order.
-    pub fn citations_of(&self, id: &str) -> Vec<&Citation> {
-        self.cited
-            .get(id)
-            .into_iter()
-            .flatten()
-            .map(|&position| &self.citations.sites[position])
-            .collect()
+    /// Where `id` is cited without being referred to, in path and line order:
+    /// `None` where no file was read for citations.
+    pub fn citations_of(&self, id: &str) -> Option<Vec<&Citation>> {
+        let citations = self.citations.as_ref()?;
+        Some(
+            self.cited
+                .get(id)
+                .into_iter()
+                .flatten()
+                .map(|&position| &citations.sites[position])
+                .collect(),
+        )
     }
 
     pub fn node(&self, id: &str) -> Option<&Node> {

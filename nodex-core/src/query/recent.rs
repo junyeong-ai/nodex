@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use crate::model::{Graph, Node};
 
-use super::NodeRef;
+use super::{DetectionOutcome, NodeRef};
 
 /// Cut-off for "recent". The two constructors are mutually exclusive
 /// at the type level so callers cannot pass both an absolute date and
@@ -77,8 +77,13 @@ pub struct RecentEntry {
 
 /// Every node whose configured date field is on/after the cut-off,
 /// with a relative window measured from `today`. Sorted newest-first
-/// with id as a stable tie-break.
-pub fn find_recent(graph: &Graph, filter: &RecentFilter, today: Date) -> Vec<RecentEntry> {
+/// with id as a stable tie-break. A document without the date is placed in no
+/// window, so it is counted `unjudged`.
+pub fn find_recent(
+    graph: &Graph,
+    filter: &RecentFilter,
+    today: Date,
+) -> DetectionOutcome<RecentEntry> {
     let cutoff = match filter.since {
         RecentSince::Date(d) => Some(d),
         // `None`: the window opens before the calendar does, so every
@@ -86,12 +91,18 @@ pub fn find_recent(graph: &Graph, filter: &RecentFilter, today: Date) -> Vec<Rec
         RecentSince::Days(n) => crate::calendar::days_before(today, n),
     };
 
+    let mut subjects = 0;
+    let mut unjudged = 0;
     let mut entries: Vec<RecentEntry> = graph
         .nodes()
         .values()
         .filter(|node| match_kind(node, filter.kind.as_deref()))
         .filter_map(|node| {
-            let (field, date) = pick_field(node, filter.field)?;
+            let Some((field, date)) = pick_field(node, filter.field) else {
+                unjudged += 1;
+                return None;
+            };
+            subjects += 1;
             cutoff
                 .is_none_or(|cutoff| date >= cutoff)
                 .then(|| RecentEntry {
@@ -103,7 +114,11 @@ pub fn find_recent(graph: &Graph, filter: &RecentFilter, today: Date) -> Vec<Rec
         })
         .collect();
     entries.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.node.id.cmp(&b.node.id)));
-    entries
+    DetectionOutcome {
+        entries,
+        subjects,
+        unjudged,
+    }
 }
 
 fn match_kind(node: &Node, kind: Option<&str>) -> bool {
@@ -196,7 +211,7 @@ mod tests {
             field: RecentField::Updated,
             ..Default::default()
         };
-        let entries = find_recent(&g, &filter, today);
+        let entries = find_recent(&g, &filter, today).entries;
         let ids: Vec<&str> = entries.iter().map(|e| e.node.id.as_str()).collect();
         assert_eq!(ids, vec!["recent"]);
     }
@@ -220,7 +235,8 @@ mod tests {
                 ..Default::default()
             },
             today,
-        );
+        )
+        .entries;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].field, RecentField::Updated);
     }
@@ -240,7 +256,8 @@ mod tests {
                 field: RecentField::Updated,
             },
             today,
-        );
+        )
+        .entries;
         let ids: Vec<&str> = entries.iter().map(|e| e.node.id.as_str()).collect();
         assert_eq!(ids, vec!["a"]);
     }
@@ -261,15 +278,16 @@ mod tests {
                 ..Default::default()
             },
             today,
-        );
+        )
+        .entries;
         let ids: Vec<&str> = entries.iter().map(|e| e.node.id.as_str()).collect();
         assert_eq!(ids, vec!["aaa", "mmm", "zzz"]);
     }
 
     #[test]
-    fn nodes_without_matching_field_are_skipped() {
+    fn a_document_without_the_date_is_counted_unjudged() {
         let g = graph_with(vec![make_node("dateless", "adr", None, None, None)]);
-        let entries = find_recent(
+        let outcome = find_recent(
             &g,
             &RecentFilter {
                 since: RecentSince::Days(7),
@@ -278,7 +296,7 @@ mod tests {
             },
             crate::test_today(),
         );
-        assert!(entries.is_empty());
+        assert_eq!((outcome.subjects, outcome.unjudged), (0, 1));
     }
 
     #[test]
@@ -301,7 +319,8 @@ mod tests {
                 ..Default::default()
             },
             today,
-        );
+        )
+        .entries;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].days_ago, 0);
     }
@@ -322,7 +341,8 @@ mod tests {
                 ..Default::default()
             },
             crate::test_today(),
-        );
+        )
+        .entries;
         let ids: Vec<&str> = entries.iter().map(|e| e.node.id.as_str()).collect();
         // Inclusive of cutoff date, sorted desc.
         assert_eq!(ids, vec!["after", "on"]);

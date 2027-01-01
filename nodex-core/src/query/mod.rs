@@ -268,11 +268,13 @@ impl<T> Listing<T> {
     }
 }
 
-/// A detection listing with the population the detector could judge.
+/// A listing of the documents a judgment found, with how many it judged.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct DetectionListing<T> {
     #[serde(flatten)]
     pub listing: Listing<T>,
+    /// The documents judged.
     pub subjects: usize,
+    /// The documents asked about that lack the date they are judged by.
     pub unjudged: usize,
 }

@@ -55,7 +55,7 @@ pub fn find_orphans(graph: &Graph, config: &Config, today: Date) -> DetectionOut
             // A citation in the document's own text is no attention from
             // outside either.
             (graph.mentions_of(&node.id).is_empty()
-                && (graph.citations_of(&node.id).iter())
+                && (graph.citations_of(&node.id).iter().flatten())
                     .all(|citation| Path::new(&citation.path) == node.path))
             .then(|| OrphanEntry {
                 node: NodeRef::from_node(node),

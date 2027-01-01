@@ -44,9 +44,10 @@ pub struct BacklinkListing {
     pub listing: super::Listing<BacklinkEntry>,
     /// Where files `[citations]` names cite the document, and where the
     /// documents among them write its path without referring to it. Not
-    /// counted in `total`, and never cut.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub citations: Vec<Citation>,
+    /// counted in `total`, and never cut. Absent where `[citations]` is not
+    /// set, and no file was read for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citations: Option<Vec<Citation>>,
 }
 
 #[derive(Debug, serde::Serialize, JsonSchema)]
@@ -234,7 +235,8 @@ pub fn find_node_entry(graph: &Graph, config: &Config, root: &Path, id: &str) ->
         node: crate::model::node::NodeMetadata::from(node),
         incoming,
         outgoing,
-        citations: graph.citations_of(id).into_iter().cloned().collect(),
+        citations: (graph.citations_of(id))
+            .map(|citations| citations.into_iter().cloned().collect()),
         body: None,
         body_range: None,
     })
@@ -249,9 +251,10 @@ pub struct NodeEntry {
     pub node: crate::model::node::NodeMetadata,
     pub incoming: Vec<IncomingEdgeRef>,
     pub outgoing: Vec<OutgoingEdgeRef>,
-    /// Where files `[citations]` names cite the document.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub citations: Vec<Citation>,
+    /// Where files `[citations]` names cite the document. Absent where
+    /// `[citations]` is not set, and no file was read for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citations: Option<Vec<Citation>>,
     /// Body text, attached only on request (`query node --with-body`).
     /// The graph stores body *fingerprints*, never text, so the CLI
     /// reads the file through the canonical parse seam and fills this

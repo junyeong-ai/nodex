@@ -541,7 +541,9 @@ impl Config {
             }
             if !registered.iter().any(|rule| rule.id() == id) {
                 return Err(Error::Config(format!(
-                    "rules.severity names unregistered rule {id:?}"
+                    "rules.severity names {id:?}, a rule this configuration does not register: \
+                     `nodex export rules` lists those it does, and a rule joins them once the \
+                     config gives it something to judge"
                 )));
             }
         }

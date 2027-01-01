@@ -27,7 +27,9 @@ exit: 0
         "title": "Storage"
       }
     ],
-    "total": 2
+    "subjects": 2,
+    "total": 2,
+    "unjudged": 1
   },
   "ok": true
 }

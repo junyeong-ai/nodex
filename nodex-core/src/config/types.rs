@@ -993,6 +993,10 @@ fn default_external_severity() -> crate::rules::Severity {
 #[serde(deny_unknown_fields)]
 pub struct NamingRuleConfig {
     pub glob: String,
+    /// The author's word that this may select nothing:
+    /// [`ScopePattern::may_be_empty`].
+    #[serde(default)]
+    pub may_be_empty: bool,
     pub pattern: String,
     #[serde(default)]
     pub sequential: bool,

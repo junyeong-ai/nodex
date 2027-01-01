@@ -402,6 +402,7 @@ mod tests {
     fn adr_rule(sequential: bool, unique: bool) -> NamingRuleConfig {
         NamingRuleConfig {
             glob: "docs/decisions/**".into(),
+            may_be_empty: false,
             pattern: r"^\d{4}-[a-z][a-z0-9-]*\.md$".into(),
             sequential,
             unique,
@@ -488,6 +489,7 @@ mod tests {
         let mut config = config_with_naming(adr_rule(true, false));
         config.rules.naming.push(NamingRuleConfig {
             glob: "docs/rfcs/**".into(),
+            may_be_empty: false,
             ..adr_rule(true, false)
         });
         let gaps = |paths: &[&str]| run(&SequentialNumberingRule, &config, &graph(paths));
@@ -523,6 +525,7 @@ mod tests {
         ]);
         let rule = NamingRuleConfig {
             glob: "docs/decisions/**".into(),
+            may_be_empty: false,
             pattern: r"^\d+-[a-z][a-z0-9-]*\.md$".into(),
             sequential: false,
             unique: true,

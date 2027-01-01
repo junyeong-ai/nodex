@@ -66,9 +66,10 @@ pub struct RemovedDocument {
     pub first_added: Option<CommitStamp>,
     pub removal: Removal,
     /// Where files `[citations]` names still cite it, by an id no document
-    /// carries now or a path none stands at.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub citations: Vec<crate::citations::Citation>,
+    /// carries now or a path none stands at. Absent where `[citations]` is not
+    /// set, and no file was read for them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub citations: Option<Vec<crate::citations::Citation>>,
     /// What that revision says below its frontmatter; absent when asked about
     /// neither an id nor a path.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -190,7 +191,7 @@ pub fn find_history(
                         .as_ref()
                         .map(|added| added.commit.clone()),
                     removal: last.removal,
-                    citations: Vec::new(),
+                    citations: None,
                     body: None,
                 });
             }
@@ -240,7 +241,7 @@ pub fn find_history(
                 blob: blob.to_owned(),
                 first_added: first_added.cloned(),
                 removal,
-                citations: Vec::new(),
+                citations: None,
                 body: None,
             }),
             None => unparsed.push(path.to_owned()),
@@ -265,8 +266,8 @@ pub fn find_history(
         .collect();
     let cited =
         crate::citations::of_removed(ProjectFiles::working_tree(root), &built.graph, &removed)?;
-    for (item, citations) in items.iter_mut().zip(cited) {
-        item.citations = citations;
+    for (item, citations) in items.iter_mut().zip(cited.into_iter().flatten()) {
+        item.citations = Some(citations);
     }
 
     let present = subject.map(|subject| match subject {

@@ -323,7 +323,7 @@ pub fn run(
     }
 
     skipped.extend(nodex_core::citations::left_standing(
-        graph.citations_of(&args.old_id),
+        graph.citations_of(&args.old_id).into_iter().flatten(),
     ));
 
     let data = RetargetResult {

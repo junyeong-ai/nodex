@@ -89,7 +89,6 @@ fn export_rules_emits_active_only_manifest_with_version_and_config_entries() {
         .iter()
         .filter_map(|r| r["id"].as_str())
         .collect();
-    assert!(ids.contains(&"required_field"));
     assert!(ids.contains(&"stale_review"));
     assert!(
         ids.contains(&"external/outline"),

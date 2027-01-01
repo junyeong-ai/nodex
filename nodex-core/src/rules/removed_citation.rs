@@ -73,6 +73,7 @@ impl Rule for RemovedCitationRule {
                 )
             })
             .collect();
-        RuleRun::new(ctx.graph.citations().files.len(), violations)
+        let read = (ctx.graph.citations()).map_or(0, |citations| citations.files.len());
+        RuleRun::new(read, violations)
     }
 }

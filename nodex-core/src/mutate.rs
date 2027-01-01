@@ -2174,6 +2174,7 @@ mod tests {
         config.detection.git_drift_threshold = Some(1);
         config.rules.naming = vec![crate::config::NamingRuleConfig {
             glob: "docs/**".into(),
+            may_be_empty: false,
             pattern: "^[a-z]+\\.md$".into(),
             sequential: true,
             unique: false,
