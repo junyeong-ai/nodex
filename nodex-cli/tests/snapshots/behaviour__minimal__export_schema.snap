@@ -5,7 +5,7 @@ expression: observed
 exit: 0
 {
   "data": {
-    "$comment": "`nodex check` decides where the two differ. It also judges the `cross_field` rules `nodex export rules` lists, and reads an empty value of a field that is not required as the field left out, and a value by the type it is declared with: `3.0` as an integer, an unquoted `1` as the string a list of values names.",
+    "$comment": "`nodex check` decides where the two differ. It also judges the `cross_field` rules `nodex export rules` lists; it takes a field left empty (`owner:`) as left out unless `[schema] types` declares it, and an unquoted `1` as the string a list of values names; and it refuses `3.0` for an integer, and a date not written `YYYY-MM-DD`.",
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": true,
     "properties": {

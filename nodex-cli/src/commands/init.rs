@@ -15,7 +15,8 @@ include = ["**/*.md"]
 exclude = []
 # A dot-prefixed path is read only where a pattern names it: `.claude/**/*.md`.
 # A pattern that matches nothing is reported. Where that is expected, say so,
-# here or on an [[identity.kind_rules]] or [[identity.id_rules]] entry:
+# here or on an entry of [[identity.kind_rules]], [[identity.id_rules]] or of
+# the [[rules.naming]] below:
 # include = ["docs/**/*.md", { glob = "specs/**/*.md", may_be_empty = true }]
 # Directory names never entered, at any depth (default shown).
 # prune_dirs = ["node_modules", "__pycache__", "target", ".git", ".venv"]
@@ -237,7 +238,8 @@ stale_display_limit = 20
 # weights = { title = 0.4, tags = 0.2, linked = 0.2 }
 # title_stop_words = ["the","a","an","and","or","of","to","for","in","on","with","is","are","be","by","as","at","from"]
 
-# `nodex query search`: a document's score is the sum over the fields that match.
+# `nodex query search`: a document's score is the sum over the fields that hold
+# a word asked for, each by the share of the words it holds.
 # [search]
 # weights = { id_exact = 3.0, id_partial = 1.5, title_exact = 2.5, title_partial = 1.0, tag = 0.5 }
 "#;

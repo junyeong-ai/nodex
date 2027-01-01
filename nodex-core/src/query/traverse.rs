@@ -429,12 +429,13 @@ pub fn find_covered_by(
         .collect()
 }
 
-/// Whether `path` is `at`, or stands inside it. Compared by whole components,
-/// so `src/auth` does not reach `src/authz.rs`.
+/// Whether `path` is `at`, or stands inside it: everything inside the root,
+/// which is the empty path. Compared by whole components, so `src/auth` does
+/// not reach `src/authz.rs`.
 fn reaches(at: &str, path: &str) -> bool {
     match path.strip_prefix(at) {
         Some("") => true,
-        Some(rest) => !at.is_empty() && rest.starts_with('/'),
+        Some(rest) => at.is_empty() || rest.starts_with('/'),
         None => false,
     }
 }

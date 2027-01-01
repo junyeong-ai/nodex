@@ -176,8 +176,9 @@ pub struct NodesArgs {
     /// `when` predicate.
     #[arg(long = "where", value_name = "FIELD=VALUE")]
     pub where_: Vec<String>,
-    /// Require each field to be unwritten (CSV), an `id`, `title`, `kind` or
-    /// `status` the build inferred included; e.g. --missing reviewed --status active.
+    /// Require each field to be unwritten, or written as nothing nodex could
+    /// read (CSV), an `id`, `title`, `kind` or `status` the build inferred
+    /// included; e.g. --missing reviewed --status active.
     #[arg(long, value_delimiter = ',')]
     pub missing: Vec<String>,
     /// Narrow to documents whose body contains TEXT (case-insensitive).

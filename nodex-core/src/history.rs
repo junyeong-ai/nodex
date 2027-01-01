@@ -285,6 +285,15 @@ pub fn find_history(
                  `git log -- {path}` holds the rest"
             ))
         }
+        Some(HistorySubject::Path(path))
+            if items.is_empty()
+                && present == Some(false)
+                && !unparsed.iter().any(|unread| unread == path) =>
+        {
+            Some(format!(
+                "no document stood at {path} in what was read, the working tree included"
+            ))
+        }
         Some(HistorySubject::Id(id)) if items.is_empty() && present == Some(false) => {
             Some(format!(
                 "no document {id:?} is in what was read: each file at a path today's [scope] \

@@ -59,16 +59,16 @@ pub fn render_markdown(
 fn render_summary(out: &mut String, graph: &Graph) {
     writeln!(out, "## Summary").unwrap();
     writeln!(out).unwrap();
-    let unresolved = (graph.edges().iter())
+    let leaving = (graph.edges().iter())
         .filter(|edge| edge.target.id().is_none())
         .count();
-    let unresolved = match unresolved {
+    let leaving = match leaving {
         0 => String::new(),
-        edges => format!(", {edges} of them unresolved"),
+        edges => format!(", {edges} of them leading to no document of the graph"),
     };
     writeln!(
         out,
-        "**{} nodes** · **{} edges**{unresolved}",
+        "**{} nodes** · **{} edges**{leaving}",
         graph.node_count(),
         graph.edge_count()
     )

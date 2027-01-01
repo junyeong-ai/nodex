@@ -1842,6 +1842,7 @@ fn an_empty_answer_says_which_word_of_the_question_matched_nothing() {
         ),
         (&["query", "covered-by", "src/auth"], None),
         (&["query", "covered-by", "src/main.rs"], None),
+        (&["query", "covered-by", "."], None),
         (
             &["query", "covered-by", "src/auht.rs"],
             Some("nothing stands at src/auht.rs"),
@@ -1856,7 +1857,11 @@ fn an_empty_answer_says_which_word_of_the_question_matched_nothing() {
         ),
         (&["history", "a"], None),
         (&["history", "b"], Some("no document \"b\"")),
-        (&["history", "--path", "docs/b.md"], None),
+        (&["history", "--path", "docs/a.md"], None),
+        (
+            &["history", "--path", "docs/b.md"],
+            Some("no document stood at docs/b.md"),
+        ),
         (
             &["history", "--path", "old/b.md"],
             Some("old/b.md is no path"),
@@ -1875,8 +1880,10 @@ fn an_empty_answer_says_which_word_of_the_question_matched_nothing() {
             ),
         }
     }
-    let covering = run_json(nodex(root).args(["query", "covered-by", "src/auth"]));
-    assert_eq!(covering["items"][0]["id"], "a", "a file in it is covered");
+    for holding in ["src/auth", "."] {
+        let covering = run_json(nodex(root).args(["query", "covered-by", holding]));
+        assert_eq!(covering["items"][0]["id"], "a", "a file in it is covered");
+    }
 }
 
 /// A chain ending at a record that reaches no document says so, so that a
