@@ -65,17 +65,18 @@ pub fn run(root: &Path, args: ImpactArgs, pretty: bool, today: Date) -> Result<(
 
     let diff = nodex_core::diff::compute_diff(&sides.before.graph, &sides.after.graph);
     // Whether a file stands at a path is asked of each ref's own tree, held
-    // in turn: `before`'s is the one the checkout was left with.
+    // while its references are judged.
     let files = repository.locate(checkout.dir());
-    let read = ProjectFiles::working_tree(&files).checked_out_from(root);
-    let carried = nodex_core::rules::broken_references(
-        &sides.before.graph,
-        config,
-        read,
-        &ProjectHistory::at(config, root, before.object())?,
-        None,
-        today,
-    )?;
+    let broken_at = |graph: &nodex_core::Graph, at: &ResolvedRef, changes| {
+        nodex_core::rules::broken_references(
+            graph,
+            config,
+            ProjectFiles::working_tree(&files).checked_out_from(root),
+            &ProjectHistory::at(config, root, at.object())?,
+            changes,
+            today,
+        )
+    };
     checkout.hold(&after.required_tree(&repository)?)?;
     let graph = sides
         .after
@@ -87,17 +88,13 @@ pub fn run(root: &Path, args: ImpactArgs, pretty: bool, today: Date) -> Result<(
             )
         })?
         .graph;
-    let broken = nodex_core::rules::introduced_violations(
-        nodex_core::rules::broken_references(
-            &graph,
-            config,
-            read,
-            &ProjectHistory::at(config, root, after.object())?,
-            Some(&diff),
-            today,
-        )?,
-        &carried,
-    );
+    let mut broken = broken_at(&graph, &after, Some(&diff))?;
+    // What `before` had broken already only ever takes away from that.
+    if !broken.is_empty() {
+        checkout.hold(&before.required_tree(&repository)?)?;
+        let carried = broken_at(&sides.before.graph, &before, None)?;
+        broken = nodex_core::rules::introduced_violations(broken, &carried);
+    }
 
     let mut warnings = sides.warnings;
     warnings.extend(started);
