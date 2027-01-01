@@ -6,7 +6,6 @@
 
 - Dot-prefixed paths and `prune_dirs` names are skipped without a warning. `nodex classify <path>` says whether a document there is read.
 - The first matching id rule wins. Load refuses only a rule that can never match, so a `kind = "*"` rule with a `glob` silently takes the documents it shares with a narrower rule below it.
-- Git-ignore all of `output.dir`; nodex keeps its snapshot, caches and `write.lock` there.
 
 ## Citations from code
 

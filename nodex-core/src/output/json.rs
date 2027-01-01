@@ -2,7 +2,6 @@ use std::path::Path;
 
 use crate::error::Result;
 use crate::model::Graph;
-use crate::path_guard;
 
 /// Render the canonical `graph.json` payload. nodex types are
 /// JSON-serialisable by construction, so a serialiser failure here is
@@ -11,16 +10,13 @@ pub fn render_graph_json(graph: &Graph) -> String {
     serde_json::to_string(graph).expect("nodex types are JSON-serialisable")
 }
 
-/// Write `graph.json` to the output directory via the project-wide
-/// guarded write primitive — `root` enforces containment, so an
-/// `output.dir` that resolves outside the project through a symlinked
-/// ancestor is refused at the write. Derived indices (backlinks,
+/// Write `graph.json` to the output directory. Derived indices (backlinks,
 /// supersession chains, …) are intentionally not materialised — every
 /// consumer reads from the single source of truth and computes what it
 /// needs in O(degree).
 pub fn write_json_outputs(root: &Path, graph: &Graph, output_dir: &Path) -> Result<()> {
     let graph_path = output_dir.join("graph.json");
-    path_guard::write_atomic_in_root(root, &graph_path, &render_graph_json(graph))
+    super::write(root, &graph_path, &render_graph_json(graph))
 }
 
 // The suite exercises symlink containment, which needs unix symlink

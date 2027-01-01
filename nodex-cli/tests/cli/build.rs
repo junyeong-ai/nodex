@@ -1,9 +1,38 @@
 //! `build`: indexing, the build cache, and parse failures on the build
 //! result.
 
-use crate::support::{init_project, nodex, run_envelope, run_json, scratch, write_doc};
+use crate::support::{git_runner, init_project, nodex, run_envelope, run_json, scratch, write_doc};
 use serde_json::Value;
 use std::fs;
+
+/// `git add -A` after a command that writes no document commits none of
+/// nodex's own files, and a directory the project keeps is left to it.
+#[test]
+fn the_output_directory_nodex_makes_is_one_git_ignores() {
+    for command in [
+        &["check"][..],
+        &["build"],
+        &["report"],
+        &["lifecycle", "review", "a"],
+    ] {
+        for kept in [false, true] {
+            let tmp = scratch();
+            let root = tmp.path();
+            init_project(root);
+            write_doc(root, "docs/a.md", "---\nid: a\ntitle: A\n---\n# A\n");
+            if kept {
+                write_doc(root, "_index/.gitkeep", "");
+            }
+            let git = git_runner(root);
+            assert!(git(&["init"]).status.success());
+            nodex(root).args(command).assert().success();
+            let status = git(&["status", "--short", "--untracked-files=all"]);
+            let listed = String::from_utf8(status.stdout).unwrap();
+            assert!(root.join("_index").exists(), "{command:?}");
+            assert_eq!(listed.contains("_index/"), kept, "{command:?}: {listed}");
+        }
+    }
+}
 
 #[test]
 fn build_empty_scope_returns_zero_counts() {

@@ -19,7 +19,7 @@ pub fn run(root: &Path, pretty: bool, today: Date) -> Result<()> {
         &result.warnings,
         today,
     );
-    nodex_core::path_guard::write_atomic_in_root(root, &output_dir.join("GRAPH.md"), &md)
+    nodex_core::output::write(root, &output_dir.join("GRAPH.md"), &md)
         .context("failed to write Markdown report")?;
 
     emit_read_with(

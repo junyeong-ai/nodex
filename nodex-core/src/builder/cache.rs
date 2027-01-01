@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use crate::error::Result;
 use crate::hash;
 use crate::model::{Node, RawEdge};
-use crate::path_guard;
 
 /// Cached parse result for a single document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,7 +164,7 @@ impl BuildCache {
     /// still correct.
     pub fn save(&self, root: &Path, cache_path: &Path) -> Result<()> {
         let json = serde_json::to_string(self).expect("BuildCache is JSON-serialisable");
-        path_guard::write_atomic_in_root(root, cache_path, &json)
+        crate::output::write(root, cache_path, &json)
     }
 
     /// Get cached parse result if fresh.

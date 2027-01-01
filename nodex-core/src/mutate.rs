@@ -70,17 +70,13 @@ impl ProjectLock {
         }
         crate::ensure_binary_compatible(&config)?;
         BaselineBinding::resolve(root, &config)?;
-        let path = root.join(&config.output.dir).join("write.lock");
+        let dir = root.join(&config.output.dir);
+        crate::output::create_dir(root, &dir)?;
+        let path = dir.join("write.lock");
         path_guard::reject_outside_root(root, &path)?;
         if path_guard::is_symlink(&path) {
             return Err(crate::error::Error::SymlinkTarget(path));
         }
-        std::fs::create_dir_all(path.parent().expect("lock has a parent")).map_err(|source| {
-            crate::error::Error::Io {
-                path: path.clone(),
-                source,
-            }
-        })?;
         let held = std::fs::File::options()
             .read(true)
             .write(true)

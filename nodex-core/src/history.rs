@@ -892,8 +892,7 @@ impl KeptFile {
         let stored = reading().map_err(str::to_owned).and_then(|reading| {
             let json =
                 serde_json::to_string(&reading).expect("a kept reading is JSON-serialisable");
-            crate::path_guard::write_atomic_in_root(&self.root, &self.path, &json)
-                .map_err(|e| e.to_string())
+            crate::output::write(&self.root, &self.path, &json).map_err(|e| e.to_string())
         });
         if let Err(reason) = stored {
             self.report(format!(

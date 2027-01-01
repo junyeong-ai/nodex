@@ -223,6 +223,8 @@ orphan_grace_days = 0
 # severity = "info"
 
 [output]
+# Where `graph.json`, `GRAPH.md` and the caches go. nodex has git ignore the
+# directory it makes; for one already there, that is yours to do.
 dir = "_index"
 
 # `nodex report`
