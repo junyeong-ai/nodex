@@ -206,8 +206,9 @@ orphan_grace_days = 0
 #   glob             the id, or the path from the project root, it looks for
 #   source_kinds     the kind of the document that holds the reference
 #   source_statuses  its status
-#   history          "recorded" for a target a commit once held, "unrecorded"
-#                    for one none did; for `missing` and `id_not_found`
+#   history          "recorded" for a target that was a document in some commit,
+#                    "unrecorded" for any other, a removed code file included; for
+#                    `missing` and `id_not_found`
 #   rename           "keep" has `nodex rename` leave the reference as written,
 #                    for a record that keeps the path of its day; for `missing`
 # [[detection.unresolved_policy]]

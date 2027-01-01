@@ -1021,7 +1021,7 @@ impl ViolationDetails {
                         format!("; history records it as {id:?}")
                     }
                     Some(crate::model::TargetRecord::Unrecorded) => {
-                        "; no revision in history holds it".to_string()
+                        "; history records no document it would name".to_string()
                     }
                     None => String::new(),
                 };

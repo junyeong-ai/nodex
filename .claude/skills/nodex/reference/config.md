@@ -48,12 +48,12 @@ A policy row can tell a citation of a removed document from a typo. The first ma
 name = "record-cites-removed"
 cause = "missing"
 source_kinds = ["adr"]       # a decision may cite what stood on its day
-history = "recorded"         # a commit held the target; "unrecorded" = none did
+history = "recorded"         # a commit held that document; "unrecorded" = none did
 rename = "keep"              # leave it when the target moves; default "repoint"
 severity = "info"
 ```
 
-A `history` row needs `fetch-depth: 0`: in a shallow clone `check`, `query issues`, `impact` and every write stop with `CONFIG_ERROR`.
+History is read for documents alone, so a `covers` path to removed code is `unrecorded`, like a typo: name the row's `relations` to leave `covers` out. A `history` row needs `fetch-depth: 0`: in a shallow clone `check`, `query issues`, `impact` and every write stop with `CONFIG_ERROR`.
 
 ## Detection thresholds
 
