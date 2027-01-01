@@ -46,5 +46,8 @@ from the same schema.
   `failures`.
 - **Not every payload is a list.** `query node`, `query issues`, `query neighborhood` and
   `query dependents` answer an object without `items` and `total`.
+- **A list can be cut.** `total` counts every match, and `returned` is there only when fewer
+  came back. `query recent` and `query similar` cut without a `--limit`; pass one of at least
+  `total` for the rest.
 - **Your own frontmatter fields** are in `attrs`, which the schema leaves open.
 - **Dispatch on `code` and on `details.type`**, never on `message`.
