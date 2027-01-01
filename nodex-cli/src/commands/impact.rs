@@ -1,30 +1,33 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Args;
-use nodex_core::builder::RefRead;
+use jiff::civil::Date;
+use nodex_core::builder::scanner::ProjectFiles;
+use nodex_core::{ProjectHistory, Warning, WarningCode};
 use std::path::Path;
 
 use crate::format::{Envelope, print_json};
 
-use super::git_checkout::{Checkout, ensure_repository, required_tree};
+use super::git_checkout::{Checkout, ResolvedRef, Sides, ensure_repository};
 
 /// Args for `nodex impact`.
 #[derive(Args)]
 pub struct ImpactArgs {
-    /// The "before" git ref (commit, branch, tag).
+    /// The git ref the change is measured against: what AFTER holds since the
+    /// two parted is judged, and what BEFORE gained since is not
     pub before: String,
-    /// The "after" git ref.
+    /// The git ref that made the change.
     pub after: String,
-    /// Expand each changed node's dependents to N hops (default 1: the
+    /// Expand each changed document's dependents to N hops (default 1: the
     /// documents that reference it directly)
     #[arg(long, default_value_t = 1)]
     pub depth: u32,
-    /// Restrict the dependency walk to specific edge relations
-    /// (comma-separated; default: every relation).
+    /// Follow only these relations to dependents (comma-separated; default:
+    /// every relation). `broken` lists every broken reference regardless
     #[arg(long, value_delimiter = ',')]
     pub relations: Vec<String>,
 }
 
-pub fn run(root: &Path, args: ImpactArgs, pretty: bool) -> Result<()> {
+pub fn run(root: &Path, args: ImpactArgs, pretty: bool, today: Date) -> Result<()> {
     let repository = ensure_repository(root, "nodex impact")?;
 
     if args.depth == 0 {
@@ -34,25 +37,17 @@ pub fn run(root: &Path, args: ImpactArgs, pretty: bool) -> Result<()> {
         .into());
     }
 
-    // Both sides are required here — a ref that does not carry the project
-    // has nothing to compare — and both are established before either is
-    // checked out.
-    let before_tree = required_tree(&repository, &args.before)?;
-    let after_tree = required_tree(&repository, &args.after)?;
+    let after = ResolvedRef::resolve(&repository, &args.after)?;
+    let named = ResolvedRef::resolve(&repository, &args.before)?;
+    let tip = named.object().to_string();
+    let (before, started) = named.start_of_change(&repository, &[after.object().to_string()])?;
     let checkout = Checkout::acquire(&repository)?;
-    let after_root = checkout.hold(&after_tree)?;
-
-    // Single-lens semantics (same as `diff`): the *after* ref's config
-    // is the one lens — both snapshots are graphed under it and the
-    // before ref supplies content only, so the PR that migrates the
-    // config format itself can still be impact-analysed. Its extensions
-    // also recognise extension-less references to a removed file when
-    // classifying danglers. Loaded as a lens, like `diff`'s.
-    let after_config = nodex_core::Config::load_recorded(&after_root, &args.after)?;
+    let sides = Sides::read(root, &repository, &checkout, &before, &after)?;
+    let config = &sides.config;
     // Both graphs carry the lens's relations and no others, so the lens is
     // the vocabulary `--relations` names: a relation it does not declare
     // matches no edge on either side.
-    let known = after_config.authored_relations();
+    let known = config.authored_relations();
     let unknown: Vec<&str> = args
         .relations
         .iter()
@@ -67,41 +62,68 @@ pub fn run(root: &Path, args: ImpactArgs, pretty: bool) -> Result<()> {
         ))
         .into());
     }
-    let after_build = checkout.graph_held(&after_config, RefRead::Project)?;
-    let before_build = checkout.graph(
-        &before_tree,
-        &after_config,
-        RefRead::PriorOf(&after_build.graph),
-    )?;
-    // A ref build drops what the ref did not record — a link out of the
-    // checkout, a link with no target — and stops at a boundary it does not
-    // cross. Dropping the accounting with it would let an impact report read
-    // complete while documents were omitted from one side of the comparison,
-    // so each omission is named against its own ref.
-    let mut omissions: Vec<nodex_core::Warning> =
-        super::git_checkout::ref_omissions(&args.before, &before_build);
-    omissions.extend(super::git_checkout::ref_omissions(
-        &args.after,
-        &after_build,
-    ));
-    let before_graph = before_build.graph;
-    let after_graph = after_build.graph;
-    let after_extensions = after_config.parser.extensions;
 
-    let report = nodex_core::compute_impact(
-        &before_graph,
-        &after_graph,
-        &args.relations,
-        Some(args.depth),
-        &after_extensions,
+    let diff = nodex_core::diff::compute_diff(&sides.before.graph, &sides.after.graph);
+    // Whether a file stands at a path is asked of each ref's own tree, held
+    // in turn: `before`'s is the one the checkout was left with.
+    let files = repository.locate(checkout.dir());
+    let read = ProjectFiles::working_tree(&files).checked_out_from(root);
+    let carried = nodex_core::rules::broken_references(
+        &sides.before.graph,
+        config,
+        read,
+        &ProjectHistory::at(config, root, before.object())?,
+        None,
+        today,
+    )?;
+    checkout.hold(&after.required_tree(&repository)?)?;
+    let graph = sides
+        .after
+        .with_citations(&files, checkout.dir(), config)
+        .with_context(|| {
+            format!(
+                "what cites the documents of {} could not be read",
+                args.after
+            )
+        })?
+        .graph;
+    let broken = nodex_core::rules::introduced_violations(
+        nodex_core::rules::broken_references(
+            &graph,
+            config,
+            read,
+            &ProjectHistory::at(config, root, after.object())?,
+            Some(&diff),
+            today,
+        )?,
+        &carried,
     );
 
-    let mut warnings: Vec<nodex_core::Warning> = nodex_core::Config::load(root)
-        .ok()
-        .and_then(|config| nodex_core::binary_compat_warning(&config))
-        .into_iter()
-        .collect();
-    warnings.extend(omissions);
+    let mut warnings = sides.warnings;
+    warnings.extend(started);
+    if before.object() == after.object() && tip != after.object() {
+        warnings.push(Warning::new(
+            WarningCode::ChangeStart,
+            format!(
+                "{} holds nothing {} does not, so there is no change to judge; `nodex diff {} {}` \
+                 compares the two as they stand",
+                args.after, args.before, args.before, args.after
+            ),
+        ));
+    }
+    let report = nodex_core::ImpactReport {
+        before: before.object().to_string(),
+        after: after.object().to_string(),
+        impacted: nodex_core::find_impacted(
+            &sides.before.graph,
+            &graph,
+            &diff,
+            &args.relations,
+            args.depth,
+        ),
+        broken,
+        diff,
+    };
     print_json(&Envelope::with_warnings(report, warnings), pretty);
 
     Ok(())

@@ -19,7 +19,7 @@ pub mod superseded_reference;
 pub mod unresolved_reference;
 
 use jiff::civil::Date;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -71,11 +71,13 @@ pub enum Since<'a> {
     Baseline(&'a Comparison),
     /// `baseline` feeds prior-state rules; `changes` independently narrows the
     /// report through `Rule::touched_by`. `since` names the report's source
-    /// so Git-backed rules can ask about the selected commit range.
+    /// so Git-backed rules can ask about the selected commit range, and `gone`
+    /// every file the change removed, in the graph or not.
     Narrowed {
         baseline: Option<&'a Comparison>,
         changes: &'a GraphDiff,
         since: &'a str,
+        gone: &'a BTreeSet<String>,
     },
     /// The same two, for a report that answers for `changes`, a range or a
     /// proposal, by subtracting what its start carried: nothing is narrowed.
@@ -1056,6 +1058,35 @@ pub(crate) fn check_with_unresolved(
     )
 }
 
+/// Every reference of `graph` that holds nothing, as the rules that judge one
+/// report it: a document's, whichever policy row claims it, and with `changes`
+/// each citation a file outside the graph is left with of a document they
+/// removed or moved.
+pub fn broken_references(
+    graph: &Graph,
+    config: &Config,
+    files: ProjectFiles<'_>,
+    history: &crate::history::ProjectHistory,
+    changes: Option<&GraphDiff>,
+    today: Date,
+) -> crate::error::Result<Vec<Violation>> {
+    let judges_references = |rule: &dyn Rule| {
+        rule.id() == removed_citation::RemovedCitationRule::ID
+            || rule.id().split('/').next()
+                == Some(unresolved_reference::UnresolvedReferenceRule::FAMILY)
+    };
+    let rules = registered_rules(config)
+        .into_iter()
+        .filter(|rule| judges_references(rule.as_ref()))
+        .collect();
+    let since = changes.map_or(Since::None, |changes| Since::Introduced {
+        baseline: None,
+        changes,
+    });
+    run_rules(rules, graph, config, files, history, since, None, today)
+        .map(|report| report.violations)
+}
+
 /// One pass over exactly `rules` — the shared body of [`check`] and
 /// [`check_with_unresolved`], so the two can never diverge in applicability
 /// handling or report ordering, and the seam for a caller that needs a subset
@@ -1095,7 +1126,12 @@ pub(crate) fn run_rules(
         broken_citations: broken_citations.as_deref(),
     };
     let narrowing = match since {
-        Since::Narrowed { changes, since, .. } => Some(changes.touched(since)),
+        Since::Narrowed {
+            changes,
+            since,
+            gone,
+            ..
+        } => Some(changes.touched(since, gone)),
         Since::None | Since::Baseline(_) | Since::Introduced { .. } => None,
     };
 

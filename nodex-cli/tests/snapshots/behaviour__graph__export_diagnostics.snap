@@ -43,6 +43,7 @@ exit: 0
       "baseline_inert",
       "binary_compat",
       "cache",
+      "change_start",
       "file_replaced",
       "file_skipped",
       "gate_suppression",

@@ -411,12 +411,12 @@ fn a_document_filed_under_a_decomposed_name_is_known_by_the_composed_one() {
 
     for spelled in [composed, decomposed] {
         let path = format!("docs/{spelled}.md");
-        let node = run_json(nodex(root).args(&["query", "node", "--path", &path]));
+        let node = run_json(nodex(root).args(["query", "node", "--path", &path]));
         assert_eq!(node["node"]["id"], composed);
-        let classified = run_json(nodex(root).args(&["classify", &path]));
+        let classified = run_json(nodex(root).args(["classify", &path]));
         assert_eq!(classified["items"][0]["in_scope"], true, "{classified}");
     }
-    let backlinks = run_json(nodex(root).args(&["query", "backlinks", composed]));
+    let backlinks = run_json(nodex(root).args(["query", "backlinks", composed]));
     assert_eq!(backlinks["total"], 1, "{backlinks}");
 
     write_doc(root, &format!("docs/{decomposed}.md"), "# Policy, edited\n");

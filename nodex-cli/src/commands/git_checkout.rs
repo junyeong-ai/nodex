@@ -19,8 +19,8 @@ use nodex_core::builder::scanner::ProjectFiles;
 use nodex_core::builder::{BuildOutcome, RefRead};
 use nodex_core::rules::external::PriorDocuments;
 use nodex_core::{
-    Ancestry, BaselineProbe, Before, Comparison, GraphedBaseline, Lines, Position, Positions,
-    RefState, Repository, Step, Warning, WarningCode,
+    Ancestry, BaselineProbe, Before, Comparison, GraphedBaseline, Lines, MergeBase, Position,
+    Positions, RefState, Repository, Step, Warning, WarningCode,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -75,7 +75,7 @@ pub struct Current<'a> {
 /// ref.
 pub fn diff_against_ref(
     repository: &Repository,
-    at: &ResolvedRef<'_>,
+    at: &ResolvedRef,
     config: &nodex_core::Config,
     current: Current<'_>,
     steps: Steps<'_>,
@@ -87,7 +87,7 @@ pub fn diff_against_ref(
 /// checkout where the ref carries the project.
 fn prior(
     repository: &Repository,
-    at: &ResolvedRef<'_>,
+    at: &ResolvedRef,
     config: &nodex_core::Config,
     current: Current<'_>,
     steps: Steps<'_>,
@@ -209,12 +209,12 @@ pub enum Judged<'a> {
 pub fn baseline_graph(
     files: &Path,
     repository: &Repository,
-    at: &ResolvedRef<'_>,
+    at: &ResolvedRef,
     config: &nodex_core::Config,
     steps: Steps<'_>,
     judged: Judged<'_>,
 ) -> Result<BaselineSnapshot> {
-    let git_ref = at.name;
+    let git_ref = &at.name;
     let tree = match at.recorded(repository)? {
         Recorded::Tree(tree) => tree,
         Recorded::Absent(detail) => {
@@ -887,7 +887,7 @@ pub enum BaselineResolution {
 /// nothing.
 pub fn violations_at(
     repository: &Repository,
-    at: &ResolvedRef<'_>,
+    at: &ResolvedRef,
     config: &nodex_core::Config,
     baselined: bool,
     work_tree: &Path,
@@ -1346,8 +1346,8 @@ pub enum Recorded {
 /// question — the tree it records, the range `check --since` walks, git
 /// drift's `since..HEAD` — is asked of that answer, so a fetch that moves
 /// the name mid-run cannot split one run across two commits.
-pub struct ResolvedRef<'a> {
-    name: &'a str,
+pub struct ResolvedRef {
+    name: String,
     named: Named,
 }
 
@@ -1359,14 +1359,14 @@ enum Named {
     CarriesProject(String),
 }
 
-impl<'a> ResolvedRef<'a> {
+impl ResolvedRef {
     /// Ask git what `name` names. A ref that names nothing is refused rather
     /// than read as an absent project, on both planes: `check --since` would
     /// otherwise report every node as in scope and exit 0 on a typo, while
     /// the same name in `rules.immutable_baseline` refuses — and `diff` would
     /// blame the project's location for a ref that does not exist.
     /// `BaselineProbe` draws the line in the same place.
-    pub fn resolve(repository: &Repository, name: &'a str) -> Result<Self> {
+    pub fn resolve(repository: &Repository, name: &str) -> Result<Self> {
         let state = repository.ref_state(name).map_err(|e| CoreError::Git {
             context: format!("could not establish what {name:?} carries"),
             stderr: e.to_string(),
@@ -1383,7 +1383,10 @@ impl<'a> ResolvedRef<'a> {
             RefState::WithoutProject(commit) => Named::WithoutProject(commit),
             RefState::CarriesProject(commit) => Named::CarriesProject(commit),
         };
-        Ok(Self { name, named })
+        Ok(Self {
+            name: name.to_string(),
+            named,
+        })
     }
 
     /// What the next question about the ref names: the commit it named, or,
@@ -1391,8 +1394,102 @@ impl<'a> ResolvedRef<'a> {
     /// none and leaves a range nothing to walk.
     pub fn object(&self) -> &str {
         match &self.named {
-            Named::Unborn => self.name,
+            Named::Unborn => &self.name,
             Named::WithoutProject(commit) | Named::CarriesProject(commit) => commit,
+        }
+    }
+
+    /// The commit a change made since this ref starts at, for a project at
+    /// `heads`: the ref's own where a head reaches it, else the last one the
+    /// two share. What the ref gained after that is no part of the change, and
+    /// a comparison with it reads each addition as a removal.
+    ///
+    /// Where git names no one such commit the warning says what stands in.
+    pub fn start_of_change(
+        self,
+        repository: &Repository,
+        heads: &[String],
+    ) -> Result<(Self, Option<Warning>)> {
+        let unread = |e: std::io::Error| CoreError::Git {
+            context: format!(
+                "could not establish where the change since {} starts",
+                self.name
+            ),
+            stderr: e.to_string(),
+        };
+        let (Some(head), false) = (heads.first(), matches!(self.named, Named::Unborn)) else {
+            return Ok((self, None));
+        };
+        for head in heads {
+            if repository
+                .is_ancestor(self.object(), head)
+                .map_err(unread)?
+            {
+                return Ok((self, None));
+            }
+        }
+        let short = |commit: &str| commit.get(..12).unwrap_or(commit).to_string();
+        let as_they_stand = |reason: String| {
+            Warning::new(
+                WarningCode::ChangeStart,
+                format!(
+                    "{reason}, so the change is measured from {} as it stands, and what it gained \
+                     since the two parted reads as undone; fetch the history between them",
+                    self.name
+                ),
+            )
+        };
+        let (base, warning) = match repository
+            .unique_merge_base(&[self.object().to_string(), head.clone()])
+        {
+            Ok(MergeBase::Unique(base)) => (base, None),
+            Ok(MergeBase::Several(bases)) => {
+                let named: Vec<String> = bases.iter().map(|base| short(base)).collect();
+                let message = format!(
+                    "the project parted from {} at several commits ({}); the change is measured \
+                     from {}, so what the others brought reads as part of it",
+                    self.name,
+                    named.join(", "),
+                    named[0]
+                );
+                let warning = Warning::new(WarningCode::ChangeStart, message);
+                (bases.into_iter().next().expect("several"), Some(warning))
+            }
+            Ok(MergeBase::Unrelated) => return Ok((self, None)),
+            Ok(MergeBase::Cut) => {
+                let warning = as_they_stand(format!(
+                    "this shallow clone does not hold the commit the project parted from {} at",
+                    self.name
+                ));
+                return Ok((self, Some(warning)));
+            }
+            Err(cut) => {
+                let warning = as_they_stand(cut.to_string());
+                return Ok((self, Some(warning)));
+            }
+        };
+        let start = Self {
+            name: format!("{} at {}", self.name, short(&base)),
+            ..Self::resolve(repository, &base)?
+        };
+        Ok((start, warning))
+    }
+
+    /// The ref as messages name it.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The tree the ref records, for a comparison that cannot proceed without
+    /// the project on both sides (`nodex diff`, `nodex impact`).
+    pub fn required_tree(&self, repository: &Repository) -> Result<String> {
+        match self.recorded(repository)? {
+            Recorded::Tree(tree) => Ok(tree),
+            Recorded::Absent(detail) => Err(CoreError::Git {
+                context: format!("{:?} does not carry this project", self.name),
+                stderr: detail,
+            }
+            .into()),
         }
     }
 
@@ -1465,16 +1562,53 @@ pub fn staged_tree(repository: &Repository, checkout: &Checkout) -> Result<Strin
     Ok(tree)
 }
 
-/// The tree `git_ref` records, for a comparison that cannot proceed without
-/// the project on both sides (`nodex diff`, `nodex impact`).
-pub fn required_tree(repository: &Repository, git_ref: &str) -> Result<String> {
-    match ResolvedRef::resolve(repository, git_ref)?.recorded(repository)? {
-        Recorded::Tree(tree) => Ok(tree),
-        Recorded::Absent(detail) => Err(CoreError::Git {
-            context: format!("{git_ref:?} does not carry this project"),
-            stderr: detail,
-        }
-        .into()),
+/// The project at two refs, each graphed as what it records.
+pub struct Sides {
+    /// The later ref's own config, the one lens both are read through: the
+    /// question is asked from the newer contract, and a config each would
+    /// deadlock the change that migrates the config itself.
+    pub config: nodex_core::Config,
+    pub before: BuildOutcome,
+    pub after: BuildOutcome,
+    /// What neither graph says it is missing.
+    pub warnings: Vec<Warning>,
+}
+
+impl Sides {
+    /// Read both refs through `checkout`, which is left holding `before`.
+    ///
+    /// The later side refuses a duplicate id as a check of it would; the
+    /// earlier is read against it, so one there stands for the record the
+    /// later side holds at the same path ([`RefRead::PriorOf`]).
+    pub fn read(
+        root: &Path,
+        repository: &Repository,
+        checkout: &Checkout,
+        before: &ResolvedRef,
+        after: &ResolvedRef,
+    ) -> Result<Self> {
+        // Both are established before either is checked out.
+        let before_tree = before.required_tree(repository)?;
+        let after_root = checkout.hold(&after.required_tree(repository)?)?;
+        let config = nodex_core::Config::load_recorded(&after_root, after.name())?;
+        let after_build = checkout.graph_held(&config, RefRead::Project)?;
+        let before_build =
+            checkout.graph(&before_tree, &config, RefRead::PriorOf(&after_build.graph))?;
+        // Neither ref depends on the working tree's config, so one that does
+        // not load is no reason to fail.
+        let mut warnings: Vec<Warning> = nodex_core::Config::load(root)
+            .ok()
+            .and_then(|config| nodex_core::binary_compat_warning(&config))
+            .into_iter()
+            .collect();
+        warnings.extend(ref_omissions(before.name(), &before_build));
+        warnings.extend(ref_omissions(after.name(), &after_build));
+        Ok(Self {
+            config,
+            before: before_build,
+            after: after_build,
+            warnings,
+        })
     }
 }
 
@@ -1492,7 +1626,7 @@ pub fn required_tree(repository: &Repository, git_ref: &str) -> Result<String> {
 /// The baseline plane ([`baseline_graph`]) enumerates the same causes in its
 /// own words: there an omission means a lock did not engage, here it means a
 /// comparison lost one side.
-pub fn ref_omissions(git_ref: &str, build: &BuildOutcome) -> Vec<Warning> {
+fn ref_omissions(git_ref: &str, build: &BuildOutcome) -> Vec<Warning> {
     build
         .warnings
         .iter()

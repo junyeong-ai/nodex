@@ -786,7 +786,8 @@ mod tests {
         );
         let history = crate::history::ProjectHistory::of(&config, dir.path()).unwrap();
         let answers = |since: &str| {
-            let touched = crate::diff::compute_diff(&graph, &graph).touched(since);
+            let touched =
+                crate::diff::compute_diff(&graph, &graph).touched(since, &Default::default());
             GitDriftRule::new(1).touched_by(
                 &RuleContext {
                     today: crate::test_today(),

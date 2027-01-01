@@ -425,11 +425,6 @@ fn deleting_a_namesake_path_does_not_break_an_unresolved_id_relation() {
         &["impact", "HEAD~1", "HEAD", "--relations", "derived_from"],
         0,
     );
-    assert!(
-        result["data"]["likely_breaking"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert!(result["data"]["broken"].as_array().unwrap().is_empty());
     assert!(result["data"]["impacted"].as_array().unwrap().is_empty());
 }

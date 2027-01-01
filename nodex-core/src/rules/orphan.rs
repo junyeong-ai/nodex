@@ -279,7 +279,7 @@ mod tests {
             diff.added_edges.is_empty() && diff.removed_edges.is_empty(),
             "the canonical edge did not move: {diff:?}"
         );
-        let touched = diff.touched("HEAD");
+        let touched = diff.touched("HEAD", &Default::default());
         let run = run(&after, &config, today);
         let ctx = RuleContext {
             today,
@@ -335,7 +335,8 @@ mod tests {
             ],
             vec![],
         );
-        let touched = crate::diff::compute_diff(&before, &after).touched("HEAD");
+        let touched =
+            crate::diff::compute_diff(&before, &after).touched("HEAD", &Default::default());
         let run = run(&after, &config, today);
         let narrowed: Vec<&str> = run
             .violations

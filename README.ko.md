@@ -210,7 +210,7 @@ flowchart LR
 | `nodex report` | 읽기 쉬운 `GRAPH.md` 작성 |
 | **시점 비교** | |
 | `nodex diff <a> <b>` | 두 git 시점 사이에 바뀐 것 |
-| `nodex impact <a> <b>` | 바뀐 것과 그것에 의존하는 문서 |
+| `nodex impact <a> <b>` | `<b>`가 `<a>`에서 갈라진 뒤 바꾼 것, 그것에 의존하는 문서, 깨뜨린 참조 전부 |
 | `nodex history [<id>]` | 지운 문서 목록, 또는 한 문서의 마지막 내용. `--body`는 본문만 출력 |
 | **문서 변경** | |
 | `nodex scaffold` | 올바른 frontmatter를 갖춘 새 문서 생성 |
@@ -291,6 +291,7 @@ flowchart LR
 | `baseline_inert` | 기준선에 비교할 것이 없어 잠금이나 비교의 한쪽이 적용되지 않음 |
 | `binary_compat` | nodex 버전이 `[meta] nodex_version` 범위 밖: 읽기는 실행, 쓰기는 거부 |
 | `cache` | 캐시를 읽거나 저장하지 못함. 다음 실행이 그 작업을 다시 함 |
+| `change_start` | 브랜치가 비교 대상 ref에서 갈라진 지점을 확인하지 못했거나, 브랜치에 고유한 변경이 없음 |
 | `file_replaced` | `scaffold --force`가 이미 있는 파일을 통째로 바꿈 |
 | `file_skipped` | 편집하지 못했거나, 옮긴 링크가 다른 곳을 가리키거나 아무 곳도 가리키지 않음 |
 | `gate_suppression` | 목록이 걸러진 상태임. `has_errors`와 종료 코드는 검사한 전체를 기준으로 함 |

@@ -15,7 +15,8 @@ use crate::format::emit_read_with;
 
 use super::content_source::read_content_source;
 use super::git_checkout::{
-    BaselineDiff, BaselineResolution, Checkout, Current, Prior, ensure_repository, staged_tree,
+    BaselineDiff, BaselineResolution, Checkout, Current, Prior, ResolvedRef, ensure_repository,
+    staged_tree,
 };
 
 /// Severity filter accepted by `nodex check --severity`.
@@ -51,9 +52,9 @@ pub struct CheckArgs {
     /// verdicts and the exit code still answer for every one
     #[arg(long, value_enum)]
     pub severity: Option<CheckSeverity>,
-    /// Narrow the report to the violations the change since the given
-    /// git ref answers for, as each rule decides, and activate the diff-aware
-    /// rules
+    /// Narrow the report to the violations the change since the project left
+    /// the given git ref answers for, as each rule decides, and activate the
+    /// diff-aware rules
     #[arg(long, value_name = "REF")]
     pub since: Option<String>,
     /// Report only what the project did not carry at the `--since` ref, judged
@@ -288,8 +289,13 @@ struct CheckTarget {
 
 /// A change a report answers for.
 enum Change {
-    /// What the project gained since the commit named.
-    Range(nodex_core::diff::GraphDiff, String),
+    /// What the project gained since the commit `since` names, and the files
+    /// it lost.
+    Range {
+        changes: nodex_core::diff::GraphDiff,
+        since: String,
+        gone: BTreeSet<String>,
+    },
     Proposal(nodex_core::diff::GraphDiff),
 }
 
@@ -297,14 +303,17 @@ impl CheckTarget {
     fn since(&self) -> Since<'_> {
         let baseline = self.baseline.as_ref();
         match &self.change {
-            Some(Change::Range(changes, since)) if self.baseline_violations.is_none() => {
-                Since::Narrowed {
-                    baseline,
-                    changes,
-                    since,
-                }
-            }
-            Some(Change::Range(changes, _) | Change::Proposal(changes)) => {
+            Some(Change::Range {
+                changes,
+                since,
+                gone,
+            }) if self.baseline_violations.is_none() => Since::Narrowed {
+                baseline,
+                changes,
+                since,
+                gone,
+            },
+            Some(Change::Range { changes, .. } | Change::Proposal(changes)) => {
                 Since::Introduced { baseline, changes }
             }
             None => baseline.map_or(Since::None, Since::Baseline),
@@ -701,21 +710,28 @@ fn resolve_diff(
     let named = match args.since.as_deref() {
         Some(git_ref) => {
             let repository = ensure_repository(root, "nodex check --since")?;
-            let since = super::git_checkout::ResolvedRef::resolve(&repository, git_ref)?;
-            Some((repository, since))
+            let since = ResolvedRef::resolve(&repository, git_ref)?;
+            // What the steps and git's own counts read is every commit the
+            // ref does not reach, which its own commit names.
+            let source = since.object().to_string();
+            let heads = repository
+                .heads()
+                .context("the commits the project is at could not be read")?;
+            let (start, warning) = since.start_of_change(&repository, &heads)?;
+            Some((repository, start, source, warning))
         }
         None => None,
     };
     let (mut prior, changes, since) = match &named {
-        Some((repository, since)) => {
+        Some((repository, start, source, _)) => {
             let report_steps = if config.rules.immutable_baseline.is_some() {
                 super::git_checkout::Steps::None
             } else {
-                super::git_checkout::Steps::Range(since.object())
+                super::git_checkout::Steps::Range(source)
             };
             let mut prior = super::git_checkout::diff_against_ref(
                 repository,
-                since,
+                start,
                 config,
                 current,
                 report_steps,
@@ -725,16 +741,16 @@ fn resolve_diff(
                     root,
                     config,
                     current,
-                    super::git_checkout::Steps::Range(since.object()),
+                    super::git_checkout::Steps::Range(source),
                 )?;
                 prior.steps = configured.steps;
                 let changes = std::mem::replace(&mut prior.baseline, configured.baseline);
                 prior.unread.extend(configured.unread);
-                Some((changes, since.object().to_string()))
+                Some((changes, source.clone()))
             } else {
                 None
             };
-            (prior, changes, Some(since.object().to_string()))
+            (prior, changes, Some(source.clone()))
         }
         None => (
             super::git_checkout::baseline_diff(
@@ -750,7 +766,7 @@ fn resolve_diff(
     let change = match changes {
         Some((BaselineResolution::Resolved(baseline), source)) => {
             prior.unread.extend(baseline.warnings);
-            Some(Change::Range(baseline.comparison.diff().clone(), source))
+            Some((baseline.comparison.diff().clone(), source))
         }
         Some((BaselineResolution::Inert { warning }, _)) => {
             prior.unread.push(warning);
@@ -761,7 +777,7 @@ fn resolve_diff(
         Some((BaselineResolution::NotApplicable, _)) => None,
         None => match (&prior.baseline, since) {
             (BaselineResolution::Resolved(baseline), Some(source)) => {
-                Some(Change::Range(baseline.comparison.diff().clone(), source))
+                Some((baseline.comparison.diff().clone(), source))
             }
             (BaselineResolution::Inert { .. }, Some(_)) => {
                 prior.unread.push(nodex_core::Warning::new(nodex_core::WarningCode::GateSuppression,
@@ -770,6 +786,19 @@ fn resolve_diff(
             }
             _ => None,
         },
+    };
+    let change = match (change, &named) {
+        (Some((changes, since)), Some((repository, start, ..))) => Some(Change::Range {
+            changes,
+            since,
+            gone: repository
+                .removed_since(start.object(), &[])
+                .context("the files the change removed could not be listed")?
+                .iter()
+                .map(|path| nodex_core::path_guard::forward_string(path))
+                .collect(),
+        }),
+        _ => None,
     };
     let Prior {
         baseline,
@@ -792,16 +821,19 @@ fn resolve_diff(
         BaselineResolution::NotApplicable => None,
     };
     let carried = match &named {
-        Some((repository, since)) if args.introduced => Some(super::git_checkout::violations_at(
-            repository,
-            since,
-            config,
-            baseline.is_some(),
-            root,
-            current.graph,
-            today,
-        )?),
+        Some((repository, start, ..)) if args.introduced => {
+            Some(super::git_checkout::violations_at(
+                repository,
+                start,
+                config,
+                baseline.is_some(),
+                root,
+                current.graph,
+                today,
+            )?)
+        }
         _ => None,
     };
+    unread.extend(named.and_then(|(.., warning)| warning));
     Ok((baseline, steps, change, carried, unread))
 }

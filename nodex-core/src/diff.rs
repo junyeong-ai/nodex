@@ -179,8 +179,8 @@ impl GraphDiff {
 
     /// The membership view of this diff, computed once for a pass that
     /// asks it per finding. `since` is the ref the diff was taken
-    /// against.
-    pub fn touched(&self, since: &str) -> Touched {
+    /// against, and `gone` the files it held that the project does not.
+    pub fn touched(&self, since: &str, gone: &BTreeSet<String>) -> Touched {
         Touched {
             documents: self
                 .changed_ids()
@@ -189,6 +189,7 @@ impl GraphDiff {
                 .chain(self.referrers.iter().cloned())
                 .collect(),
             relinked: self.relinked.clone(),
+            gone: gone.clone(),
             since: since.to_string(),
         }
     }
@@ -208,6 +209,7 @@ impl GraphDiff {
 pub struct Touched {
     documents: BTreeSet<String>,
     relinked: BTreeSet<String>,
+    gone: BTreeSet<String>,
     since: String,
 }
 
@@ -229,6 +231,16 @@ impl Touched {
     /// points at it.
     pub fn relinked(&self, id: &str) -> bool {
         self.relinked.contains(id)
+    }
+
+    /// A file at `path`, or below it, was removed. The graph has a record of
+    /// neither a path a document `covers` nor a file outside the scope one
+    /// links to, so no other question reaches them.
+    pub fn removed(&self, path: &str) -> bool {
+        self.gone
+            .range(path.to_string()..)
+            .take_while(|gone| gone.starts_with(path))
+            .any(|gone| matches!(gone.as_bytes().get(path.len()), None | Some(b'/')))
     }
 }
 

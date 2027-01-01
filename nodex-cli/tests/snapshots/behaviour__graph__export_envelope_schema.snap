@@ -24,6 +24,7 @@ exit: 0
                       "baseline_inert",
                       "binary_compat",
                       "cache",
+                      "change_start",
                       "file_replaced",
                       "file_skipped",
                       "gate_suppression",
@@ -2801,17 +2802,32 @@ exit: 0
       },
       "impact": {
         "$defs": {
+          "BodyImmutableMode": {
+            "description": "How a terminal document's body is locked.",
+            "oneOf": [
+              {
+                "const": "frozen",
+                "description": "Any body change is a violation — the document is fixed once\nit reaches terminal status. The natural mode for ADRs,\ncontracts, signed-off specs.",
+                "type": "string"
+              },
+              {
+                "const": "append_only",
+                "description": "The pre-terminal body must remain an exact prefix of the new\nbody — appends are allowed, edits or deletions are not. Suits\nlog-shaped documents (changelogs, post-mortems, decision\njournals) where new entries land at the bottom.",
+                "type": "string"
+              }
+            ]
+          },
           "ChangeKind": {
-            "description": "How a node changed between the two snapshots, as far as impact goes.",
+            "description": "How a document changed between the two snapshots, as far as impact goes.",
             "oneOf": [
               {
                 "const": "removed",
-                "description": "Present in `before`, gone in `after` — its dependents now dangle.",
+                "description": "Present before, gone after.",
                 "type": "string"
               },
               {
                 "const": "moved",
-                "description": "Present in both under a different path — a move that kept the\nrecord's id. A path is how every relative reference to a document\nresolves, so a move reaches the dependents an edit does, and a\npath-bound reference the move did not carry along now dangles.",
+                "description": "Present in both under a different path, with its id kept. A relative\nreference resolves by path, so a move reaches the dependents an edit\ndoes.",
                 "type": "string"
               },
               {
@@ -2863,6 +2879,26 @@ exit: 0
             ],
             "type": "object"
           },
+          "DriftHotspot": {
+            "description": "The document that contributed the most commits to a `git_drift`\ntotal — the single edge an operator should review first.",
+            "properties": {
+              "commits": {
+                "description": "Commits to that document since the source was reviewed.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "id": {
+                "description": "Referenced document id (or raw path for an unresolved covered path).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "commits"
+            ],
+            "type": "object"
+          },
           "EdgeRef": {
             "description": "A flat view of an [`Edge`] suitable for diff output. We re-emit the\ntarget shape verbatim so downstream readers see exactly the same\n`{ type, id }` / `{ type, raw, cause }` shape as in `graph.json`.",
             "properties": {
@@ -2904,6 +2940,16 @@ exit: 0
               "field"
             ],
             "type": "object"
+          },
+          "FieldType": {
+            "description": "Accepted frontmatter field types. Covers the scalars that actually\nappear in document frontmatter. Add a variant when a real need arises —\nthe `match` statement in the validator will force every consumer to\nacknowledge the new type.",
+            "enum": [
+              "string",
+              "integer",
+              "bool",
+              "date"
+            ],
+            "type": "string"
           },
           "GraphDiff": {
             "description": "A structural delta between graph A (the \"before\" snapshot) and\ngraph B (the \"after\" snapshot).",
@@ -2963,14 +3009,34 @@ exit: 0
             ],
             "type": "object"
           },
+          "ImmutableTrigger": {
+            "description": "When an immutability lock engages for a document. Read by both lock\nfamilies ([`BodyImmutableRuleConfig`], [`FrontmatterImmutableRuleConfig`]),\nwhich arm on it through the one seam [`Config::lock_arms`].\n\nWhatever the trigger, arming is read in the before-snapshot frame, so\nthe single write that first drives a document into the lock may set\nwhat the block locks in that same edit.\n\nWhere a `statuses.flow` governs a kind a block locks, `Config::load`\nproves two things about the arming against the declared transitions: no\ntransition may carry a document out of the arming, since a lock a status\nedit disarms is no lock; and where the block locks `status` itself, no\ntransition may move a document while it is armed, since a lock that\nrefuses a move the flow declares legal leaves the operator no way to\nsatisfy both. `terminal` holds both by construction — a terminal status\ndeclares no transition — and `creation` holds the first because it arms\neverywhere. For a kind no flow governs there is nothing to prove against:\na status edit can disarm the lock, and the project has declared no\nlifecycle that would say otherwise.",
+            "oneOf": [
+              {
+                "const": "terminal",
+                "description": "The lock engages once the document's *before-snapshot* status is\nterminal — `statuses.terminal`, the same word the\nlifecycle seam reads.",
+                "type": "string"
+              },
+              {
+                "const": "creation",
+                "description": "The lock engages as soon as a prior committed snapshot exists,\nregardless of status. The creating commit is structurally\nexempt: the diff layer carries its per-node channels over the ids\n*both* snapshots hold, so a document's first appearance can never\nfire the lock.",
+                "type": "string"
+              },
+              {
+                "const": "status",
+                "description": "The lock engages once the before-snapshot status is one the block\nnames in its own `statuses` — the acceptance boundary, for a record\nthat is editable while it is a draft and fixed once the project has\nadopted it.\n\nDistinct from [`Self::Terminal`] in where the set comes from, which\nis what makes it worth spelling separately: `terminal` names a\nsymbol that moves with the project's taxonomy, in step with\nthe lifecycle seam, while this set is the block's own and moves only when the block does. A\nblock arming at `active` cannot say so as `terminal` without\ndeclaring `active` terminal to all of them.",
+                "type": "string"
+              }
+            ]
+          },
           "ImpactEntry": {
-            "description": "One changed node paired with the documents that depend on it.",
+            "description": "One changed document paired with the documents that depend on it.",
             "properties": {
               "change": {
                 "$ref": "#/$defs/ChangeKind"
               },
               "dependents": {
-                "description": "For a **modified** node: its dependents in the *after* graph,\nwithin the requested hops. For a **removed** node: the documents in the *after* graph\nthat still reference its id and now dangle (each a direct,\nsingle-hop referrer) — references repointed elsewhere by the same\nchange are correctly absent. For a **moved** node: both — its\ndependents where it now is, then the direct referrers\nstill pointing at where it was; a document in both is listed once,\nunder the edge that still binds it.",
+                "description": "The documents naming it after the change, within the requested hops,\nthen those whose text named it before, still does and no longer\nreaches it. A document in both is listed once, under the reference\nthat still holds; `broken` lists every one that does not.",
                 "items": {
                   "$ref": "#/$defs/DependentEntry"
                 },
@@ -3034,6 +3100,117 @@ exit: 0
             ],
             "type": "object"
           },
+          "Reference": {
+            "description": "Authored reference evidence, retained even when its target resolves.",
+            "properties": {
+              "location": {
+                "$ref": "#/$defs/ReferenceLocation"
+              },
+              "source": {
+                "type": "string"
+              },
+              "syntax": {
+                "$ref": "#/$defs/ReferenceSyntax"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "syntax",
+              "target",
+              "location"
+            ],
+            "type": "object"
+          },
+          "ReferenceLocation": {
+            "description": "The parser-owned source of an authored reference. Body lines are one-based\nfile lines, and `end_line` includes the definition or code span supplying\nits meaning.",
+            "oneOf": [
+              {
+                "properties": {
+                  "end_line": {
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "start_line": {
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "body",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "start_line",
+                  "end_line"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "frontmatter",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "ReferenceProtection": {
+            "description": "Protection of an authored reference in the evaluated snapshots. Unprotected\nmeans no evaluated immutability lock holds it, not that an edit will pass.",
+            "enum": [
+              "protected",
+              "unprotected",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "ReferenceSource": {
+            "description": "An authored reference and the rules constraining its source.",
+            "properties": {
+              "protection": {
+                "$ref": "#/$defs/ReferenceProtection"
+              },
+              "reference": {
+                "$ref": "#/$defs/Reference"
+              },
+              "rules": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "reference",
+              "protection",
+              "rules"
+            ],
+            "type": "object"
+          },
+          "ReferenceSyntax": {
+            "description": "The grammar that authored a reference. Markdown destinations use the\nreferring document as their base; graph citations use document lookup.",
+            "enum": [
+              "markdown",
+              "wikilink",
+              "pattern",
+              "frontmatter"
+            ],
+            "type": "string"
+          },
           "ResolvedTarget": {
             "description": "Resolved document identity or unresolved lookup evidence. Deduplication\nretains unresolved grammar and raw target, independently of diagnostic cause.",
             "oneOf": [
@@ -3077,6 +3254,14 @@ exit: 0
               }
             ]
           },
+          "Severity": {
+            "description": "Severity of a rule violation.",
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "type": "string"
+          },
           "StatusTransition": {
             "properties": {
               "from": {
@@ -3095,6 +3280,41 @@ exit: 0
               "to"
             ],
             "type": "object"
+          },
+          "TargetRecord": {
+            "description": "What the project's history holds of a reference nothing binds now, with the\ndocument it would have bound.",
+            "oneOf": [
+              {
+                "description": "History records it bound to the document `id` — at a path several\ndocuments held, the one recorded there last — which `nodex history`\nlists.",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "recorded",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "id"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "No recorded revision would have.",
+                "properties": {
+                  "type": {
+                    "const": "unrecorded",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              }
+            ]
           },
           "UnresolvedCause": {
             "description": "Why a reference target could not be resolved. Stable JSON surface so\nexternal tooling can branch on the cause without string-matching\n`reason` strings — and the typed vocabulary\n`[[detection.unresolved_policy]]` rows declare their `cause` in.\n\nThe resolver records a cause on every [`ResolvedTarget::Unresolved`]\nat the refusal site; the unresolved-edge classifier\n(`query::issues`) refines the path-shaped [`Self::Missing`] into\n[`Self::TargetUnparsed`] / [`Self::ExcludedFromScope`] through its\n`Graph::parse_failures` and disk probes. [`Display`] renders each\ncause's one human prose line — the single source every `reason`\nstring derives from.\n\n[`Display`]: std::fmt::Display",
@@ -3130,33 +3350,920 @@ exit: 0
                 "type": "string"
               }
             ]
+          },
+          "ValueKind": {
+            "description": "The runtime shape of a JSON value, for type-mismatch reporting. A\nconsumer reads this to know what the document actually held versus\nthe declared [`FieldType`].",
+            "enum": [
+              "null",
+              "bool",
+              "integer",
+              "float",
+              "string",
+              "array",
+              "object"
+            ],
+            "type": "string"
+          },
+          "Violation": {
+            "description": "A single rule violation. Every field is built only from deterministic\ngraph and config data, so two passes over one project produce the same\nfindings — which is what lets the proposal gates diff them\n([`introduced_violations`], pairing on a `finding_identity` rather than\non the whole struct: a document that moved is the same document).\n\n`message` is a rendered projection of `details`\n([`ViolationDetails::render_message`]); `details` is the typed,\nmachine-actionable cause an agent branches on. They are kept in lock\nstep by the single constructor [`Violation::new`].",
+            "properties": {
+              "details": {
+                "$ref": "#/$defs/ViolationDetails"
+              },
+              "message": {
+                "type": "string"
+              },
+              "node_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "path": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rule_id": {
+                "type": "string"
+              },
+              "severity": {
+                "$ref": "#/$defs/Severity"
+              }
+            },
+            "required": [
+              "rule_id",
+              "severity",
+              "message",
+              "details"
+            ],
+            "type": "object"
+          },
+          "ViolationDetails": {
+            "description": "The structured cause of a [`crate::rules::Violation`]. Internally tagged on\n`type`; each variant carries exactly the data its human `message`\nrenders from, so [`render_message`](Self::render_message) is a total\nfunction over the typed payload and never loses information.",
+            "oneOf": [
+              {
+                "description": "An in-scope document failed to parse and has no node. `path` is what\nthe finding is about — a document that failed to parse has no id to\nbe known by, so the path is the whole of its identity — and\n`content_digest` is the byte state it failed in, so the write-gate\nbefore/after delta cancels only a proposal that leaves the same\ndocument broken the same way. The digest is empty — never a hash of\nnothing — when the file could not be read at all, because there were\nno bytes to hash. `reason` is the operator's full error chain, which\n`render_message` shows with a short prefix of the digest.",
+                "properties": {
+                  "content_digest": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "The operator's full error chain. Evidence: it renders the path\nand the operating system's own wording for a read that failed.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "parse_failure",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "path",
+                  "reason",
+                  "content_digest"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A built-in frontmatter field failed its type and reads as absent.",
+                "properties": {
+                  "expected": {
+                    "type": "string"
+                  },
+                  "field": {
+                    "type": "string"
+                  },
+                  "found": {
+                    "description": "Evidence: the field is the subject, and one unusable value\nreplaced by another unusable one leaves the same field unusable.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "field_parse",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field",
+                  "expected",
+                  "found"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A required frontmatter field is missing.",
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "required_field",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A frontmatter field the document's kind forbids is present.",
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "Evidence: a document moved between two kinds that both forbid\nthe field still carries one it must not.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "forbidden_field",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field",
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "An inferrable built-in (`id` / `title` / `kind` / `status`) was\nleft to inference where `schema.require_explicit` demands it be\nauthored.",
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "explicit_field",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A typed `attrs` field does not parse as its declared [`FieldType`].\n`invalid_date` carries the offending string when the value *is* a\nstring but not a valid `YYYY-MM-DD` date.",
+                "properties": {
+                  "expected": {
+                    "$ref": "#/$defs/FieldType"
+                  },
+                  "field": {
+                    "type": "string"
+                  },
+                  "found": {
+                    "$ref": "#/$defs/ValueKind",
+                    "description": "Evidence, with `invalid_date`: what the value happens to be,\nwhere the finding is that it is not what the field declares.\nWhether there is an `invalid_date` at all is derived from that\nsame value — a non-date string has one and an integer does not —\nso the option is inside the evidence rather than around it, or\nexchanging one failing value for a differently failing one would\nread as a finding introduced."
+                  },
+                  "invalid_date": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "const": "field_type",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field",
+                  "expected",
+                  "found"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "An enum-constrained field holds a value outside its allowed set.",
+                "properties": {
+                  "allowed": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "field": {
+                    "type": "string"
+                  },
+                  "found": {
+                    "description": "Evidence: one value outside the set exchanged for another value\noutside it is the same field still holding one.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "field_enum",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field",
+                  "found",
+                  "allowed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Strict mode: a frontmatter key is neither built-in nor declared.",
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "unknown_field",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A `when X require Y` predicate held but `Y` is absent.",
+                "properties": {
+                  "require": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "cross_field",
+                    "type": "string"
+                  },
+                  "when": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "when",
+                  "require"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "No other document references this one, and none of the four\nexemptions covers it — it is live, its kind is not in\n`detection.orphan_ok_kinds`, it does not carry `orphan_ok`, and it\nis past `detection.orphan_grace_days`. The finding is about the\ndocument `node_id` names.",
+                "properties": {
+                  "supersedes": {
+                    "description": "The documents it supersedes, none of which names it in\n`superseded_by`: a supersession authored at one end. Evidence:\nit is one way out of the finding, not what the finding is.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "orphan",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A file outside the graph names a document by an id or a path the\nproject no longer answers to.",
+                "properties": {
+                  "cites": {
+                    "description": "The name as the file writes it.",
+                    "type": "string"
+                  },
+                  "document": {
+                    "description": "The id of the document it named.",
+                    "type": "string"
+                  },
+                  "line": {
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "moved_to": {
+                    "description": "Where that document stands now, if it moved.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "const": "removed_citation",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "line",
+                  "cites",
+                  "document"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "An active document has not been reviewed within the stale threshold.",
+                "properties": {
+                  "days": {
+                    "description": "How far past the threshold, which grows every day the document\nsits unreviewed. Evidence: the finding is that it is stale.",
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "threshold_days": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "stale_review",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "days",
+                  "threshold_days"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Referenced documents accrued more commits since review than the\ndrift threshold allows.",
+                "properties": {
+                  "hottest": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/DriftHotspot"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reviewed": {
+                    "type": "string"
+                  },
+                  "threshold": {
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "total_commits": {
+                    "description": "Evidence: the count grows with every commit to a referenced\ndocument, and which document contributed most can change hands,\nwhile the drift being reported is the one document's.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "git_drift",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "total_commits",
+                  "threshold",
+                  "reviewed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Every drift edge a document offered was unmeasurable, so the drift\ngate is off for it. Reported rather than counted because the coverage\ncensus can only say how many documents are in this state, and a\ndocument nobody can name is a document nobody can fix: the targets\nare what to correct, and they are here.",
+                "properties": {
+                  "reviewed": {
+                    "type": "string"
+                  },
+                  "targets": {
+                    "description": "The `covers` / relation targets git could not measure, sorted.\nNot evidence — a different set of targets is a different finding,\nand this set is what a fix changes.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "git_drift_unmeasurable",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "targets",
+                  "reviewed"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "The clone's history cannot be counted, so no document offering a path\nto count is judged. About the clone, not a document: the cause and how\nmany documents it leaves unjudged are evidence of its state, and the\nremedy is the same whatever they are.",
+                "properties": {
+                  "documents": {
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "git_drift_history_incomplete",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "reason",
+                  "documents"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A filename does not match its configured pattern.",
+                "properties": {
+                  "filename": {
+                    "description": "Evidence: the document is the subject and carries the node id;\nrenaming one unmatched name to another unmatched name is the\nsame document still not matching.",
+                    "type": "string"
+                  },
+                  "pattern": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "filename_pattern",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "filename",
+                  "pattern"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A gap in the numbering of one sequential `[[rules.naming]]` block,\nthe sequence its `glob` and `pattern` select: they are what makes the\ngap this one, since two blocks can open a gap between the same\nnumbers. The number width matches `scaffold`'s `u64` sequence so write\nand check agree.",
+                "properties": {
+                  "current": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "glob": {
+                    "type": "string"
+                  },
+                  "pattern": {
+                    "type": "string"
+                  },
+                  "previous": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "sequential_numbering",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "glob",
+                  "pattern",
+                  "previous",
+                  "current"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Two files in a directory share the same number.",
+                "properties": {
+                  "members": {
+                    "description": "The documents sharing the number, by node id and sorted — what\nmakes this conflict *this* conflict, since a document keeps its id\nwherever it sits.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "number": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "paths": {
+                    "description": "Where they sit, for the operator to go and look. Evidence, not\nidentity: a member that moved is the same member.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "unique_numbering",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "number",
+                  "members",
+                  "paths"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A finding an external rule's program reported. `data` is what the\nprogram says the finding is, the whole of its identity beside the\nrule and the document; `message` and `line` only describe it, so a\nfinding whose wording or position moved is the same finding.",
+                "properties": {
+                  "data": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "line": {
+                    "description": "One-based file line in the document the finding names.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "external",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "message"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A locked frontmatter field changed while the block's lock was armed.",
+                "properties": {
+                  "before_status": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "commit": {
+                    "description": "The commit that violated the lock; absent for an uncommitted change.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "current_status": {
+                    "description": "Evidence: creation locks do not depend on the current status.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "field": {
+                    "type": "string"
+                  },
+                  "trigger": {
+                    "$ref": "#/$defs/ImmutableTrigger"
+                  },
+                  "type": {
+                    "const": "frontmatter_field_immutable",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "field",
+                  "trigger"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "`status` itself changed while the block's lock was armed.",
+                "properties": {
+                  "commit": {
+                    "description": "The commit that violated the lock; absent for an uncommitted change.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "trigger": {
+                    "$ref": "#/$defs/ImmutableTrigger"
+                  },
+                  "type": {
+                    "const": "status_immutable",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "trigger",
+                  "from",
+                  "to"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A status moved somewhere `statuses.flow` does not declare.\n`declared` is where the document could have gone from `from`, so a\nconsumer can repair the value without reading the config.",
+                "properties": {
+                  "commit": {
+                    "description": "The commit whose step made the move; absent for the uncommitted\nchange.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "declared": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "status_transition",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "from",
+                  "to",
+                  "declared"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A record entered `statuses.flow` at a status other than the one the\nflow starts at, so nothing established that it passed the entry it\nnow sits past.",
+                "properties": {
+                  "commit": {
+                    "description": "The commit whose step the record entered in; absent for the\nuncommitted change.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "from_kind": {
+                    "description": "The kind the record held where the flow did not govern it, when\nthat is how it entered — a document whose kind follows its path,\nmoved into a governed kind's territory. Absent where it arrived\nwith no prior record at all, whose remedies are different ones.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "initial": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "status_entry",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "status",
+                  "initial"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A locked body changed. `trigger`/`mode` are the policy that locked\nit; the optional fields carry what the policy's message reports.",
+                "properties": {
+                  "after_lines": {
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "before_lines": {
+                    "description": "Evidence: how much of the locked body moved, where the finding\nis that it moved at all.",
+                    "format": "uint",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "before_status": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "commit": {
+                    "description": "The commit that violated the lock; absent for an uncommitted change.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "current_status": {
+                    "description": "Evidence: creation locks do not depend on the current status.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/BodyImmutableMode"
+                  },
+                  "trigger": {
+                    "$ref": "#/$defs/ImmutableTrigger"
+                  },
+                  "type": {
+                    "const": "body_immutable",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "trigger",
+                  "mode"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "One document caught in a region of a declared-acyclic relation whose\ndocuments all reach each other. `member` is what the finding is\nabout: a document is in a cycle or it is not, and that does not\nchange when the region around it grows, shrinks, or splits — which is\nwhat lets a repair that frees somebody else pair against itself\ninstead of minting a smaller region the project never had.",
+                "properties": {
+                  "member": {
+                    "type": "string"
+                  },
+                  "region": {
+                    "description": "The region's smallest member — the same value on every finding\nfrom one region, and different on findings from another, so\ngrouping by it recovers which documents are tangled together.\nEvidence: it moves when the region does, which is exactly when\nthe finding must not.",
+                    "type": "string"
+                  },
+                  "relation": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "cycle",
+                    "type": "string"
+                  },
+                  "via": {
+                    "description": "One outgoing edge of `member` that stays inside the region: an\nedge on a cycle, and a concrete thing to cut. Evidence, and only\nthat — each member picks its own smallest in-region successor\nindependently, so these do not compose into a route and chasing\nthem can wander into a sub-ring that excludes where it started.\nThe region is `region`; a ring through one particular member is\nnot carried, because it is not constant-sized and one finding per\nmember holding one is quadratic.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "relation",
+                  "member",
+                  "region",
+                  "via"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A reference does not resolve. Reuses the build resolver's typed\n[`UnresolvedCause`] so the gate and the report share one cause\nvocabulary.",
+                "properties": {
+                  "cause": {
+                    "$ref": "#/$defs/UnresolvedCause"
+                  },
+                  "history": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TargetRecord"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "What history holds of the target, where a policy row reads it.\nEvidence: it describes the target, not the reference."
+                  },
+                  "location": {
+                    "description": "Evidence: `L<n>` in the body, or the frontmatter field it was\nread from — a line number moves when text above it does.",
+                    "type": "string"
+                  },
+                  "raw_target": {
+                    "type": "string"
+                  },
+                  "relation": {
+                    "type": "string"
+                  },
+                  "source_protection": {
+                    "$ref": "#/$defs/ReferenceProtection"
+                  },
+                  "sources": {
+                    "description": "Location and lock evidence do not change the unresolved relation.",
+                    "items": {
+                      "$ref": "#/$defs/ReferenceSource"
+                    },
+                    "type": "array"
+                  },
+                  "type": {
+                    "const": "unresolved_reference",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "relation",
+                  "raw_target",
+                  "location",
+                  "cause",
+                  "sources",
+                  "source_protection"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "A live document cites `target`, a retired document whose lineage\ncontinues in a live one.",
+                "properties": {
+                  "current": {
+                    "description": "Where the lineage continues — on each path forward, the first\nsuccessor not retired — sorted. Evidence: a lineage moving past\nthem moves where the citation belongs, not whether it is stale.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "location": {
+                    "description": "Evidence: `L<n>` in the body, or the frontmatter field it was\nread from — a line number moves when text above it does.",
+                    "type": "string"
+                  },
+                  "relation": {
+                    "type": "string"
+                  },
+                  "sources": {
+                    "description": "Authored source evidence does not change the cited relation.",
+                    "items": {
+                      "$ref": "#/$defs/ReferenceSource"
+                    },
+                    "type": "array"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "superseded_reference",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "relation",
+                  "target",
+                  "location",
+                  "current",
+                  "sources"
+                ],
+                "type": "object"
+              }
+            ]
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "The result of [`compute_impact`].",
+        "description": "What a change did, whom it reaches and what it broke.",
         "properties": {
+          "after": {
+            "description": "The commit that made it.",
+            "type": "string"
+          },
+          "before": {
+            "description": "The commit the change starts at: where the two refs parted, which is\nthe earlier ref's own commit where the later one holds it.",
+            "type": "string"
+          },
+          "broken": {
+            "description": "Every reference that is broken after the change and was not before, as\n`check` reports it: a document's link or relation, a `covers` path and\na citation in a file `[citations]` reads. A reference an `info` policy\nrow claims is not one.",
+            "items": {
+              "$ref": "#/$defs/Violation"
+            },
+            "type": "array"
+          },
           "diff": {
             "$ref": "#/$defs/GraphDiff"
           },
           "impacted": {
-            "description": "Per changed node with at least one affected dependent. Added nodes,\nand changes that affect nobody, are omitted — the report is the\n*impact*; the full delta is in `diff`.",
+            "description": "Per changed document with at least one dependent. An added one had\nnone before; a change that reaches nobody is in `diff` alone.",
             "items": {
               "$ref": "#/$defs/ImpactEntry"
-            },
-            "type": "array"
-          },
-          "likely_breaking": {
-            "description": "Removed nodes the *after* graph still references, and moved nodes\nstill referenced at their old path — a reference that now dangles\neither way. The sharpest \"this will break\" signal: a removal or move\nwhose every referrer was repointed does not appear here.",
-            "items": {
-              "type": "string"
             },
             "type": "array"
           }
         },
         "required": [
+          "before",
+          "after",
           "diff",
           "impacted",
-          "likely_breaking"
+          "broken"
         ],
         "title": "ImpactReport",
         "type": "object"

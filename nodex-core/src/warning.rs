@@ -155,6 +155,11 @@ pub enum WarningCode {
     /// A write replaced the whole of a file already at its path, or under
     /// `--dry-run` would: `scaffold --force`.
     FileReplaced,
+    /// The change asked about does not start where the ref naming it says:
+    /// git could not establish where the two lines parted, so the ref as it
+    /// stands took its place, or named several such commits, or the later ref
+    /// holds nothing the earlier one does not.
+    ChangeStart,
 }
 
 impl WarningCode {
@@ -178,6 +183,7 @@ impl WarningCode {
         Self::ThresholdUndeclared,
         Self::HistoryRebound,
         Self::FileReplaced,
+        Self::ChangeStart,
     ];
 }
 
@@ -254,7 +260,8 @@ mod tests {
                 | WarningCode::HistoryUnread
                 | WarningCode::ThresholdUndeclared
                 | WarningCode::HistoryRebound
-                | WarningCode::FileReplaced => {}
+                | WarningCode::FileReplaced
+                | WarningCode::ChangeStart => {}
             }
         }
         for (i, a) in WarningCode::ALL.iter().enumerate() {
@@ -262,7 +269,7 @@ mod tests {
                 assert_ne!(a, b, "WarningCode::ALL has a duplicate entry");
             }
         }
-        assert_eq!(WarningCode::ALL.len(), 14);
+        assert_eq!(WarningCode::ALL.len(), 15);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 use serde_json::{Map, Value, json};
 
 use crate::config::UnresolvedPolicyRuleConfig;
+use crate::diff::Touched;
 use crate::query::issues::{UnresolvedEdge, find_unresolved_edges};
 
 use super::{
@@ -32,10 +33,13 @@ pub struct UnresolvedReferenceRule {
 }
 
 impl UnresolvedReferenceRule {
+    /// What each of their ids is, or opens with.
+    pub(crate) const FAMILY: &'static str = "unresolved_reference";
+
     pub fn fallback(classified: SharedClassification) -> Self {
         Self {
             row: None,
-            qualified_id: "unresolved_reference".into(),
+            qualified_id: Self::FAMILY.into(),
             classified,
         }
     }
@@ -44,7 +48,7 @@ impl UnresolvedReferenceRule {
     /// is cached so [`Rule::id`] can return `&str` without allocating
     /// every call; `classified` is the registry-wide shared cell.
     pub fn new(row: UnresolvedPolicyRuleConfig, classified: SharedClassification) -> Self {
-        let qualified_id = format!("unresolved_reference/{}", row.name);
+        let qualified_id = format!("{}/{}", Self::FAMILY, row.name);
         Self {
             row: Some(row),
             qualified_id,
@@ -101,6 +105,30 @@ impl Rule for UnresolvedReferenceRule {
 
     fn subject_unit(&self) -> SubjectUnit {
         SubjectUnit::Edges
+    }
+
+    /// A reference breaks by an edit to the document writing it, or by what it
+    /// named going away, which for a file outside the graph is no record of
+    /// the diff's.
+    fn touched_by(&self, _: &RuleContext<'_>, since: &Touched, violation: &Violation) -> bool {
+        let Some(id) = violation.node_id.as_deref() else {
+            return true;
+        };
+        let ViolationDetails::UnresolvedReference {
+            relation,
+            raw_target,
+            ..
+        } = &violation.details
+        else {
+            return since.document(id);
+        };
+        since.document(id)
+            || self.classified.get().into_iter().flatten().any(|edge| {
+                edge.source == id
+                    && edge.relation == *relation
+                    && edge.raw_target == *raw_target
+                    && edge.sought.iter().any(|path| since.removed(path))
+            })
     }
 
     fn check(&self, ctx: &RuleContext<'_>) -> RuleRun {

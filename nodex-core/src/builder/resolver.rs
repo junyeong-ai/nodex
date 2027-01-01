@@ -542,27 +542,6 @@ pub(crate) fn first_candidate_on_disk(
         .map(PathBuf::from)
 }
 
-/// Whether a reference `raw`, written from `source_dir`, resolves to
-/// `target_path` (project-root-relative, forward-slashed) under the same
-/// candidate ladder the resolver uses. Shared with `impact`'s dangling-
-/// reference detection so it agrees with the build on what a link points to.
-pub(crate) fn reference_resolves_to(
-    syntax: crate::model::edge::ReferenceSyntax,
-    raw: &str,
-    source_dir: &Path,
-    target_path: &str,
-    extensions: &[String],
-    document_ref: bool,
-) -> bool {
-    StatedPath::read(syntax, raw).is_some_and(|path| {
-        path.bases(source_dir)
-            .into_iter()
-            .filter_map(|(_, base)| base)
-            .flat_map(|base| reference_path_candidates(&base, extensions, document_ref))
-            .any(|candidate| candidate == target_path)
-    })
-}
-
 /// The project a rewrite reads references against: as it stands, and as
 /// the mutation it is part of would leave it.
 ///

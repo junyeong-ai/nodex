@@ -203,3 +203,165 @@ fn diff_reports_added_node_between_two_commits() {
         .collect();
     assert_eq!(added, vec!["doc-b"]);
 }
+
+/// Every way a branch breaks a reference, each in a file the break is not in:
+/// a guide moved with its relative link left as it was, a file a document
+/// `covers`, one outside the scope a document links to, and a document that
+/// code cites. What `main` did after the two parted is neither read as undone
+/// nor blamed on the branch.
+#[test]
+fn what_a_branch_broke_is_one_answer_from_where_it_left() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [citations]\ninclude = [\"src/**\"]\n\
+         [[identity.id_rules]]\nkind = \"*\"\ntemplate = \"{stem}\"\n",
+    )
+    .unwrap();
+    write_doc(root, "docs/api.md", "# API\n");
+    write_doc(root, "docs/setup.md", "# Setup\n\n[api](api.md)\n");
+    write_doc(root, "docs/gone.md", "# Gone\n");
+    write_doc(
+        root,
+        "docs/auth.md",
+        "---\ncovers: [src/auth.rs]\n---\n[notes](../NOTES.md) [broken](nowhere.md)\n",
+    );
+    write_doc(root, "docs/index.md", "[gone](gone.md)\n");
+    write_doc(root, "docs/top.md", "[index](index.md)\n");
+    write_doc(root, "NOTES.md", "notes\n");
+    write_doc(root, "src/auth.rs", "// auth\n");
+    write_doc(root, "src/main.rs", "// see docs/gone.md\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "base"]);
+    let fork = String::from_utf8(git(&["rev-parse", "HEAD"]).stdout).unwrap();
+
+    git(&["switch", "-qc", "branch"]);
+    fs::create_dir(root.join("docs/sub")).unwrap();
+    git(&["mv", "docs/setup.md", "docs/sub/setup.md"]);
+    git(&["rm", "-q", "NOTES.md", "src/auth.rs", "docs/gone.md"]);
+    git(&["commit", "-qm", "branch"]);
+    git(&["switch", "-q", "main"]);
+    write_doc(root, "docs/later.md", "# Later\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "main moved on"]);
+    git(&["switch", "-q", "branch"]);
+
+    let broken = |rows: &Value| -> Vec<(String, String)> {
+        let mut named: Vec<(String, String)> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| {
+                let rule = row["rule_id"].as_str().unwrap();
+                rule == "unresolved_reference" || rule == "removed_citation"
+            })
+            .map(|row| {
+                let text = |key: &str| row["details"][key].as_str().map(str::to_string);
+                (
+                    row["path"].as_str().unwrap().to_string(),
+                    text("raw_target").or_else(|| text("cites")).unwrap(),
+                )
+            })
+            .collect();
+        named.sort();
+        named
+    };
+    let impact = run_json(nodex(root).args(["impact", "main", "HEAD"]));
+    let named = broken(&impact["broken"]);
+    assert_eq!(
+        named
+            .iter()
+            .map(|(path, to)| (path.as_str(), to.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("docs/auth.md", "../NOTES.md"),
+            ("docs/auth.md", "src/auth.rs"),
+            ("docs/index.md", "gone.md"),
+            ("docs/sub/setup.md", "api.md"),
+            ("src/main.rs", "docs/gone.md"),
+        ]
+    );
+    for args in [
+        &["check", "--since", "main"][..],
+        &["check", "--since", "main", "--introduced"][..],
+    ] {
+        assert_eq!(
+            broken(&run_json(nodex(root).args(args))["violations"]),
+            named,
+            "{args:?}"
+        );
+    }
+
+    assert_eq!(impact["before"], fork.trim());
+    assert!(
+        !impact["diff"]["removed_nodes"]
+            .to_string()
+            .contains("later")
+    );
+    let impacted: Vec<(&str, &str)> = impact["impacted"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["id"].as_str().unwrap(),
+                entry["change"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(impacted, [("gone", "removed")], "{impact}");
+
+    let merged = run_envelope(nodex(root).args(["impact", "HEAD", "main~1"]));
+    assert_eq!(merged["warnings"][0]["code"], "change_start", "{merged}");
+}
+
+/// A clone too shallow to hold where the two parted compares them as they
+/// stand, and says so.
+#[test]
+fn a_clone_that_cannot_say_where_a_branch_left_says_so() {
+    let tmp = scratch();
+    let origin = tmp.path().join("origin");
+    fs::create_dir(&origin).unwrap();
+    let git = git_runner(&origin);
+    git(&["init", "-q", "-b", "main"]);
+    init_project(&origin);
+    write_doc(&origin, "docs/a.md", "# A\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "base"]);
+    git(&["switch", "-qc", "branch"]);
+    write_doc(&origin, "docs/b.md", "# B\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "branch"]);
+    git(&["switch", "-q", "main"]);
+    write_doc(&origin, "docs/c.md", "# C\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "main"]);
+
+    let clone = tmp.path().join("clone");
+    let url = format!("file://{}", origin.display());
+    git_runner(tmp.path())(&[
+        "clone",
+        "-q",
+        "--depth=1",
+        "--no-single-branch",
+        "-b",
+        "branch",
+        &url,
+        "clone",
+    ]);
+    let compared = run_envelope(nodex(&clone).args(["impact", "origin/main", "HEAD"]));
+    assert_eq!(
+        compared["warnings"][0]["code"], "change_start",
+        "{compared}"
+    );
+    assert!(
+        compared["warnings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("shallow")
+    );
+}

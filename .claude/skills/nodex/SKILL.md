@@ -99,6 +99,5 @@ documents alone: code that names the old one is yours to read and repoint.
   from ([which one](reference/config.md#naming-the-baseline-for-one-run)): `nodex check
   --baseline <base>` for the project as it stands, and with `--since <base>` added for the
   status moves its commits made.
-- Give `--introduced` the fork point: `--since "$(git merge-base origin/main HEAD)"`.
 - A `--staged` pre-commit hook misses status moves made by `git commit --amend` and by
   merges; only the `--since` run catches them.

@@ -63,7 +63,7 @@ pub use git::{Before, CommitStamp, MergeBase, RefState, Repository};
 pub use history::{
     HistoryOutcome, HistoryReport, HistorySubject, ProjectHistory, RemovedDocument, find_history,
 };
-pub use impact::{ChangeKind, ImpactEntry, ImpactReport, compute_impact};
+pub use impact::{ChangeKind, ImpactEntry, ImpactReport, find_impacted};
 pub use lifecycle::{Action, check_supersede_safe, transition};
 pub use model::{
     BUILTIN_EDGE_RELATIONS, Edge, FieldParseIssue, Graph, GraphMeta, Kind, Node, ParseFailure,

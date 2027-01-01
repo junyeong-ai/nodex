@@ -211,7 +211,7 @@ flowchart LR
 | `nodex report` | Write a readable `GRAPH.md` |
 | **Compare over time** | |
 | `nodex diff <a> <b>` | What changed between two git refs |
-| `nodex impact <a> <b>` | The diff, plus what depends on it |
+| `nodex impact <a> <b>` | What `<b>` changed since it left `<a>`, what depends on it, and every reference it broke |
 | `nodex history [<id>]` | List deleted documents, or read one as it last stood; `--body` prints its text |
 | **Change documents** | |
 | `nodex scaffold` | Create a document with valid frontmatter |
@@ -292,6 +292,7 @@ A warning says what the answer does not cover. The command still ran.
 | `baseline_inert` | The baseline holds nothing to compare with, so a lock or one side of a diff did not apply |
 | `binary_compat` | This nodex is outside `[meta] nodex_version`: reads run, writes refuse |
 | `cache` | A cache could not be read or saved; the next run redoes the work |
+| `change_start` | Where a branch left the ref it is compared with could not be established, or it holds nothing of its own |
 | `file_replaced` | `scaffold --force` replaces the whole of a file already there |
 | `file_skipped` | An edit was not made, or a moved link now points elsewhere or nowhere |
 | `gate_suppression` | The list is filtered; `has_errors` and the exit code still count everything judged |

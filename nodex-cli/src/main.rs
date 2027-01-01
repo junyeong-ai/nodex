@@ -61,7 +61,7 @@ enum Command {
     Classify(ClassifyArgs),
     /// Structural diff between two git refs (added/removed nodes & edges, status transitions, field changes)
     Diff(DiffArgs),
-    /// What depends on what a diff changed: removed, moved and modified nodes paired with their dependents
+    /// What a branch changed since it left another ref, which documents depend on that, and every reference it broke
     Impact(ImpactArgs),
     /// List the documents git history holds and the project no longer does, or read one by id or path
     History(HistoryArgs),
@@ -200,7 +200,7 @@ fn main() -> std::process::ExitCode {
             Command::Status => commands::status::run(&root, pretty),
             Command::Classify(args) => commands::classify::run(&root, args, pretty),
             Command::Diff(args) => commands::diff::run(&root, args, pretty),
-            Command::Impact(args) => commands::impact::run(&root, args, pretty),
+            Command::Impact(args) => commands::impact::run(&root, args, pretty, today),
             Command::History(args) => commands::history::run(&root, args, pretty),
             Command::Query(query) => commands::query::run(&root, query, pretty, today),
             Command::Check(args) => commands::check::run(&root, args, pretty, today),

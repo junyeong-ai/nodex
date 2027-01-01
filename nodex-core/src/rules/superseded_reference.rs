@@ -643,7 +643,8 @@ mod tests {
         let run = SupersededReferenceRule.check(&ctx);
         assert_eq!(run.violations.len(), 1);
 
-        let retired = crate::diff::compute_diff(&before, &after).touched("HEAD");
+        let retired =
+            crate::diff::compute_diff(&before, &after).touched("HEAD", &Default::default());
         assert!(SupersededReferenceRule.touched_by(&ctx, &retired, &run.violations[0]));
 
         let unrelated = graph_of(
@@ -655,7 +656,8 @@ mod tests {
             ],
             vec![supersedes("new", "old"), cites("reader", "old")],
         );
-        let quiet = crate::diff::compute_diff(&after, &unrelated).touched("HEAD");
+        let quiet =
+            crate::diff::compute_diff(&after, &unrelated).touched("HEAD", &Default::default());
         let later = super::super::test_ctx(&unrelated, &config);
         let standing = SupersededReferenceRule.check(&later);
         assert!(!SupersededReferenceRule.touched_by(&later, &quiet, &standing.violations[0]));
@@ -673,7 +675,7 @@ mod tests {
             .iter()
             .find(|v| v.node_id.as_deref() == Some(citer))
             .expect("the citation is reported");
-        let touched = crate::diff::compute_diff(before, after).touched("HEAD");
+        let touched = crate::diff::compute_diff(before, after).touched("HEAD", &Default::default());
         SupersededReferenceRule.touched_by(&ctx, &touched, finding)
     }
 
