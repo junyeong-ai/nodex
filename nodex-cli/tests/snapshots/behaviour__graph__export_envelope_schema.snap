@@ -2686,7 +2686,7 @@ exit: 0
                 "type": "object"
               },
               {
-                "description": "Nothing removed it: the id was changed in place, committed or not, or\nonly a merge's resolution, which the walk does not read, dropped the\npath.",
+                "description": "Nothing removed it: the id was changed in place, committed or not.",
                 "properties": {
                   "type": {
                     "const": "unattributed",
@@ -2704,7 +2704,7 @@ exit: 0
             "description": "A document as a revision that held it reads under the current\nconfiguration, with how it left the project.",
             "properties": {
               "blob": {
-                "description": "The revision read; `git cat-file -p <blob>` prints it: the one its\nremoval took away, else `HEAD`'s where `HEAD` holds it, else the one\nthat first added it.",
+                "description": "The last revision that held it; `git cat-file -p <blob>` prints it.",
                 "type": "string"
               },
               "body": {
@@ -2730,7 +2730,7 @@ exit: 0
                     "type": "null"
                   }
                 ],
-                "description": "The earliest commit adding the path with the id; absent where none\ndid — only a merge's resolution added it, or the id was given in place."
+                "description": "The earliest commit adding the path with the id; absent where the id\nwas given in place."
               },
               "id": {
                 "type": "string"

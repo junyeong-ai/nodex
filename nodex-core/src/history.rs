@@ -58,12 +58,10 @@ pub struct HistoryReport {
 pub struct RemovedDocument {
     #[serde(flatten)]
     pub node: NodeRef,
-    /// The revision read; `git cat-file -p <blob>` prints it: the one its
-    /// removal took away, else `HEAD`'s where `HEAD` holds it, else the one
-    /// that first added it.
+    /// The last revision that held it; `git cat-file -p <blob>` prints it.
     pub blob: String,
-    /// The earliest commit adding the path with the id; absent where none
-    /// did — only a merge's resolution added it, or the id was given in place.
+    /// The earliest commit adding the path with the id; absent where the id
+    /// was given in place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_added: Option<CommitStamp>,
     pub removal: Removal,
@@ -85,9 +83,7 @@ pub enum Removal {
     Committed { commit: CommitStamp },
     /// `HEAD` holds it, and the work tree has removed it, staged or not.
     Uncommitted,
-    /// Nothing removed it: the id was changed in place, committed or not, or
-    /// only a merge's resolution, which the walk does not read, dropped the
-    /// path.
+    /// Nothing removed it: the id was changed in place, committed or not.
     Unattributed,
 }
 
@@ -149,6 +145,7 @@ pub fn find_history(
         (Some(HistorySubject::Id(asked)), Some(id)) => id == asked,
         (None, Some(id)) => built.graph.node(id).is_none(),
     };
+    let parse_config = ParseConfig::new(config);
     let mut items = Vec::new();
     let mut unparsed = Vec::new();
     let mut unread: Vec<(&str, &str, Option<&CommitStamp>, Removal)> = Vec::new();
@@ -164,22 +161,31 @@ pub fn find_history(
             if holding == Some(Some(id.as_str())) || !asked(path, Some(id)) {
                 continue;
             }
-            let first_added = carried.first_added.as_ref().map(|added| &added.commit);
-            match (&carried.last_removed, &carried.first_added) {
-                (Some(removed), _) => items.push(RemovedDocument {
+            // What a listing names is the ledger's; what one document last
+            // said is its own path's, where an edit no removal took stands.
+            let last = match (subject, &carried.last_removed) {
+                (Some(_), _) => last_revision(repository, path, id, &parse_config)?,
+                (None, Some(removed)) => Some(LastRevision {
                     node: removed.node.clone(),
                     blob: removed.blob.clone(),
-                    first_added: first_added.cloned(),
                     removal: Removal::Committed {
                         commit: removed.commit.clone(),
                     },
+                }),
+                (None, None) => None,
+            };
+            if let Some(last) = last {
+                items.push(RemovedDocument {
+                    node: last.node,
+                    blob: last.blob,
+                    first_added: carried
+                        .first_added
+                        .as_ref()
+                        .map(|added| added.commit.clone()),
+                    removal: last.removal,
                     citations: Vec::new(),
                     body: None,
-                }),
-                (None, Some(added)) if subject.is_some() => {
-                    unread.push((path, &added.blob, first_added, Removal::Unattributed));
-                }
-                (None, _) => {}
+                });
             }
         }
     }
@@ -220,7 +226,6 @@ pub fn find_history(
                 .collect::<Vec<_>>(),
         )
         .map_err(|e| git_error("reading the removed documents' revisions", e))?;
-    let parse_config = ParseConfig::new(config);
     for ((path, blob, first_added, removal), content) in unread.into_iter().zip(contents) {
         match parse_revision(Path::new(path), content, &parse_config) {
             Some(node) => items.push(RemovedDocument {
@@ -272,6 +277,55 @@ pub fn find_history(
         },
         warnings,
     })
+}
+
+/// A document as it last stood at a path, and how it left.
+struct LastRevision {
+    node: NodeRef,
+    blob: String,
+    removal: Removal,
+}
+
+/// The last text written at `path` under `id`, read from the path's own
+/// history: an edit may stand on the side of a merge that did not remove the
+/// document, or be followed by a change of its id, and no removal took either.
+/// A merge also compares with the side it came after, whose older text is
+/// nothing it wrote, so what counts is the text a commit left there.
+fn last_revision(
+    repository: &Repository,
+    path: &str,
+    id: &str,
+    parse_config: &ParseConfig<'_>,
+) -> Result<Option<LastRevision>> {
+    let revisions = repository
+        .revisions_of(Path::new(path))
+        .map_err(|e| git_error("reading the revisions of a removed document", e))?;
+    for (at, revision) in revisions.iter().enumerate() {
+        let Some(blob) = &revision.new else {
+            continue;
+        };
+        let content = repository
+            .blobs(std::slice::from_ref(blob))
+            .map_err(|e| git_error("reading a removed document's revision", e))?
+            .remove(0);
+        let node = parse_revision(Path::new(path), content, parse_config);
+        if let Some(node) = node.filter(|node| node.id == id) {
+            let removed = revisions[..at]
+                .iter()
+                .rfind(|later| later.new.is_none() && later.old.as_ref() == Some(blob));
+            return Ok(Some(LastRevision {
+                node,
+                blob: blob.clone(),
+                removal: match removed {
+                    Some(removed) => Removal::Committed {
+                        commit: removed.commit.clone(),
+                    },
+                    None => Removal::Unattributed,
+                },
+            }));
+        }
+    }
+    Ok(None)
 }
 
 /// Give each of `items` the body its revision holds.
@@ -388,7 +442,7 @@ impl ProjectHistory {
 const LEDGER_FILE: &str = "recorded.json";
 
 /// On-disk shape version of `recorded.json`. Bump on any change to [`Ledger`].
-const LEDGER_SCHEMA_VERSION: u32 = 2;
+const LEDGER_SCHEMA_VERSION: u32 = 3;
 
 /// What history recorded of the project's documents up to `head`, as
 /// `recorded.json` keeps it. The key is everything a reading of `head` depends

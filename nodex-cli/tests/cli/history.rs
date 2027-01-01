@@ -120,6 +120,69 @@ fn history_names_what_the_project_no_longer_holds_and_how_it_left() {
     assert_eq!(never, json!({"items": [], "total": 0, "present": false}));
 }
 
+/// What a document last said is what the last revision to hold it says: an
+/// edit made before its id changed in place, one made on the side of a merge
+/// that did not delete it, and one a merge's own resolution dropped.
+#[test]
+fn a_removed_document_reads_as_it_last_stood() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    let commit = |subject: &str| {
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", subject]);
+    };
+    let write = |name: &str, id: &str, body: &str| {
+        let text = format!("---\nid: {id}\ntitle: T\n---\n{body}\n");
+        write_doc(root, &format!("docs/{name}.md"), &text);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n",
+    )
+    .unwrap();
+    for name in ["renamed", "contested", "dropped", "kept"] {
+        write(name, name, "first");
+    }
+    commit("add all");
+    git(&["switch", "-qc", "side"]);
+    git(&["rm", "-q", "docs/contested.md"]);
+    commit("delete one");
+    git(&["switch", "-q", "main"]);
+    for name in ["renamed", "contested", "dropped"] {
+        write(name, name, "last");
+    }
+    commit("edit");
+    write("renamed", "better-name", "last");
+    commit("rename in place");
+    git(&["merge", "-q", "--no-commit", "side"]);
+    git(&["rm", "-qf", "docs/contested.md", "docs/dropped.md"]);
+    commit("merge");
+
+    for (id, by) in [
+        ("renamed", None),
+        ("contested", Some("merge")),
+        ("dropped", Some("merge")),
+    ] {
+        let found = run_json(nodex(root).args(["history", id]));
+        assert_eq!(found["items"][0]["body"], "last\n", "{found}");
+        assert_eq!(
+            found["items"][0]["removal"]["commit"]["subject"],
+            json!(by),
+            "{found}"
+        );
+    }
+    let listed = run_json(nodex(root).arg("history"));
+    let listed: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["dropped", "contested"]);
+}
+
 /// A clone holding part of its history cannot say a document was never in
 /// it, so it is refused rather than answered.
 #[test]

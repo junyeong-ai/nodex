@@ -974,14 +974,15 @@ impl Repository {
     ///
     /// Side branches are read too (`--full-history`): a file added and
     /// removed on a branch its merge brought in was in the project for as
-    /// long as that branch was. Merge commits' own diffs are not read, so a
-    /// file a conflict resolution alone added or dropped is not reported.
+    /// long as that branch was. A merge reports what its resolution alone added
+    /// or dropped (`-c`).
     pub fn file_events(&self, revisions: &str, roots: &[String]) -> io::Result<Vec<FileEvent>> {
         let walked = self
             .command()
             .args([
                 "log",
                 "--full-history",
+                "-c",
                 "--no-renames",
                 "--no-abbrev",
                 "--raw",
@@ -1000,15 +1001,60 @@ impl Repository {
             )));
         }
         let mut events = Vec::new();
-        for (path, event) in file_events(&walked.stdout)? {
-            if let Some(path) = project_relative(&os_path(path)?, &self.prefix) {
+        for change in raw_changes(&walked.stdout)? {
+            let (kind, blob) = match (change.old.into_iter().flatten().next(), change.new) {
+                (Some(old), None) => (FileEventKind::Removed, old),
+                (None, Some(new)) => (FileEventKind::Added, new),
+                _ => continue,
+            };
+            if let Some(path) = project_relative(&os_path(change.path)?, &self.prefix) {
                 events.push(FileEvent {
                     path: PathBuf::from(path),
-                    ..event
+                    kind,
+                    blob,
+                    commit: change.commit,
                 });
             }
         }
         Ok(events)
+    }
+
+    /// Every revision of the regular file at `path` that `HEAD` reaches, the
+    /// last first: each commit that changed it, a merge once for each parent
+    /// it differs from, with what it held before and after.
+    pub fn revisions_of(&self, path: &Path) -> io::Result<Vec<PathRevision>> {
+        let walked = self
+            .command()
+            .args([
+                "log",
+                "--topo-order",
+                "--full-history",
+                "-m",
+                "--no-renames",
+                "--no-abbrev",
+                "--raw",
+                "-z",
+                "--format=%x00%x00%H%x00%ct%x00%s",
+                "HEAD",
+                "--",
+            ])
+            .arg(self.tracked_path(path))
+            .output()?;
+        if !walked.status.success() {
+            return Err(io::Error::other(format!(
+                "git could not walk the revisions of {}: {}",
+                path.display(),
+                String::from_utf8_lossy(&walked.stderr).trim()
+            )));
+        }
+        Ok(raw_changes(&walked.stdout)?
+            .into_iter()
+            .map(|change| PathRevision {
+                commit: change.commit,
+                old: change.old.into_iter().flatten().next(),
+                new: change.new,
+            })
+            .collect())
     }
 
     /// The regular files under `roots` that `revision`'s tree holds, each
@@ -1200,15 +1246,32 @@ pub struct FileEvent {
     pub commit: CommitStamp,
 }
 
-/// The added and removed regular files in the stream of a
-/// `log --raw -z --format=%x00%x00%H%x00%ct%x00%s` walk, each beside the
-/// repository path git spells it at. A type change ends or begins a regular
+/// What one commit made of the regular file at a path, by blob; `None` where
+/// it holds none there.
+#[derive(Debug, Clone)]
+pub struct PathRevision {
+    pub commit: CommitStamp,
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
+/// One path in a commit's diff, with the blob of the regular file each parent
+/// compared and the commit hold there. A type change ends or begins a regular
 /// file as a removal or an addition does, so a file turned into a symlink is
 /// removed there.
-fn file_events(stream: &[u8]) -> io::Result<Vec<(Vec<u8>, FileEvent)>> {
+struct RawChange {
+    /// The repository path as git spells it.
+    path: Vec<u8>,
+    commit: CommitStamp,
+    old: Vec<Option<String>>,
+    new: Option<String>,
+}
+
+/// The stream of a `log --raw -z --format=%x00%x00%H%x00%ct%x00%s` walk.
+fn raw_changes(stream: &[u8]) -> io::Result<Vec<RawChange>> {
     let malformed = |detail: &str| io::Error::other(format!("git reported {detail}"));
     let fields: Vec<&[u8]> = stream.split(|byte| *byte == 0).collect();
-    let mut events = Vec::new();
+    let mut changes = Vec::new();
     let mut at = 0usize;
     while at < fields.len() {
         let opening = fields[at..].iter().take_while(|f| f.is_empty()).count();
@@ -1230,42 +1293,50 @@ fn file_events(stream: &[u8]) -> io::Result<Vec<(Vec<u8>, FileEvent)>> {
             subject: String::from_utf8_lossy(fields[at + 2]).into_owned(),
         };
         at += 3;
-        // `:<old mode> <new mode> <old blob> <new blob> <status>`, then the
-        // path; the newline separating the diff from the subject opens the
-        // first entry.
+        // A merge's own diff is set off by an empty field, any other by the
+        // newline its first entry opens with.
+        if fields.get(at).is_some_and(|field| field.is_empty())
+            && fields
+                .get(at + 1)
+                .is_some_and(|field| field.starts_with(b"::"))
+        {
+            at += 1;
+        }
+        // A `:` for each parent compared, then a mode and a blob for each and
+        // for the commit, `<modes> <blobs> <status>`, then the path.
         while let Some(entry) = fields
             .get(at)
             .map(|field| field.trim_prefix(b"\n"))
-            .and_then(|field| field.strip_prefix(b":"))
+            .filter(|field| field.starts_with(b":"))
         {
             let path = fields
                 .get(at + 1)
                 .ok_or_else(|| malformed("a diff entry with no path"))?;
-            let parts: Vec<&[u8]> = entry.split(|byte| *byte == b' ').collect();
-            let [old_mode, new_mode, old_blob, new_blob, _status] = parts.as_slice() else {
+            let parents = entry.iter().take_while(|byte| **byte == b':').count();
+            let parts: Vec<&[u8]> = entry[parents..].split(|byte| *byte == b' ').collect();
+            if parts.len() != 2 * (parents + 1) + 1 {
                 return Err(malformed("a diff entry of an unexpected shape"));
-            };
-            let regular = |mode: &[u8]| mode.starts_with(b"100");
-            let event = match (regular(old_mode), regular(new_mode)) {
-                (true, false) => Some((FileEventKind::Removed, old_blob)),
-                (false, true) => Some((FileEventKind::Added, new_blob)),
-                _ => None,
-            };
-            if let Some((kind, blob)) = event {
-                events.push((
-                    path.to_vec(),
-                    FileEvent {
-                        path: PathBuf::new(),
-                        kind,
-                        blob: String::from_utf8_lossy(blob).into_owned(),
-                        commit: commit.clone(),
-                    },
-                ));
             }
+            let (modes, blobs) = parts.split_at(parents + 1);
+            let mut sides: Vec<Option<String>> = modes
+                .iter()
+                .zip(blobs)
+                .map(|(mode, blob)| {
+                    mode.starts_with(b"100")
+                        .then(|| String::from_utf8_lossy(blob).into_owned())
+                })
+                .collect();
+            let new = sides.pop().expect("a side for the commit itself");
+            changes.push(RawChange {
+                path: path.to_vec(),
+                commit: commit.clone(),
+                old: sides,
+                new,
+            });
             at += 2;
         }
     }
-    Ok(events)
+    Ok(changes)
 }
 
 /// A commit as a walk over history reads it.
@@ -2228,25 +2299,32 @@ mod tests {
     }
 
     /// A file turned into a symlink is a regular file removed, and one turned
-    /// back an addition, as surely as a deletion or a creation is.
+    /// back an addition, and a merge compares with each of its parents.
     #[test]
-    fn a_type_change_removes_or_adds_the_regular_file() {
+    fn a_diff_entry_reads_as_the_regular_file_on_each_side() {
         let stream = b"\0\0c0ffee\x001700000000\0convert\0\n\
                        :100644 120000 aaa bbb T\0docs/a.md\0\
                        :120000 100644 ccc ddd T\0docs/b.md\0\
-                       :100644 000000 eee 000 D\0docs/c.md\0\
-                       :000000 120000 000 fff A\0docs/d.md\0";
-        let events: Vec<(String, FileEventKind, String)> = file_events(stream)
+                       \0\0facade\x001700000000\0merge\0\0\
+                       ::100644 100644 000000 eee fff 000 DD\0docs/c.md\0";
+        let some = |blob: &str| Some(blob.to_string());
+        let changes: Vec<_> = raw_changes(stream)
             .unwrap()
             .into_iter()
-            .map(|(path, event)| (String::from_utf8(path).unwrap(), event.kind, event.blob))
+            .map(|change| {
+                (
+                    String::from_utf8(change.path).unwrap(),
+                    change.old,
+                    change.new,
+                )
+            })
             .collect();
         assert_eq!(
-            events,
+            changes,
             [
-                ("docs/a.md".into(), FileEventKind::Removed, "aaa".into()),
-                ("docs/b.md".into(), FileEventKind::Added, "ddd".into()),
-                ("docs/c.md".into(), FileEventKind::Removed, "eee".into()),
+                ("docs/a.md".into(), vec![some("aaa")], None),
+                ("docs/b.md".into(), vec![None], some("ddd")),
+                ("docs/c.md".into(), vec![some("eee"), some("fff")], None),
             ]
         );
     }
