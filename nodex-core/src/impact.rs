@@ -35,10 +35,11 @@ pub enum ChangeKind {
 pub struct ImpactEntry {
     pub id: String,
     pub change: ChangeKind,
-    /// The documents naming it after the change, within the requested hops,
-    /// then those whose text named it before, still does and no longer
-    /// reaches it. A document in both is listed once, under the reference
-    /// that still holds; `broken` lists every one that does not.
+    /// The documents that depend on it after the change, within the requested
+    /// hops, then those whose text named it before, still does and no longer
+    /// reaches it, with what depends on them. A document in both is listed
+    /// once, under the reference that still holds; `broken` lists every one
+    /// that does not.
     pub dependents: Vec<DependentEntry>,
 }
 
@@ -89,7 +90,7 @@ pub fn find_impacted(
                 .map(|report| report.dependents)
                 .unwrap_or_default()
                 .into_iter()
-                .chain(stranded(before, after, id, relations))
+                .chain(stranded(before, after, id, relations, max_depth))
                 .filter(|dependent| listed.insert(dependent.node.id.clone()))
                 .collect();
             (!dependents.is_empty()).then(|| ImpactEntry {
@@ -102,9 +103,17 @@ pub fn find_impacted(
 }
 
 /// The documents whose text named `id` in `before` and, left as it was written,
-/// reaches nothing in `after`.
-fn stranded(before: &Graph, after: &Graph, id: &str, relations: &[String]) -> Vec<DependentEntry> {
-    before
+/// reaches nothing in `after`, and those that depend on them within `max_depth`
+/// hops of `id`. Nearest first, so a document reached twice is listed by its
+/// shortest way.
+fn stranded(
+    before: &Graph,
+    after: &Graph,
+    id: &str,
+    relations: &[String],
+    max_depth: u32,
+) -> Vec<DependentEntry> {
+    let left: Vec<DependentEntry> = before
         .mentions_of(id)
         .into_iter()
         .filter(|mention| relations.is_empty() || relations.iter().any(|r| r == mention.relation))
@@ -129,7 +138,23 @@ fn stranded(before: &Graph, after: &Graph, id: &str, relations: &[String]) -> Ve
                 }],
             })
         })
-        .collect()
+        .collect();
+    let mut reached: Vec<DependentEntry> = left
+        .iter()
+        .flat_map(|stranded| {
+            find_dependents(after, &stranded.node.id, Some(max_depth - 1), relations)
+                .map(|report| report.dependents)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|further| DependentEntry {
+                    hops: further.hops + stranded.hops,
+                    via: [further.via, stranded.via.clone()].concat(),
+                    node: further.node,
+                })
+        })
+        .collect();
+    reached.sort_by(|a, b| (a.hops, &a.node.id).cmp(&(b.hops, &b.node.id)));
+    left.into_iter().chain(reached).collect()
 }
 
 #[cfg(test)]
@@ -222,8 +247,8 @@ mod tests {
         );
     }
 
-    /// A document linking to one that went is no document the change modified,
-    /// so what links to it in turn is not reached.
+    /// A document linking to one that went is no document the change modified:
+    /// what links to it in turn is reached from the one that went, a hop further.
     #[test]
     fn a_document_whose_target_went_is_not_called_modified() {
         let before = graph(
@@ -236,8 +261,21 @@ mod tests {
         );
         assert_eq!(
             impacted(&before, &after),
-            [("gone".into(), ChangeKind::Removed, vec!["index".into()])]
+            [(
+                "gone".into(),
+                ChangeKind::Removed,
+                vec!["index".into(), "top".into()]
+            )]
         );
+        let diff = crate::diff::compute_diff(&before, &after);
+        let reached = |depth| {
+            let gone = &find_impacted(&before, &after, &diff, &[], depth)[0];
+            (gone.dependents.iter())
+                .map(|one| (one.node.id.clone(), one.hops, one.via.len()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(reached(1), [("index".into(), 1, 1)]);
+        assert_eq!(reached(2), [("index".into(), 1, 1), ("top".into(), 2, 2)]);
     }
 
     /// A move keeps what its references followed, and reaches the document

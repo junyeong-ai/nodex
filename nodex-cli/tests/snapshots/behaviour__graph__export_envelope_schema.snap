@@ -3196,7 +3196,7 @@ exit: 0
                 "$ref": "#/$defs/ChangeKind"
               },
               "dependents": {
-                "description": "The documents naming it after the change, within the requested hops,\nthen those whose text named it before, still does and no longer\nreaches it. A document in both is listed once, under the reference\nthat still holds; `broken` lists every one that does not.",
+                "description": "The documents that depend on it after the change, within the requested\nhops, then those whose text named it before, still does and no longer\nreaches it, with what depends on them. A document in both is listed\nonce, under the reference that still holds; `broken` lists every one\nthat does not.",
                 "items": {
                   "$ref": "#/$defs/DependentEntry"
                 },
