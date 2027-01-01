@@ -40,8 +40,9 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
   refusal go away and hide the change.
 - No lock refuses a deletion. Before one, run `nodex check --remove <path>` with a
   `--content` pair for each citation you repair, and read `violations`: what a deletion
-  breaks is a warning by default, which leaves the exit code at 0. It is silent on a path
-  a document writes as text, which `nodex query backlinks <id>` lists.
+  breaks is a warning by default, which leaves the exit code at 0. It is silent on a
+  reference an `info` policy row claims and on a path a document writes as text;
+  `nodex query backlinks <id>` lists both.
 - No command leaves a terminal status. `lifecycle` has no `--dry-run`: preview the new
   content with `check --content`, and undo by hand before committing.
 - `orphan` and `stale_review` are not reasons to archive, and `lifecycle review` records
