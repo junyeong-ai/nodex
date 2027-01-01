@@ -325,8 +325,64 @@ fn what_a_branch_broke_is_one_answer_from_where_it_left() {
     assert_eq!(merged["warnings"][0]["code"], "change_start", "{merged}");
 }
 
+/// A change holds every line it is made on: while a merge is under way, what
+/// the merged line already shares with the ref is no part of it. A file removed
+/// under a directory breaks what covers the directory, and not a reference that
+/// only shares its name.
+#[test]
+fn a_change_answers_for_no_error_the_ref_already_had() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    git(&["init", "-q", "-b", "main"]);
+    init_project(root);
+    write_doc(
+        root,
+        "docs/a.md",
+        "---\nid: a\nimplements: [auth]\ncovers: [auth]\n---\n# A\n",
+    );
+    write_doc(root, "auth/login.rs", "");
+    write_doc(root, "auth/token.rs", "");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "base"]);
+    git(&["branch", "ours"]);
+    write_doc(root, "docs/b.md", "---\nid: b\n---\n[gone](gone.md)\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "an error on main"]);
+    git(&["branch", "theirs"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "later on main"]);
+    git(&["switch", "-q", "ours"]);
+    git(&["rm", "-q", "auth/login.rs"]);
+    git(&["commit", "-qm", "ours"]);
+    git(&["merge", "-q", "--no-ff", "--no-commit", "theirs"]);
+
+    let errors = |args: &[&str]| -> Vec<String> {
+        let check = envelope_of(
+            nodex(root)
+                .args(["check", "--severity", "error"])
+                .args(args),
+        );
+        (check["data"]["violations"].as_array().unwrap().iter())
+            .map(|violation| {
+                let details = &violation["details"];
+                format!("{} {}", details["relation"], details["raw_target"])
+            })
+            .collect()
+    };
+    for args in [
+        &["--since", "main"][..],
+        &["--since", "main", "--introduced"],
+        &["--since", "main", "--staged"],
+    ] {
+        assert!(errors(args).is_empty(), "{args:?}: {:?}", errors(args));
+    }
+    git(&["rm", "-q", "auth/token.rs"]);
+    assert_eq!(errors(&["--since", "main"]), ["\"covers\" \"auth\""]);
+}
+
 /// A clone too shallow to hold where the two parted compares them as they
-/// stand, and says so.
+/// stand, and says so. One cut at the commit that merges the two holds neither
+/// line, and its own record says which commit it was made on.
 #[test]
 fn a_clone_that_cannot_say_where_a_branch_left_says_so() {
     let tmp = scratch();
@@ -370,6 +426,15 @@ fn a_clone_that_cannot_say_where_a_branch_left_says_so() {
             .unwrap()
             .contains("shallow")
     );
+
+    git(&["merge", "-q", "--no-ff", "-m", "merged", "branch"]);
+    git(&["tag", "merged"]);
+    let pull = tmp.path().join("pull");
+    git_runner(tmp.path())(&["clone", "-q", "--depth=1", "-b", "merged", &url, "pull"]);
+    let ours = String::from_utf8(git(&["rev-parse", "merged^1"]).stdout).unwrap();
+    git_runner(&pull)(&["fetch", "-q", "--depth=1", "origin", ours.trim()]);
+    let compared = run_envelope(nodex(&pull).args(["impact", ours.trim(), "HEAD"]));
+    assert_eq!(compared["warnings"], Value::Null, "{compared}");
 }
 
 /// A supersession cycle an earlier commit holds cannot be corrected there, so

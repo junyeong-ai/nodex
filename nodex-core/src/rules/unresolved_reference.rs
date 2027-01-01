@@ -8,6 +8,8 @@ use serde_json::{Map, Value, json};
 
 use crate::config::UnresolvedPolicyRuleConfig;
 use crate::diff::Touched;
+use crate::model::UnresolvedCause;
+use crate::model::edge::is_path_only_relation;
 use crate::query::issues::{UnresolvedEdge, find_unresolved_edges};
 
 use super::{
@@ -127,7 +129,9 @@ impl Rule for UnresolvedReferenceRule {
                 edge.source == id
                     && edge.relation == *relation
                     && edge.raw_target == *raw_target
-                    && edge.sought.iter().any(|path| since.removed(path))
+                    && edge.cause != UnresolvedCause::IdNotFound
+                    && (edge.sought.iter())
+                        .any(|path| since.removed(path, is_path_only_relation(relation)))
             })
     }
 

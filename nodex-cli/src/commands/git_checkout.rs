@@ -1467,13 +1467,16 @@ impl ResolvedRef {
             ),
             stderr: e.to_string(),
         };
-        let (Some(head), false) = (heads.first(), matches!(self.named, Named::Unborn)) else {
+        if heads.is_empty() || matches!(self.named, Named::Unborn) {
             return Ok((self, None));
-        };
+        }
         for head in heads {
-            if repository
-                .is_ancestor(self.object(), head)
-                .map_err(unread)?
+            // A clone cut at a pull request's merge commit holds the parent it
+            // was made on once that is fetched, and no line between the two.
+            if (repository.is_ancestor(self.object(), head)).map_err(unread)?
+                || (repository.recorded_parents(head).map_err(unread)?)
+                    .iter()
+                    .any(|parent| parent == self.object())
             {
                 return Ok((self, None));
             }
@@ -1489,9 +1492,7 @@ impl ResolvedRef {
                 ),
             )
         };
-        let (base, warning) = match repository
-            .unique_merge_base(&[self.object().to_string(), head.clone()])
-        {
+        let (base, warning) = match repository.parting_point(self.object(), heads) {
             Ok(MergeBase::Unique(base)) => (base, None),
             Ok(MergeBase::Several(bases)) => {
                 let named: Vec<String> = bases.iter().map(|base| short(base)).collect();

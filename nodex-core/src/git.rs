@@ -683,7 +683,7 @@ impl Repository {
             match mark {
                 "-" => range.boundary.push(commit),
                 _ => {
-                    if commit.parents.is_empty() && self.records_parents(&commit.id)? {
+                    if commit.parents.is_empty() && !self.recorded_parents(&commit.id)?.is_empty() {
                         return Err(io::Error::other(format!(
                             "commit {} records parents this clone does not hold, so the step it \
                              takes cannot be judged; fetch the history since {since} (a shallow \
@@ -731,9 +731,14 @@ impl Repository {
     /// the project and the other is a fetch away from being answerable, and a
     /// clone this shallow cannot say which it is holding, so it says that.
     pub fn merge_base(&self, commits: &[String]) -> io::Result<Before> {
+        self.best_common(&["--octopus", "--all"], commits)
+    }
+
+    fn best_common(&self, sought: &[&str], commits: &[String]) -> io::Result<Before> {
         let output = self
             .command()
-            .args(["merge-base", "--octopus", "--all"])
+            .arg("merge-base")
+            .args(sought)
             .args(commits)
             .output()?;
         if !output.status.success() {
@@ -767,7 +772,21 @@ impl Repository {
     /// needs no such proof: a cut removes parents and never adds one, so
     /// the ancestry the clone shows holds in the full history too.
     pub fn unique_merge_base(&self, commits: &[String]) -> io::Result<MergeBase> {
-        let base = match self.merge_base(commits)? {
+        self.unique_base(self.merge_base(commits)?, commits)
+    }
+
+    /// The one commit at which a commit made on `heads` parted from `commit`,
+    /// as [`Self::unique_merge_base`] answers: what any head shares with it
+    /// counts, since the commit made on them holds all of them.
+    pub fn parting_point(&self, commit: &str, heads: &[String]) -> io::Result<MergeBase> {
+        let commits: Vec<String> = std::iter::once(commit.to_string())
+            .chain(heads.iter().cloned())
+            .collect();
+        self.unique_base(self.best_common(&["--all"], &commits)?, &commits)
+    }
+
+    fn unique_base(&self, shared: Before, commits: &[String]) -> io::Result<MergeBase> {
+        let base = match shared {
             Before::Commits(mut bases) if bases.len() == 1 => bases.remove(0),
             Before::Commits(bases) if bases.is_empty() => return Ok(MergeBase::Unrelated),
             Before::Commits(bases) => return Ok(MergeBase::Several(bases)),
@@ -936,10 +955,10 @@ impl Repository {
             .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()))
     }
 
-    /// Whether the object `commit` names records a parent — asked of the
-    /// object itself, because a shallow clone reports a commit whose parents
-    /// it cut as having none.
-    fn records_parents(&self, commit: &str) -> io::Result<bool> {
+    /// The parents the object `commit` names records — asked of the object
+    /// itself, because a shallow clone reports a commit whose parents it cut as
+    /// having none.
+    pub fn recorded_parents(&self, commit: &str) -> io::Result<Vec<String>> {
         let output = self
             .command()
             .args(["cat-file", "commit", commit])
@@ -954,7 +973,9 @@ impl Repository {
             .stdout
             .split(|byte| *byte == b'\n')
             .take_while(|line| !line.is_empty())
-            .any(|line| line.starts_with(b"parent ")))
+            .filter_map(|line| line.strip_prefix(b"parent "))
+            .map(|parent| String::from_utf8_lossy(parent).trim().to_string())
+            .collect())
     }
 
     /// Whether any ref in this repository names a commit — the question
@@ -974,8 +995,8 @@ impl Repository {
     ///
     /// Side branches are read too (`--full-history`): a file added and
     /// removed on a branch its merge brought in was in the project for as
-    /// long as that branch was. A merge reports what its resolution alone added
-    /// or dropped (`-c`).
+    /// long as that branch was. A merge reports what it holds and no parent
+    /// does, or every parent does and it drops (`-c`).
     pub fn file_events(&self, revisions: &str, roots: &[String]) -> io::Result<Vec<FileEvent>> {
         let walked = self
             .command()

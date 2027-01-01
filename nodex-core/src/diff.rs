@@ -9,6 +9,7 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::model::{Edge, Graph, Node, ResolvedTarget, UnresolvedCause};
 use crate::query::NodeRef;
@@ -233,14 +234,20 @@ impl Touched {
         self.relinked.contains(id)
     }
 
-    /// A file at `path`, or below it, was removed. The graph has a record of
-    /// neither a path a document `covers` nor a file outside the scope one
-    /// links to, so no other question reaches them.
-    pub fn removed(&self, path: &str) -> bool {
-        self.gone
-            .range(path.to_string()..)
-            .take_while(|gone| gone.starts_with(path))
-            .any(|gone| matches!(gone.as_bytes().get(path.len()), None | Some(b'/')))
+    /// What stood at `path` was removed: a file there or, where the path may
+    /// name a directory, one below it, or a link it was reached through. The
+    /// graph has a record of neither a path a document `covers` nor a file
+    /// outside the scope one links to, so no other question reaches them.
+    pub fn removed(&self, path: &str, names_directory: bool) -> bool {
+        Path::new(path)
+            .ancestors()
+            .any(|at| self.gone.contains(&crate::path_guard::forward_string(at)))
+            || names_directory
+                && self
+                    .gone
+                    .range(format!("{path}/")..)
+                    .next()
+                    .is_some_and(|gone| gone.starts_with(&format!("{path}/")))
     }
 }
 
