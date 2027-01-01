@@ -15,7 +15,7 @@ use nodex_core::query::recent::{DEFAULT_SINCE_DAYS, RecentField};
 /// [`run`].
 #[derive(Subcommand)]
 pub enum QueryCommand {
-    /// Keyword search over id, title and tags
+    /// Search id, title and tags: every word has to stand in one of them
     Search(SearchArgs),
     /// Show nodes linking to target
     Backlinks {
@@ -131,7 +131,8 @@ pub enum QueryCommand {
 
 #[derive(Args)]
 pub struct SearchArgs {
-    pub keyword: String,
+    #[arg(required = true, value_name = "WORD")]
+    pub words: Vec<String>,
     /// Filter by status (comma-separated)
     #[arg(long)]
     pub status: Option<String>,
@@ -175,7 +176,8 @@ pub struct NodesArgs {
     /// `when` predicate.
     #[arg(long = "where", value_name = "FIELD=VALUE")]
     pub where_: Vec<String>,
-    /// Require each field to be absent (CSV); e.g. --missing reviewed --status active.
+    /// Require each field to be unwritten (CSV), an `id`, `title`, `kind` or
+    /// `status` the build inferred included; e.g. --missing reviewed --status active.
     #[arg(long, value_delimiter = ',')]
     pub missing: Vec<String>,
     /// Narrow to documents whose body contains TEXT (case-insensitive).

@@ -59,7 +59,7 @@ enum Command {
     Status,
     /// Report whether the scope admits a document at each path, and the kind, id and status it infers there
     Classify(ClassifyArgs),
-    /// Structural diff between two git refs (added/removed nodes & edges, status transitions, field changes)
+    /// What changed in the documents between two git refs: added and removed documents and links, status moves, fields, paths, and whose text changed
     Diff(DiffArgs),
     /// What a branch changed since it left another ref, which documents depend on that, and every reference it broke
     Impact(ImpactArgs),

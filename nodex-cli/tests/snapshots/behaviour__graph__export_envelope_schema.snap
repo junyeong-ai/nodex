@@ -1698,6 +1698,19 @@ exit: 0
       },
       "diff": {
         "$defs": {
+          "BodyChange": {
+            "description": "One per-node body delta — emitted only when the body fingerprint\nchanged between the \"before\" and \"after\" snapshots. Carries the\nwhole-body hash (so `frozen`-mode rules just compare two strings),\nthe per-line hash vectors (so `append_only`-mode rules can decide\nprefix-equality without re-reading files), and the body structure\n(so a section-confined `append_only` rule can place what was appended\nand see what it resolves).\n\nStoring the hash vectors rather than the body text is the\nprincipled trade-off: rules stay pure functions of\n`(graph, config)`, and a corpus of 10k docs with 100 lines each\ncosts ~3 MB of fingerprint data — acceptable for the immutability\nguarantees it underwrites.",
+            "properties": {
+              "id": {
+                "description": "The document whose text changed; `git diff` shows how.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
           "EdgeRef": {
             "description": "A flat view of an [`Edge`] suitable for diff output. We re-emit the\ntarget shape verbatim so downstream readers see exactly the same\n`{ type, id }` / `{ type, raw, cause }` shape as in `graph.json`.",
             "properties": {
@@ -1900,6 +1913,13 @@ exit: 0
             },
             "type": "array"
           },
+          "body_changes": {
+            "description": "Per-node body-text deltas — one entry whenever the body\nfingerprint changed between `before` and `after`. Powers\n[`crate::rules::body_immutable`]: the rule consumes this slice\ninstead of re-reading files. New / removed nodes never appear\nhere (those are captured by `added_nodes` / `removed_nodes`);\nonly ids present in both snapshots produce a [`BodyChange`].",
+            "items": {
+              "$ref": "#/$defs/BodyChange"
+            },
+            "type": "array"
+          },
           "field_changes": {
             "items": {
               "$ref": "#/$defs/FieldChange"
@@ -1939,7 +1959,8 @@ exit: 0
           "removed_edges",
           "status_transitions",
           "field_changes",
-          "path_changes"
+          "path_changes",
+          "body_changes"
         ],
         "title": "GraphDiff",
         "type": "object"
@@ -2862,6 +2883,19 @@ exit: 0
       },
       "impact": {
         "$defs": {
+          "BodyChange": {
+            "description": "One per-node body delta — emitted only when the body fingerprint\nchanged between the \"before\" and \"after\" snapshots. Carries the\nwhole-body hash (so `frozen`-mode rules just compare two strings),\nthe per-line hash vectors (so `append_only`-mode rules can decide\nprefix-equality without re-reading files), and the body structure\n(so a section-confined `append_only` rule can place what was appended\nand see what it resolves).\n\nStoring the hash vectors rather than the body text is the\nprincipled trade-off: rules stay pure functions of\n`(graph, config)`, and a corpus of 10k docs with 100 lines each\ncosts ~3 MB of fingerprint data — acceptable for the immutability\nguarantees it underwrites.",
+            "properties": {
+              "id": {
+                "description": "The document whose text changed; `git diff` shows how.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
           "BodyImmutableMode": {
             "description": "How a terminal document's body is locked.",
             "oneOf": [
@@ -3026,6 +3060,13 @@ exit: 0
                 },
                 "type": "array"
               },
+              "body_changes": {
+                "description": "Per-node body-text deltas — one entry whenever the body\nfingerprint changed between `before` and `after`. Powers\n[`crate::rules::body_immutable`]: the rule consumes this slice\ninstead of re-reading files. New / removed nodes never appear\nhere (those are captured by `added_nodes` / `removed_nodes`);\nonly ids present in both snapshots produce a [`BodyChange`].",
+                "items": {
+                  "$ref": "#/$defs/BodyChange"
+                },
+                "type": "array"
+              },
               "field_changes": {
                 "items": {
                   "$ref": "#/$defs/FieldChange"
@@ -3065,7 +3106,8 @@ exit: 0
               "removed_edges",
               "status_transitions",
               "field_changes",
-              "path_changes"
+              "path_changes",
+              "body_changes"
             ],
             "type": "object"
           },
@@ -7370,10 +7412,10 @@ exit: 0
       "query.search": {
         "$defs": {
           "SearchComponents": {
-            "description": "A field is omitted when the keyword did not match it. At least one field\ncontributes to every returned entry.",
+            "description": "A field is omitted when it holds no word of the search. At least one field\ncontributes to every returned entry.",
             "properties": {
               "id": {
-                "description": "Weight contributed by the id match — `id_exact` when the id\nequals the keyword, else `id_partial` for a substring match.",
+                "description": "Weight contributed by the id match — `id_exact` when the id\nequals the search, else `id_partial` for the share of its words the id\nholds.",
                 "format": "double",
                 "type": [
                   "number",
@@ -7381,7 +7423,7 @@ exit: 0
                 ]
               },
               "tags": {
-                "description": "`tag` weight when any tag contains the keyword as a substring.",
+                "description": "`tag` weight for the share of its words some tag holds.",
                 "format": "double",
                 "type": [
                   "number",
@@ -7389,7 +7431,7 @@ exit: 0
                 ]
               },
               "title": {
-                "description": "Weight contributed by the title match — `title_exact` for an\nequal title, else `title_partial` for a substring match.",
+                "description": "Weight contributed by the title match — `title_exact` for an\nequal title, else `title_partial` for the share of its words the title\nholds.",
                 "format": "double",
                 "type": [
                   "number",

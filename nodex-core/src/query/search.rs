@@ -15,38 +15,40 @@ pub struct SearchEntry {
     pub components: SearchComponents,
 }
 
-/// A field is omitted when the keyword did not match it. At least one field
+/// A field is omitted when it holds no word of the search. At least one field
 /// contributes to every returned entry.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct SearchComponents {
     /// Weight contributed by the id match — `id_exact` when the id
-    /// equals the keyword, else `id_partial` for a substring match.
+    /// equals the search, else `id_partial` for the share of its words the id
+    /// holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<f64>,
     /// Weight contributed by the title match — `title_exact` for an
-    /// equal title, else `title_partial` for a substring match.
+    /// equal title, else `title_partial` for the share of its words the title
+    /// holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<f64>,
-    /// `tag` weight when any tag contains the keyword as a substring.
+    /// `tag` weight for the share of its words some tag holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<f64>,
 }
 
-/// Search by literal case-insensitive substring on id, title and tags.
-/// Scores add the configured weights of matching fields. Unmatched nodes are excluded.
+/// Search id, title and tags by the words of `text`, each a literal
+/// case-insensitive substring that some field has to hold: the words may stand
+/// in different fields, and a document missing one is no match. Scores add the
+/// configured weights of the fields, each in the share of the words it holds,
+/// so a title holding them all outranks one that holds half.
 ///
-/// `keyword` is taken as a literal substring: an empty keyword is a
-/// substring of every node and so matches the whole corpus. That is a
-/// degenerate query, not a meaningful search — the CLI rejects an empty
-/// keyword up front; an embedder that treats empty as invalid must guard
-/// it the same way.
+/// A `text` of no word matches nothing.
 pub fn search(
     graph: &Graph,
     weights: &SearchWeights,
-    keyword: &str,
+    text: &str,
     statuses: Option<&[String]>,
 ) -> Vec<SearchEntry> {
-    let kw = keyword.to_lowercase();
+    let text = text.trim().to_lowercase();
+    let words: Vec<&str> = text.split_whitespace().collect();
     let mut results: Vec<SearchEntry> = graph
         .nodes()
         .values()
@@ -60,40 +62,27 @@ pub fn search(
             true
         })
         .filter_map(|node| {
-            let id_lower = node.id.to_lowercase();
-            let title_lower = node.title.to_lowercase();
-
-            // Exact tier wins over partial for the same field (an exact
-            // match is also a substring, but the stronger signal is the
-            // one that should count) — the per-field weight that fired
-            // is the component, `None` when the field did not match.
-            let id = if id_lower == kw {
-                Some(weights.id_exact)
-            } else if id_lower.contains(&kw) {
-                Some(weights.id_partial)
-            } else {
-                None
-            };
-            let title = if title_lower == kw {
-                Some(weights.title_exact)
-            } else if title_lower.contains(&kw) {
-                Some(weights.title_partial)
-            } else {
-                None
-            };
-            let tags = node
-                .tags
-                .iter()
-                .any(|t| t.to_lowercase().contains(&kw))
-                .then_some(weights.tag);
-
-            // The explicit match gate: a node with no matching field is
-            // excluded. Without it, search would rank the whole corpus
-            // at score 0.0 — the opposite of a keyword search.
-            let score = id.unwrap_or(0.0) + title.unwrap_or(0.0) + tags.unwrap_or(0.0);
-            if id.is_none() && title.is_none() && tags.is_none() {
+            let id = node.id.to_lowercase();
+            let title = node.title.to_lowercase();
+            let tags: Vec<String> = node.tags.iter().map(|tag| tag.to_lowercase()).collect();
+            let in_tags = |word: &str| tags.iter().any(|tag| tag.contains(word));
+            let held = |word: &&str| id.contains(*word) || title.contains(*word) || in_tags(word);
+            if words.is_empty() || !words.iter().all(held) {
                 return None;
             }
+
+            let share = |weight: f64, holds: &dyn Fn(&str) -> bool| {
+                let count = words.iter().filter(|word| holds(word)).count();
+                (count > 0).then_some(weight * count as f64 / words.len() as f64)
+            };
+            let named = |field: &str, exact: f64, partial: f64| match field == text {
+                true => Some(exact),
+                false => share(partial, &|word| field.contains(word)),
+            };
+            let id = named(&id, weights.id_exact, weights.id_partial);
+            let title = named(&title, weights.title_exact, weights.title_partial);
+            let tags = share(weights.tag, &in_tags);
+            let score = id.unwrap_or(0.0) + title.unwrap_or(0.0) + tags.unwrap_or(0.0);
 
             Some(SearchEntry {
                 node: NodeRef::from_node(node),
@@ -169,6 +158,31 @@ mod tests {
         assert_eq!(hits[0].components.id, Some(w.id_partial));
         assert_eq!(hits[0].components.title, Some(w.title_partial));
         assert_eq!(hits[0].components.tags, Some(w.tag));
+    }
+
+    #[test]
+    fn every_word_has_to_stand_in_some_field() {
+        let w = SearchWeights::default();
+        let g = graph(vec![
+            node("both", "Auth session", &[]),
+            node("parted", "Session store", &["auth"]),
+            node("half", "Session", &[]),
+            node("exact", "Session auth", &[]),
+        ]);
+        let found: Vec<(String, f64)> = search(&g, &w, " session  auth ", None)
+            .into_iter()
+            .map(|hit| (hit.node.id, hit.score))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("both".to_string(), w.title_partial),
+                ("exact".to_string(), w.title_partial),
+                ("parted".to_string(), (w.title_partial + w.tag) / 2.0),
+            ]
+        );
+        assert_eq!(search(&g, &w, "session auth", None)[0].node.id, "exact");
+        assert!(search(&g, &w, " ", None).is_empty());
     }
 
     #[test]

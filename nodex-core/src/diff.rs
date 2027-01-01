@@ -35,12 +35,6 @@ pub struct GraphDiff {
     /// instead of re-reading files. New / removed nodes never appear
     /// here (those are captured by `added_nodes` / `removed_nodes`);
     /// only ids present in both snapshots produce a [`BodyChange`].
-    ///
-    /// Not serialised — `git diff` already shows body text changes for
-    /// any external reviewer that wants them, and the rule layer is
-    /// the only in-tree consumer. Keeping the field internal-only
-    /// avoids advertising an envelope axis that has no audience.
-    #[serde(skip)]
     pub body_changes: Vec<BodyChange>,
     /// The documents whose own text names something it did not, or no longer
     /// does: written differently, or reaching a document that came or went.
@@ -106,10 +100,15 @@ pub struct FieldChange {
 /// guarantees it underwrites.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct BodyChange {
+    /// The document whose text changed; `git diff` shows how.
     pub id: String,
+    #[serde(skip)]
     pub before_hash: String,
+    #[serde(skip)]
     pub after_hash: String,
+    #[serde(skip)]
     pub before_lines_hash: Vec<String>,
+    #[serde(skip)]
     pub after_lines_hash: Vec<String>,
 }
 

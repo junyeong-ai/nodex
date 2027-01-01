@@ -875,7 +875,7 @@ impl Planned {
     pub(crate) fn changes_its_file(&self) -> bool {
         self.revision
             .as_ref()
-            .is_none_or(|revision| *revision != crate::hash::sha256_hex(&self.written()))
+            .is_none_or(|revision| *revision != crate::hash::sha256_hex(self.written()))
     }
 
     /// The text the file will hold.

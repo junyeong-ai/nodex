@@ -28,9 +28,10 @@ fn classify_reads_each_path_from_the_configuration_without_a_graph() {
         "---\nid: declared\nkind: adr\nstatus: active\n---\n# Kept\n",
     );
 
+    let absolute = root.join("docs/decisions/0001-kept.md");
     let data = run_json(nodex(root).args([
         "classify",
-        "docs/decisions/0001-kept.md",
+        absolute.to_str().unwrap(),
         "./docs/decisions/0002-new.md",
         "docs/guide.md",
         "docs/drafts/wip.md",

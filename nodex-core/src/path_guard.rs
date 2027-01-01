@@ -113,8 +113,9 @@ pub(crate) fn collapse(path: &Path) -> String {
 /// nodex's path language is forward-slashed on every platform; the
 /// scanner's globs, the JSON serializer, and the lookup surface all
 /// fold already, and a write seam that doesn't would materialize a
-/// file the graph addresses under a different key — then refuse
-/// traversal / absolute forms, then collapse `.` segments, then
+/// file the graph addresses under a different key — then read a path
+/// anchored at the project's own root from there, and refuse traversal and
+/// any other absolute form, then collapse `.` segments, then
 /// take each name as the project knows it ([`entry_name`]) and
 /// refuse a spelling the filesystem does not use. Every downstream consumer (id
 /// inference, scope probes, reference rewriting, the write itself)
@@ -129,7 +130,15 @@ pub(crate) fn collapse(path: &Path) -> String {
 /// source and destination, `check --content`, `classify`) are exactly
 /// this function's callers.
 pub fn normalize_doc_path(root: &Path, input: &str) -> Result<String> {
-    let folded = forward_str(input);
+    let anchored = Path::new(input).has_root().then(|| Path::new(input));
+    let named = match anchored {
+        Some(path) => strip_within_root(path, root)
+            .ok_or_else(|| Error::OutsideRoot(path.to_path_buf()))?
+            .to_string_lossy()
+            .into_owned(),
+        None => input.to_string(),
+    };
+    let folded = forward_str(&named);
     let p = Path::new(&folded);
     reject_traversal(p)?;
     let collapsed: PathBuf = p
@@ -268,8 +277,7 @@ pub fn reject_traversal(rel_path: &Path) -> Result<()> {
 /// integrations supply either. A relative path is read against the
 /// project root, never the working directory. Mutation and write-gate
 /// surfaces use
-/// [`normalize_doc_path`] instead, which refuses anything that isn't
-/// already project-relative.
+/// [`normalize_doc_path`] instead, which refuses a `..` wherever it leads.
 pub fn normalize_for_lookup(input: &str, root: &Path) -> Result<String> {
     let p = Path::new(input);
     let rel = if p.has_root() || input.starts_with('\\') {
@@ -327,16 +335,21 @@ fn strip_within_root(input: &Path, root: &Path) -> Option<PathBuf> {
     if let Ok(rel) = input.strip_prefix(root) {
         return Some(rel.to_path_buf());
     }
-    // Symlink-equivalent fallback. Canonicalise both sides via the
-    // filesystem; if either side can't be canonicalised (missing
-    // file, unreadable directory) the input is not addressable as a
-    // path under the project, so no relative form exists.
+    // Symlink-equivalent fallback: the root is looked for among the input's
+    // own ancestors, so a file not there yet has a relative form too, and a
+    // link below the root keeps its name. An input that reaches the project
+    // past its root has the form of the file it reaches.
     let canonical_root = std::fs::canonicalize(root).ok()?;
-    let canonical_input = std::fs::canonicalize(input).ok()?;
-    canonical_input
-        .strip_prefix(&canonical_root)
+    let above = (input.ancestors())
+        .find(|above| std::fs::canonicalize(above).is_ok_and(|found| found == canonical_root));
+    match above {
+        Some(above) => input.strip_prefix(above).ok().map(PathBuf::from),
+        None => (std::fs::canonicalize(input)
+            .ok()?
+            .strip_prefix(&canonical_root))
         .ok()
-        .map(PathBuf::from)
+        .map(PathBuf::from),
+    }
 }
 
 /// Return `true` when the given absolute path is a symlink.

@@ -1476,26 +1476,17 @@ fn query_search_rejects_unknown_status() {
 }
 
 #[test]
-fn query_search_rejects_empty_keyword() {
-    // An empty keyword is a substring of every document, so it would
-    // "match" the whole corpus — the opposite of a keyword search. It is
-    // refused loud (INVALID_ARGUMENT), symmetric with the unknown-status and
-    // zero-limit guards.
+fn a_search_needs_a_word() {
     let tmp = scratch();
     seed_listing_corpus(tmp.path());
-    let output = nodex(tmp.path())
-        .args(["query", "search", ""])
-        .output()
-        .expect("ran");
-    assert!(!output.status.success(), "empty keyword must fail loud");
-    let env: Value = serde_json::from_slice(&output.stdout).expect("JSON envelope");
-    assert_eq!(env["error"]["code"], "INVALID_ARGUMENT");
-    assert!(
-        env["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("must not be empty")
-    );
+    for asked in ["", " "] {
+        let refused = nodex(tmp.path())
+            .args(["query", "search", asked])
+            .output()
+            .expect("ran");
+        let env: Value = serde_json::from_slice(&refused.stdout).expect("JSON envelope");
+        assert_eq!(env["error"]["code"], "INVALID_ARGUMENT", "{env}");
+    }
 }
 
 #[test]
@@ -1919,4 +1910,18 @@ fn a_chain_names_the_successor_it_could_not_follow() {
     let chain = asked();
     assert_eq!(chain["unresolved"], json!([]));
     assert_eq!(chain["total"], 2);
+}
+
+/// `--missing` asks what a document writes, so a field the build inferred is
+/// missing: it is what `require_explicit` will ask for.
+#[test]
+fn a_field_the_build_inferred_is_missing() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(root, "nodex.toml", "");
+    write_doc(root, "a.md", "---\nkind: generic\n---\n# A\n");
+    write_doc(root, "b.md", "# B\n");
+    let missing = run_json(nodex(root).args(["query", "nodes", "--missing", "kind"]));
+    assert_eq!(missing["total"], 1);
+    assert_eq!(missing["items"][0]["path"], "b.md");
 }

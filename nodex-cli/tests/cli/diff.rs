@@ -165,7 +165,7 @@ fn impact_names_direct_dependents_unless_asked_for_more_hops() {
 }
 
 #[test]
-fn diff_reports_added_node_between_two_commits() {
+fn diff_reports_an_added_document_and_a_changed_text() {
     let tmp = scratch();
     let root = tmp.path();
     init_project(root);
@@ -190,6 +190,11 @@ fn diff_reports_added_node_between_two_commits() {
         "docs/b.md",
         "---\nid: doc-b\ntitle: B\nkind: generic\nstatus: active\n---\n# B\n",
     );
+    write_doc(
+        root,
+        "docs/a.md",
+        "---\nid: doc-a\ntitle: A\nkind: generic\nstatus: active\n---\n# A\n\nReworded.\n",
+    );
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "add b"]);
 
@@ -202,6 +207,7 @@ fn diff_reports_added_node_between_two_commits() {
         .filter_map(|n| n.get("id").and_then(Value::as_str))
         .collect();
     assert_eq!(added, vec!["doc-b"]);
+    assert_eq!(data["body_changes"], serde_json::json!([{ "id": "doc-a" }]));
 }
 
 /// Every way a branch breaks a reference, each in a file the break is not in:

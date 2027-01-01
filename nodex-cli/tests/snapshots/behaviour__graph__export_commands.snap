@@ -143,8 +143,8 @@ exit: 0
         ],
         "positionals": [
           {
-            "name": "keyword",
-            "repeatable": false,
+            "name": "words",
+            "repeatable": true,
             "required": true
           }
         ],

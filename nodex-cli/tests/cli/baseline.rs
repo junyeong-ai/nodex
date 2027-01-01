@@ -57,11 +57,7 @@ fn a_check_says_which_commit_its_locks_compared_with() {
         (lock, answer["baseline"].clone(), answer["since"].clone())
     };
     let head = |name: &str| {
-        let out = std::process::Command::new("git")
-            .args(["rev-parse", name])
-            .current_dir(root)
-            .output()
-            .unwrap();
+        let out = git(&["rev-parse", name]);
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     };
     let main = head("main");

@@ -145,23 +145,16 @@ pub(crate) fn run_nodes(root: &Path, args: NodesArgs, pretty: bool) -> Result<()
 }
 
 pub(crate) fn run_search(root: &Path, args: SearchArgs, pretty: bool) -> Result<()> {
-    let keyword = &args.keyword;
+    let text = args.words.join(" ");
     let statuses: Option<Vec<String>> = args.status.map(|value| {
         value
             .split(',')
             .map(|status| status.trim().to_string())
             .collect()
     });
-    // An empty keyword is a substring of every document, so it would
-    // "match" the whole corpus at partial weight — the opposite of a
-    // keyword search and a silent surprise, not an error the operator
-    // intended. Refuse it up front (no config needed), symmetric with the
-    // other degenerate-input guards (`--status`, `--limit`).
-    if keyword.is_empty() {
+    if text.trim().is_empty() {
         return Err(nodex_core::error::Error::InvalidArgument(
-            "search keyword must not be empty — an empty keyword matches every document, \
-             which is never a meaningful search"
-                .into(),
+            "a search needs at least one word; `nodex query nodes` lists every document".into(),
         )
         .into());
     }
@@ -180,7 +173,7 @@ pub(crate) fn run_search(root: &Path, args: SearchArgs, pretty: bool) -> Result<
     let BuildOutcome {
         graph, warnings, ..
     } = builder::read(root, &config)?;
-    let items = nodex_core::search(&graph, &config.search.weights, keyword, statuses.as_deref());
+    let items = nodex_core::search(&graph, &config.search.weights, &text, statuses.as_deref());
     emit_read_with(
         Listing::capped(items, args.limit),
         warnings,
