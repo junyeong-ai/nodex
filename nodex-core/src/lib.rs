@@ -91,7 +91,7 @@ pub use query::traverse::{
     BacklinkEntry, ChainEntry, CoveredByEntry, IncomingEdgeRef, NodeEntry, OutgoingEdgeRef,
     find_backlinks, find_chain, find_covered_by, find_node_entry,
 };
-pub use query::{DetectionOutcome, NodeRef, RankingOutcome};
+pub use query::{DetectionOutcome, Listing, NodeRef, RankingOutcome};
 pub use rules::{
     CheckReport, Comparison, DocumentPart, DriftHotspot, Rule, RuleContext, Severity, Since,
     SkippedRule, ValueKind, Violation, ViolationDetails, check, preflight,

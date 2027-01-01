@@ -3,7 +3,9 @@ use std::path::Path;
 
 use nodex_core::builder::{self, BuildOutcome};
 
-use crate::format::{ItemsEnvelope, emit_read_with};
+use nodex_core::Listing;
+
+use crate::format::emit_read_with;
 
 use super::{reject_zero_u32, reject_zero_usize};
 
@@ -21,18 +23,11 @@ pub(crate) fn run_backlinks(
         graph, warnings, ..
     } = builder::read_with_citations(root, &config)?;
     graph.require_node(node_id)?;
-    let ItemsEnvelope {
-        items,
-        total,
-        returned,
-    } = ItemsEnvelope::capped(
-        nodex_core::query::traverse::find_backlinks(&graph, node_id),
-        limit,
-    );
     let listing = nodex_core::query::traverse::BacklinkListing {
-        items,
-        total,
-        returned,
+        listing: Listing::capped(
+            nodex_core::query::traverse::find_backlinks(&graph, node_id),
+            limit,
+        ),
         citations: graph.citations_of(node_id).into_iter().cloned().collect(),
     };
     emit_read_with(listing, warnings, &config, pretty);
@@ -46,7 +41,7 @@ pub(crate) fn run_chain(root: &Path, node_id: &str, pretty: bool) -> Result<()> 
     } = builder::read(root, &config)?;
     graph.require_node(node_id)?;
     let items = nodex_core::query::traverse::find_chain(&graph, node_id);
-    emit_read_with(ItemsEnvelope::new(items), warnings, &config, pretty);
+    emit_read_with(Listing::new(items), warnings, &config, pretty);
     Ok(())
 }
 
@@ -138,7 +133,7 @@ pub(crate) fn run_covered_by(root: &Path, code_paths: &[String], pretty: bool) -
         &normalised.iter().map(String::as_str).collect::<Vec<_>>(),
         &config.parser.extensions,
     );
-    emit_read_with(ItemsEnvelope::new(items), warnings, &config, pretty);
+    emit_read_with(Listing::new(items), warnings, &config, pretty);
     Ok(())
 }
 
@@ -213,11 +208,6 @@ pub(crate) fn run_components(
         graph, warnings, ..
     } = builder::read(root, &config)?;
     let items = nodex_core::query::structure::find_components(&graph, max_size);
-    emit_read_with(
-        ItemsEnvelope::capped(items, limit),
-        warnings,
-        &config,
-        pretty,
-    );
+    emit_read_with(Listing::capped(items, limit), warnings, &config, pretty);
     Ok(())
 }

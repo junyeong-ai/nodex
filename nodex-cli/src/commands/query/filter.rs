@@ -6,7 +6,9 @@ use nodex_core::query::recent::{RecentFilter, RecentSince};
 
 use nodex_core::builder::{self, BuildOutcome};
 
-use crate::format::{ItemsEnvelope, emit_read_with};
+use nodex_core::Listing;
+
+use crate::format::emit_read_with;
 
 use super::{
     NodesArgs, RecentArgs, SearchArgs, reject_empty_csv_entries, reject_unknown_vocabulary,
@@ -131,7 +133,7 @@ pub(crate) fn run_nodes(root: &Path, args: NodesArgs, pretty: bool) -> Result<()
         None => nodex_core::find_nodes_projected(&graph, &filter, &spine_fields, &extra_fields),
     };
     emit_read_with(
-        ItemsEnvelope::capped(items, args.limit),
+        Listing::capped(items, args.limit),
         warnings,
         &config,
         pretty,
@@ -177,7 +179,7 @@ pub(crate) fn run_search(root: &Path, args: SearchArgs, pretty: bool) -> Result<
     } = builder::read(root, &config)?;
     let items = nodex_core::search(&graph, &config.search.weights, keyword, statuses.as_deref());
     emit_read_with(
-        ItemsEnvelope::capped(items, args.limit),
+        Listing::capped(items, args.limit),
         warnings,
         &config,
         pretty,
@@ -211,7 +213,7 @@ pub(crate) fn run_recent(root: &Path, args: RecentArgs, pretty: bool, today: Dat
     };
     let items = nodex_core::query::recent::find_recent(&graph, &filter, today);
     emit_read_with(
-        ItemsEnvelope::capped(items, Some(args.limit)),
+        Listing::capped(items, Some(args.limit)),
         warnings,
         &config,
         pretty,

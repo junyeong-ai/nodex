@@ -5,6 +5,10 @@ expression: observed
 exit: 0
 {
   "data": {
+    "candidates": {
+      "items": [],
+      "total": 0
+    },
     "content": "---\nid: \"adr-swept\"\ntitle: \"Swept\"\nkind: \"adr\"\nstatus: \"active\"\ncreated: 2026-06-15\n---\n\n# Swept\n",
     "id": "adr-swept",
     "path": "docs/decisions/swept.md",

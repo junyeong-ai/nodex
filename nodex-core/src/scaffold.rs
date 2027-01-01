@@ -71,8 +71,8 @@ pub struct ScaffoldResult {
     pub path: PathBuf,
     pub content: String,
     pub written: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub candidates: Vec<crate::SimilarityEntry>,
+    /// Documents like the new one, to compare before keeping both.
+    pub candidates: crate::Listing<crate::SimilarityEntry>,
 }
 
 /// `--field` keys with a canonical source that `fields` must not shadow.
@@ -851,12 +851,14 @@ fn similar_candidates(
     id: &str,
     graph: &Graph,
     config: &Config,
-) -> Result<Vec<crate::SimilarityEntry>> {
+) -> Result<crate::Listing<crate::SimilarityEntry>> {
     let target = crate::SimilarityTarget::Node(id);
     let filter = crate::SimilarityFilter::default();
-    let mut candidates = crate::compute_similarity(graph, config, &target, &filter)?.entries;
-    candidates.truncate(config.similarity.default_limit);
-    Ok(candidates)
+    let ranked = crate::compute_similarity(graph, config, &target, &filter)?;
+    Ok(crate::Listing::capped(
+        ranked.entries,
+        Some(config.similarity.default_limit),
+    ))
 }
 
 #[cfg(test)]

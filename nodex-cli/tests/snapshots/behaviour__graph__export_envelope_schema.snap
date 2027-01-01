@@ -1607,6 +1607,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A list answer, in the query's deterministic order.",
         "properties": {
           "items": {
             "items": {
@@ -1615,6 +1616,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -1623,6 +1625,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -1632,7 +1635,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "Listing",
         "type": "object"
       },
       "diff": {
@@ -3391,7 +3394,7 @@ exit: 0
         "description": "Everything naming one document: the documents, and the files outside the\ngraph.",
         "properties": {
           "citations": {
-            "description": "Where files `[citations]` names cite the document, and where the\ndocuments among them write its path without referring to it. Never\ncapped.",
+            "description": "Where files `[citations]` names cite the document, and where the\ndocuments among them write its path without referring to it. Not\ncounted in `total`, and never cut.",
             "items": {
               "$ref": "#/$defs/Citation"
             },
@@ -3404,6 +3407,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -3412,7 +3416,7 @@ exit: 0
             ]
           },
           "total": {
-            "description": "References by documents; `citations` is not counted here.",
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -3457,6 +3461,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A list answer, in the query's deterministic order.",
         "properties": {
           "items": {
             "items": {
@@ -3465,6 +3470,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -3473,6 +3479,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -3482,7 +3489,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "Listing",
         "type": "object"
       },
       "query.components": {
@@ -3545,6 +3552,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A list answer, in the query's deterministic order.",
         "properties": {
           "items": {
             "items": {
@@ -3553,6 +3561,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -3561,6 +3570,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -3570,7 +3580,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "Listing",
         "type": "object"
       },
       "query.covered-by": {
@@ -3617,6 +3627,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A list answer, in the query's deterministic order.",
         "properties": {
           "items": {
             "items": {
@@ -3625,6 +3636,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -3633,6 +3645,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -3642,7 +3655,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "Listing",
         "type": "object"
       },
       "query.dependents": {
@@ -5807,6 +5820,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A list answer, in the query's deterministic order.",
         "properties": {
           "items": {
             "items": {
@@ -5815,6 +5829,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -5823,6 +5838,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -5832,7 +5848,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "Listing",
         "type": "object"
       },
       "query.orphans": {
@@ -5874,7 +5890,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "A bounded detection listing with the population the detector could judge.",
+        "description": "A detection listing with the population the detector could judge.",
         "properties": {
           "items": {
             "items": {
@@ -5883,6 +5899,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -5896,6 +5913,7 @@ exit: 0
             "type": "integer"
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -5982,6 +6000,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A list answer, in the query's deterministic order.",
         "properties": {
           "items": {
             "items": {
@@ -5990,6 +6009,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -5998,6 +6018,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -6007,7 +6028,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "Listing",
         "type": "object"
       },
       "query.search": {
@@ -6081,6 +6102,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A list answer, in the query's deterministic order.",
         "properties": {
           "items": {
             "items": {
@@ -6089,6 +6111,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -6097,6 +6120,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -6106,7 +6130,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "Listing",
         "type": "object"
       },
       "query.similar": {
@@ -6178,6 +6202,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A list answer, in the query's deterministic order.",
         "properties": {
           "items": {
             "items": {
@@ -6186,6 +6211,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -6194,6 +6220,7 @@ exit: 0
             ]
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -6203,7 +6230,7 @@ exit: 0
           "items",
           "total"
         ],
-        "title": "ItemsEnvelopeShape",
+        "title": "Listing",
         "type": "object"
       },
       "query.stale": {
@@ -6250,7 +6277,7 @@ exit: 0
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "A bounded detection listing with the population the detector could judge.",
+        "description": "A detection listing with the population the detector could judge.",
         "properties": {
           "items": {
             "items": {
@@ -6259,6 +6286,7 @@ exit: 0
             "type": "array"
           },
           "returned": {
+            "description": "How many `items` holds; absent when that is every match.",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -6272,6 +6300,7 @@ exit: 0
             "type": "integer"
           },
           "total": {
+            "description": "Every match, whether or not `items` holds it.",
             "format": "uint",
             "minimum": 0,
             "type": "integer"
@@ -6544,6 +6573,37 @@ exit: 0
       },
       "scaffold": {
         "$defs": {
+          "Listing": {
+            "description": "A list answer, in the query's deterministic order.",
+            "properties": {
+              "items": {
+                "items": {
+                  "$ref": "#/$defs/SimilarityEntry"
+                },
+                "type": "array"
+              },
+              "returned": {
+                "description": "How many `items` holds; absent when that is every match.",
+                "format": "uint",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "total": {
+                "description": "Every match, whether or not `items` holds it.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "items",
+              "total"
+            ],
+            "type": "object"
+          },
           "SimilarityComponents": {
             "description": "Jaccard overlaps. Omitted fields have no target-side set to compare.",
             "properties": {
@@ -6614,10 +6674,8 @@ exit: 0
         "description": "Outcome of a scaffold request. When `write = false` (dry-run),\n`written` is `false` and the file is untouched.\n\nAdvisory notes the caller might want to surface live in the\nseparate `Vec<String>` returned alongside this struct, never on the\nstruct itself — the JSON envelope contract puts `warnings` at the\nenvelope level, not inside `data`.",
         "properties": {
           "candidates": {
-            "items": {
-              "$ref": "#/$defs/SimilarityEntry"
-            },
-            "type": "array"
+            "$ref": "#/$defs/Listing",
+            "description": "Documents like the new one, to compare before keeping both."
           },
           "content": {
             "type": "string"
@@ -6636,7 +6694,8 @@ exit: 0
           "id",
           "path",
           "content",
-          "written"
+          "written",
+          "candidates"
         ],
         "title": "ScaffoldResult",
         "type": "object"

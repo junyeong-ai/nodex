@@ -75,68 +75,6 @@ pub struct Envelope<T: Serialize> {
     pub warnings: Vec<Warning>,
 }
 
-/// Canonical `{ items: [...], total: N }` payload for every list-style
-/// query response. `total` is always the number of *matching* results;
-/// when a `--limit` cap returns fewer, `returned` carries the shipped
-/// count so truncation is always announced — a capped response can
-/// never read as "this is everything" (no silent truncation).
-///
-/// Constructing through [`ItemsEnvelope::new`] /
-/// [`ItemsEnvelope::capped`] keeps the three fields in lockstep — the
-/// single seam where the invariant lives, so no command can ship them
-/// out of sync. `capped` is the only place a result is truncated: core
-/// query functions return complete deterministic results, and
-/// presentation capping (token economy) happens here.
-#[derive(Serialize)]
-pub struct ItemsEnvelope<T: Serialize> {
-    pub items: Vec<T>,
-    pub total: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub returned: Option<usize>,
-}
-
-impl<T: Serialize> ItemsEnvelope<T> {
-    pub fn with_coverage(
-        self,
-        subjects: usize,
-        unjudged: usize,
-    ) -> nodex_core::query::DetectionListing<T> {
-        nodex_core::query::DetectionListing {
-            items: self.items,
-            total: self.total,
-            returned: self.returned,
-            subjects,
-            unjudged,
-        }
-    }
-
-    pub fn new(items: Vec<T>) -> Self {
-        let total = items.len();
-        Self {
-            items,
-            total,
-            returned: None,
-        }
-    }
-
-    /// Cap `items` to `limit` (if set), recording the matching count in
-    /// `total` and — only when the cap actually dropped entries — the
-    /// shipped count in `returned`. Items must already be in their
-    /// query's deterministic order; the cap keeps the prefix.
-    pub fn capped(mut items: Vec<T>, limit: Option<usize>) -> Self {
-        let total = items.len();
-        if let Some(n) = limit {
-            items.truncate(n);
-        }
-        let returned = (items.len() < total).then_some(items.len());
-        Self {
-            items,
-            total,
-            returned,
-        }
-    }
-}
-
 impl<T: Serialize> Envelope<T> {
     pub fn success(data: T) -> Self {
         Self {

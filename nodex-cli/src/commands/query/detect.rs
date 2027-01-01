@@ -4,7 +4,9 @@ use std::path::Path;
 
 use nodex_core::builder::{self, BuildOutcome};
 
-use crate::format::{ItemsEnvelope, emit_read_with};
+use nodex_core::query::{DetectionListing, Listing};
+
+use crate::format::emit_read_with;
 
 use super::reject_zero_usize;
 
@@ -23,8 +25,11 @@ pub(crate) fn run_orphans(
     } = builder::read_with_citations(root, &config)?;
     let outcome = nodex_core::query::detect::find_orphans(&graph, &config, today);
     emit_read_with(
-        ItemsEnvelope::capped(outcome.entries, limit)
-            .with_coverage(outcome.subjects, outcome.unjudged),
+        DetectionListing {
+            listing: Listing::capped(outcome.entries, limit),
+            subjects: outcome.subjects,
+            unjudged: outcome.unjudged,
+        },
         warnings,
         &config,
         pretty,
@@ -60,8 +65,11 @@ pub(crate) fn run_stale(
         }
     };
     emit_read_with(
-        ItemsEnvelope::capped(outcome.entries, limit)
-            .with_coverage(outcome.subjects, outcome.unjudged),
+        DetectionListing {
+            listing: Listing::capped(outcome.entries, limit),
+            subjects: outcome.subjects,
+            unjudged: outcome.unjudged,
+        },
         warnings,
         &config,
         pretty,

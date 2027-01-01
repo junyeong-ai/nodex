@@ -424,6 +424,18 @@ fn scaffold_returns_comparison_candidates_without_a_replacement_warning() {
         "docs/existing.md",
         "---\nid: doc-existing\ntitle: Storage design\nkind: generic\nstatus: active\ntags: [knowledge]\n---\n# Existing\n",
     );
+    write_doc(
+        tmp.path(),
+        "docs/other.md",
+        "---\nid: doc-other\ntitle: Other\nkind: generic\nstatus: active\ntags: [knowledge]\n---\n# Other\n",
+    );
+    let config_path = tmp.path().join("nodex.toml");
+    let config = fs::read_to_string(&config_path).unwrap();
+    fs::write(
+        &config_path,
+        format!("{config}\n[similarity]\ndefault_limit = 1\n"),
+    )
+    .unwrap();
     let envelope = run_envelope(nodex(tmp.path()).args([
         "scaffold",
         "--kind",
@@ -438,12 +450,12 @@ fn scaffold_returns_comparison_candidates_without_a_replacement_warning() {
         "tags=[knowledge]",
         "--dry-run",
     ]));
-    assert_eq!(envelope["data"]["candidates"][0]["id"], "doc-existing");
-    assert_eq!(
-        envelope["data"]["candidates"][0]["components"]["title"],
-        0.0
-    );
-    assert_eq!(envelope["data"]["candidates"][0]["components"]["tags"], 1.0);
+    let candidates = &envelope["data"]["candidates"];
+    assert_eq!(candidates["items"][0]["id"], "doc-existing");
+    assert_eq!(candidates["items"][0]["components"]["title"], 0.0);
+    assert_eq!(candidates["items"][0]["components"]["tags"], 1.0);
+    assert_eq!(candidates["returned"], 1, "{candidates}");
+    assert_eq!(candidates["total"], 2, "{candidates}");
     assert!(envelope.get("warnings").is_none());
     assert!(!tmp.path().join("docs/new.md").exists());
     let overwrite = run_envelope(nodex(tmp.path()).args([
@@ -459,7 +471,10 @@ fn scaffold_returns_comparison_candidates_without_a_replacement_warning() {
         "--force",
         "--dry-run",
     ]));
-    assert!(overwrite["data"].get("candidates").is_none());
+    assert_eq!(
+        overwrite["data"]["candidates"],
+        serde_json::json!({"items": [], "total": 0})
+    );
     let manifest = nodex_core::export::export_envelope_schema();
     let schema = &manifest.per_command["scaffold"];
     let validator = jsonschema::draft202012::new(schema).unwrap();

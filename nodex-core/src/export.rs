@@ -1527,6 +1527,7 @@ fn per_command_schemas() -> Map<String, Value> {
     use crate::query::similar::SimilarityEntry;
     use crate::query::structure::{Component, Neighborhood};
     use crate::query::traverse::{BacklinkListing, ChainEntry, CoveredByEntry, NodeEntry};
+    use crate::query::{DetectionListing, Listing};
     use crate::scaffold::ScaffoldResult;
 
     let mut out: Map<String, Value> = Map::new();
@@ -1536,27 +1537,33 @@ fn per_command_schemas() -> Map<String, Value> {
     // contract and project-declared fields land in an optional `attrs`
     // map, while `NodeRef` flattened into every other entry stays
     // non-null.
-    out.insert("query.nodes".into(), items_envelope::<NodeListingEntry>());
-    out.insert("query.search".into(), items_envelope::<SearchEntry>());
+    out.insert(
+        "query.nodes".into(),
+        schema_of::<Listing<NodeListingEntry>>(),
+    );
+    out.insert("query.search".into(), schema_of::<Listing<SearchEntry>>());
     out.insert("query.backlinks".into(), schema_of::<BacklinkListing>());
-    out.insert("query.chain".into(), items_envelope::<ChainEntry>());
+    out.insert("query.chain".into(), schema_of::<Listing<ChainEntry>>());
     out.insert(
         "query.orphans".into(),
-        schema_of::<crate::query::DetectionListing<OrphanEntry>>(),
+        schema_of::<DetectionListing<OrphanEntry>>(),
     );
     out.insert(
         "query.stale".into(),
-        schema_of::<crate::query::DetectionListing<StaleEntry>>(),
+        schema_of::<DetectionListing<StaleEntry>>(),
     );
     out.insert("query.node".into(), schema_of::<NodeEntry>());
     out.insert(
         "query.covered-by".into(),
-        items_envelope::<CoveredByEntry>(),
+        schema_of::<Listing<CoveredByEntry>>(),
     );
     out.insert("query.issues".into(), schema_of::<IssueReport>());
-    out.insert("query.similar".into(), items_envelope::<SimilarityEntry>());
-    out.insert("query.recent".into(), items_envelope::<RecentEntry>());
-    out.insert("query.components".into(), items_envelope::<Component>());
+    out.insert(
+        "query.similar".into(),
+        schema_of::<Listing<SimilarityEntry>>(),
+    );
+    out.insert("query.recent".into(), schema_of::<Listing<RecentEntry>>());
+    out.insert("query.components".into(), schema_of::<Listing<Component>>());
     out.insert("query.neighborhood".into(), schema_of::<Neighborhood>());
     out.insert("query.dependents".into(), schema_of::<DependentsReport>());
 
@@ -1595,7 +1602,7 @@ fn per_command_schemas() -> Map<String, Value> {
 
     // Introspection
     out.insert("status".into(), schema_of::<crate::status::StatusReport>());
-    out.insert("classify".into(), items_envelope::<ClassifyEntry>());
+    out.insert("classify".into(), schema_of::<Listing<ClassifyEntry>>());
     out.insert(
         "history".into(),
         schema_of::<crate::history::HistoryReport>(),
@@ -1611,27 +1618,6 @@ fn per_command_schemas() -> Map<String, Value> {
 fn schema_of<T: schemars::JsonSchema>() -> Value {
     serde_json::to_value(schemars::schema_for!(T))
         .expect("schemars schema is always JSON-serialisable")
-}
-
-/// Wrap a per-item schema in the canonical list envelope every
-/// items-returning query uses: `{ items: [...], total: N, returned? }`
-/// — `total` counts every match, `returned` appears only when a
-/// `--limit` cap dropped entries (mirrors the CLI's `ItemsEnvelope`;
-/// the two shapes must stay in lockstep or a capped response fails
-/// schema validation). Built via `schema_for!` over a generic helper
-/// so `$defs` for nested types (e.g. `UnresolvedEdge` inside
-/// `IssueReport`) propagate to the outer schema root, where their names
-/// drive named-model codegen.
-fn items_envelope<T: schemars::JsonSchema>() -> Value {
-    #[derive(serde::Serialize, schemars::JsonSchema)]
-    #[allow(dead_code)] // serde never runs here — schema_for is type-driven
-    struct ItemsEnvelopeShape<T> {
-        items: Vec<T>,
-        total: usize,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        returned: Option<usize>,
-    }
-    schema_of::<ItemsEnvelopeShape<T>>()
 }
 
 #[cfg(test)]

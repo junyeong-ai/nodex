@@ -237,13 +237,42 @@ pub(crate) fn days_between_clamped(today: Date, date: Date) -> u32 {
     u32::try_from((today - date).get_days()).unwrap_or(0)
 }
 
-/// A bounded detection listing with the population the detector could judge.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct DetectionListing<T> {
+/// A list answer, in the query's deterministic order.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Listing<T> {
     pub items: Vec<T>,
+    /// Every match, whether or not `items` holds it.
     pub total: usize,
+    /// How many `items` holds; absent when that is every match.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub returned: Option<usize>,
+}
+
+impl<T> Listing<T> {
+    pub fn new(items: Vec<T>) -> Self {
+        Self::capped(items, None)
+    }
+
+    /// Keeps the first `limit` of `items`. No list is cut anywhere else, so
+    /// none is short without saying so.
+    pub fn capped(mut items: Vec<T>, limit: Option<usize>) -> Self {
+        let total = items.len();
+        if let Some(limit) = limit {
+            items.truncate(limit);
+        }
+        Self {
+            returned: (items.len() < total).then_some(items.len()),
+            total,
+            items,
+        }
+    }
+}
+
+/// A detection listing with the population the detector could judge.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DetectionListing<T> {
+    #[serde(flatten)]
+    pub listing: Listing<T>,
     pub subjects: usize,
     pub unjudged: usize,
 }

@@ -6,7 +6,9 @@ use nodex_core::query::similar::{SimilarityFilter, SimilarityTarget};
 
 use nodex_core::builder::{self, BuildOutcome};
 
-use crate::format::{ItemsEnvelope, emit_read_with};
+use nodex_core::Listing;
+
+use crate::format::emit_read_with;
 
 use super::{
     SimilarityArgs, reject_non_finite_or_out_of_unit_range, reject_unknown_vocabulary,
@@ -104,7 +106,7 @@ pub(crate) fn run_similar(root: &Path, args: SimilarityArgs, pretty: bool) -> Re
     }
     let limit = args.limit.unwrap_or(config.similarity.default_limit);
     emit_read_with(
-        ItemsEnvelope::capped(items, Some(limit)),
+        Listing::capped(items, Some(limit)),
         warnings,
         &config,
         pretty,
