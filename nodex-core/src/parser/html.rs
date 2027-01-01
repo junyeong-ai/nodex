@@ -81,8 +81,9 @@ pub(crate) fn urls(html: &str) -> Vec<Range<usize>> {
             }
         }
         if RAW_TEXT.iter().any(|raw| element.eq_ignore_ascii_case(raw)) {
-            at = (at..html.len())
-                .filter(|&close| html[close..].starts_with("</"))
+            at = html[at..]
+                .match_indices("</")
+                .map(|(close, _)| at + close)
                 .find(|close| {
                     html[close + 2..]
                         .get(..element.len())
@@ -167,6 +168,10 @@ mod tests {
             (
                 "<script>'<a href=\"no.md\">'</SCRIPT><a href=b.md>",
                 vec!["b.md"],
+            ),
+            (
+                "<style>/* 표 너비 */ </표></style><a href=\"가이드.md\">",
+                vec!["가이드.md"],
             ),
             (
                 "</a href=\"no.md\"> 1 < 2 <a href=\"unclosed.md",

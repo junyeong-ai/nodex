@@ -299,8 +299,8 @@ fn links(body: &str) -> Vec<Link> {
             Event::Html(_) => html.push(range),
             Event::End(TagEnd::HtmlBlock) => found.extend(html_links(body, &mem::take(&mut html))),
             other => {
-                if let Event::InlineHtml(_) = other {
-                    found.extend(html_links(body, std::slice::from_ref(&range)));
+                if let Event::InlineHtml(text) = &other {
+                    found.extend(html_links(body, &lines_of(body, range.clone(), text)));
                 }
                 // Extend the label end past any inline child (text, emphasis,
                 // code, …) so it lands on the `]`.
@@ -312,6 +312,20 @@ fn links(body: &str) -> Vec<Link> {
     }
     found.sort_by_key(|link| link.range.start);
     found
+}
+
+/// Where each line of `text` stands in `range` of `body`. The parser leaves out
+/// what opens a line there in a quote or a list, which is no part of the tag.
+fn lines_of(body: &str, range: Range<usize>, text: &str) -> Vec<Range<usize>> {
+    let mut at = range.start;
+    (body[range]
+        .split_inclusive('\n')
+        .zip(text.split_inclusive('\n')))
+    .map(|(line, said)| {
+        at += line.len();
+        at - said.len()..at
+    })
+    .collect()
 }
 
 /// The links of one run of HTML, whose text stands in `body` in `pieces`.
@@ -680,12 +694,18 @@ mod tests {
     fn html_that_names_a_document_is_an_edge_where_the_tag_stands() {
         let body = "> <p align=center>\n> <a\n>   href=\"docs/a.md#top\">A</a>\n\n\
                     text <a href='b.md'>b</a> ![c](c.md)\n\n\
-                    <!-- <a href=\"gone.md\"> -->\n\n`<a href=\"code.md\">` <img src=d.png>\n";
+                    <!-- <a href=\"gone.md\"> -->\n\n`<a href=\"code.md\">` <img src=d.png>\n\n\
+                    > see <a\n> href=e.md>e</a>\n";
         let found: Vec<(String, String)> = extract_links(body, &cfg())
             .into_iter()
             .map(|edge| (edge.target_path, edge.location.to_string()))
             .collect();
-        let expected = [("docs/a.md", "L3"), ("b.md", "L5"), ("c.md", "L5")];
+        let expected = [
+            ("docs/a.md", "L3"),
+            ("b.md", "L5"),
+            ("c.md", "L5"),
+            ("e.md", "L12"),
+        ];
         assert_eq!(found, expected.map(|(a, b)| (a.to_string(), b.to_string())));
     }
 
