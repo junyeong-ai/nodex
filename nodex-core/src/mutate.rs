@@ -117,9 +117,11 @@ pub(crate) fn ensure_source_revision(
 /// engage is a different fact from one that has nothing to govern, and
 /// the operator must hear the first.
 enum Binding {
-    /// No baseline configured, or no immutability rules for it to feed.
-    /// Nothing is locked and there is nothing to report.
+    /// No baseline is configured, or none this project's rules read. Nothing
+    /// is locked and there is nothing to report.
     NotApplicable,
+    /// The invocation names a baseline and no registered rule reads one.
+    Unread { baseline: String },
     /// A baseline is configured and immutability rules exist, but there
     /// is no snapshot to compare against — the project is not in a git
     /// work tree, or the ref does not carry the project. Nothing *can* be
@@ -135,7 +137,9 @@ enum Binding {
     /// baseline graph has no node for is genuinely new.
     Bound {
         repository: crate::git::Repository,
-        baseline: String,
+        /// The ref as it was named, and the commit selected for it.
+        git_ref: String,
+        commit: String,
     },
 }
 
@@ -169,19 +173,22 @@ impl BaselineBinding {
     /// have reached a lock — a `retarget` with nothing to repoint cannot
     /// report success on a baseline a `check` rejects.
     pub fn resolve(root: &Path, config: &Config) -> Result<Self> {
-        let Some(baseline) = config
-            .rules
-            .immutable_baseline
-            .as_deref()
-            .filter(|_| config.reads_a_baseline())
-        else {
+        let Some(baseline) = config.rules.immutable_baseline.clone() else {
             return Ok(Self {
                 binding: Binding::NotApplicable,
             });
         };
-        let baseline = baseline.to_string();
         let named_by = config.baseline_named_by();
         let key = named_by.key();
+        if !config.reads_a_baseline() {
+            // `nodex init` writes the config's for the lock a project may
+            // declare later. The flag is this run's, and asked for something.
+            let binding = match named_by {
+                crate::config::BaselineNamedBy::Config => Binding::NotApplicable,
+                crate::config::BaselineNamedBy::Invocation => Binding::Unread { baseline },
+            };
+            return Ok(Self { binding });
+        }
         let requires_history = config.rules.immutable_baseline_mode
             == crate::config::ImmutableBaselineMode::MergeBase
             || config.rules.immutable_history == crate::config::ImmutableHistory::Snapshot;
@@ -238,15 +245,10 @@ impl BaselineBinding {
                 ));
             }
             RefState::Unresolvable => {
-                let remedy = match named_by {
-                    crate::config::BaselineNamedBy::Config => "fix the ref or remove the baseline",
-                    crate::config::BaselineNamedBy::Invocation => {
-                        "fetch the commit or pass one this clone holds"
-                    }
-                };
                 return Err(named_by.refusal(format!(
                     "{key} {baseline:?} cannot be read (git resolves no such ref), so the \
-                     immutability rules can neither fire nor be enforced; {remedy}"
+                     immutability rules can neither fire nor be enforced; fetch it \
+                     (`fetch-depth: 0` in CI), or correct its name"
                 )));
             }
             RefState::WithoutProject(commit) => (commit, false),
@@ -279,7 +281,8 @@ impl BaselineBinding {
         Ok(Self {
             binding: Binding::Bound {
                 repository,
-                baseline: selected,
+                git_ref: baseline,
+                commit: selected,
             },
         })
     }
@@ -312,16 +315,22 @@ impl BaselineBinding {
         unbound: impl FnOnce() -> Result<Option<crate::ancestry::Ancestry>>,
     ) -> Result<BaselineProbe> {
         let mut advisories: Vec<Warning> = self.advisory().into_iter().collect();
-        let (baseline, documents, ancestry) = match &self.binding {
+        let (baseline, documents, ancestry) = match self.binding {
             Binding::Bound {
                 repository,
-                baseline,
+                git_ref,
+                commit,
             } => {
-                let graphed = build(repository, baseline)?;
+                let graphed = build(&repository, &commit)?;
                 advisories.extend(graphed.warnings);
-                (Some(graphed.graph), graphed.documents, graphed.ancestry)
+                let baseline = Baseline {
+                    graph: graphed.graph,
+                    git_ref,
+                    commit,
+                };
+                (Some(baseline), graphed.documents, graphed.ancestry)
             }
-            Binding::NotApplicable | Binding::Inert { .. } => {
+            Binding::NotApplicable | Binding::Unread { .. } | Binding::Inert { .. } => {
                 (None, Default::default(), unbound()?)
             }
         };
@@ -336,15 +345,17 @@ impl BaselineBinding {
         })
     }
 
-    /// The resolved binding and the ref it names, for the read side's
-    /// baseline materialisation. `None` when nothing is bound.
-    pub fn bound(&self) -> Option<(&crate::git::Repository, &str)> {
+    /// The repository bound, the ref as it was named and the commit selected
+    /// for it, for the read side's baseline materialisation. `None` when
+    /// nothing is bound.
+    pub fn bound(&self) -> Option<(&crate::git::Repository, &str, &str)> {
         match &self.binding {
             Binding::Bound {
                 repository,
-                baseline,
-            } => Some((repository, baseline)),
-            Binding::NotApplicable | Binding::Inert { .. } => None,
+                git_ref,
+                commit,
+            } => Some((repository, git_ref, commit)),
+            Binding::NotApplicable | Binding::Unread { .. } | Binding::Inert { .. } => None,
         }
     }
 
@@ -352,20 +363,21 @@ impl BaselineBinding {
     /// engage — the wording is constructed here and nowhere else, so a
     /// `check` and a mutation describe an unenforced lock identically.
     pub fn advisory(&self) -> Option<Warning> {
-        let Binding::Inert {
-            key,
-            baseline,
-            reason,
-        } = &self.binding
-        else {
-            return None;
-        };
-        Some(Warning::new(
-            WarningCode::BaselineInert,
-            format!(
+        let message = match &self.binding {
+            Binding::NotApplicable | Binding::Bound { .. } => return None,
+            Binding::Unread { baseline } => format!(
+                "--baseline {baseline:?} is read by nothing: the project declares no lock, and the \
+                 rules that judge how a status moved read the commits `check --since` names"
+            ),
+            Binding::Inert {
+                key,
+                baseline,
+                reason,
+            } => format!(
                 "{key} {baseline:?} is set but {reason}; immutability rules are inert this run"
             ),
-        ))
+        };
+        Some(Warning::new(WarningCode::BaselineInert, message))
     }
 }
 
@@ -418,16 +430,10 @@ fn selected_merge_base(
             };
             Err(named_by.refusal(refused(reason, remedy)))
         }
-        MergeBase::Unrelated => {
-            let remedy = match named_by {
-                BaselineNamedBy::Config => "fix the ref or remove the baseline",
-                BaselineNamedBy::Invocation => "pass a commit HEAD shares history with",
-            };
-            Err(named_by.refusal(refused(
-                format!("HEAD and {baseline} share no commit"),
-                remedy.to_string(),
-            )))
-        }
+        MergeBase::Unrelated => Err(named_by.refusal(refused(
+            format!("HEAD and {baseline} share no commit"),
+            "name one HEAD shares history with".to_string(),
+        ))),
         MergeBase::Cut => Err(crate::error::Error::Config(refused(
             format!("this shallow clone holds no commit HEAD and {baseline} share"),
             format!("fetch the history back to where HEAD and {baseline} meet"),
@@ -446,11 +452,18 @@ fn selected_merge_base(
 /// [`advisories`](Self::advisories) carries the one wording for "the configured
 /// locks did not engage", which a run must surface whether it read or wrote.
 pub struct BaselineProbe {
-    baseline: Option<crate::model::Graph>,
+    baseline: Option<Baseline>,
     /// What the baseline holds of the documents external rules judge.
     documents: Arc<crate::rules::external::PriorDocuments>,
     ancestry: Option<crate::ancestry::Ancestry>,
     advisories: Vec<Warning>,
+}
+
+/// The project at the commit a baseline selected.
+struct Baseline {
+    graph: crate::model::Graph,
+    git_ref: String,
+    commit: String,
 }
 
 /// A bound baseline, materialised: what [`BaselineBinding::snapshot`] is
@@ -471,7 +484,8 @@ impl BaselineProbe {
     /// `graph` compared with the baseline, where one is bound.
     pub fn compare(&self, graph: &crate::model::Graph) -> Option<crate::rules::Comparison> {
         self.baseline.as_ref().map(|baseline| {
-            crate::rules::Comparison::new(baseline, graph, Arc::clone(&self.documents))
+            crate::rules::Comparison::new(&baseline.graph, graph, Arc::clone(&self.documents))
+                .with_commit(&baseline.git_ref, &baseline.commit)
         })
     }
 
@@ -580,7 +594,7 @@ impl BaselineProbe {
         present: &crate::model::Graph,
         config: &Config,
     ) -> Option<String> {
-        let before = self.baseline.as_ref()?.node_by_path(rel_path)?;
+        let before = self.baseline.as_ref()?.graph.node_by_path(rel_path)?;
         let lock = Self::frozen(before, config)?;
         present.node(&before.id).is_none().then_some(lock)
     }
@@ -780,7 +794,7 @@ impl BaselineProbe {
             if !matches!(proposed_state, Proposed::Absent) {
                 continue;
             }
-            let Some(before) = baseline.node_by_path(rel_path) else {
+            let Some(before) = baseline.graph.node_by_path(rel_path) else {
                 continue;
             };
             if proposed.graph.node(&before.id).is_some() {
@@ -2360,12 +2374,16 @@ mod tests {
             nodes.insert(node.id.clone(), node);
         }
         let probe = BaselineProbe {
-            baseline: Some(crate::model::Graph::new(
-                nodes,
-                Vec::new(),
-                Vec::new(),
-                crate::model::GraphMeta::default(),
-            )),
+            baseline: Some(Baseline {
+                graph: crate::model::Graph::new(
+                    nodes,
+                    Vec::new(),
+                    Vec::new(),
+                    crate::model::GraphMeta::default(),
+                ),
+                git_ref: "HEAD".into(),
+                commit: "HEAD".into(),
+            }),
             documents: Default::default(),
             ancestry: None,
             advisories: Vec::new(),

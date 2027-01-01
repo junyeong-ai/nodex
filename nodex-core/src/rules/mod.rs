@@ -37,6 +37,22 @@ pub use detail::{DocumentPart, DriftHotspot, Evidence, ValueKind, ViolationDetai
 pub struct Comparison {
     diff: GraphDiff,
     documents: Arc<external::PriorDocuments>,
+    /// The commit `before` was read from, and the ref naming it. `None` where
+    /// it is the working tree a proposal is made on.
+    at: Option<(String, String)>,
+}
+
+/// A commit a project was compared with.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, JsonSchema)]
+pub struct ComparedWith {
+    /// The ref, as the config or the flag names it.
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+    /// The commit read for it.
+    pub commit: String,
+    /// How many documents differ from that commit. At 0 every record was
+    /// compared with itself, and nothing could have been found.
+    pub changed: usize,
 }
 
 impl Comparison {
@@ -45,11 +61,29 @@ impl Comparison {
         Self {
             diff: crate::diff::compute_diff(before, after),
             documents,
+            at: None,
         }
+    }
+
+    /// This comparison, `before` having been read from `commit` as `git_ref`
+    /// names it.
+    pub fn with_commit(mut self, git_ref: &str, commit: &str) -> Self {
+        self.at = Some((git_ref.to_string(), commit.to_string()));
+        self
     }
 
     pub fn diff(&self) -> &GraphDiff {
         &self.diff
+    }
+
+    /// The commit the project was compared with, where it was one.
+    pub fn compared_with(&self) -> Option<ComparedWith> {
+        let (git_ref, commit) = self.at.clone()?;
+        Some(ComparedWith {
+            git_ref,
+            commit,
+            changed: self.diff.changed_ids().len(),
+        })
     }
 }
 
@@ -463,8 +497,9 @@ fn lock_steps(
         return run;
     }
     // A record the baseline holds no node for is answered by a step that
-    // judges it; one a step could not read stays counted however a later
-    // step judges it (`unjudged`).
+    // changed it: one that left it alone compared it with itself. One a step
+    // could not read stays counted however a later step judges it
+    // (`unjudged`).
     let (mut guarded, authored_since) = lock_population(ctx, lock);
     let mut standing = std::collections::BTreeSet::new();
     let armed = |node: &crate::model::Node| {
@@ -499,13 +534,15 @@ fn lock_steps(
                     permitted = true;
                     continue;
                 }
-                guarded.insert(node.id.clone());
-                if before.id == node.id
+                let unchanged = before.id == node.id
                     && ((!before.content_hash.is_empty()
                         && before.path == node.path
                         && before.content_hash == node.content_hash)
-                        || same_payload(before, node))
-                {
+                        || same_payload(before, node));
+                if !(unchanged && authored_since.contains(&node.id)) {
+                    guarded.insert(node.id.clone());
+                }
+                if unchanged {
                     permitted = true;
                     continue;
                 }
@@ -992,6 +1029,8 @@ pub(crate) fn test_ctx<'a>(graph: &'a Graph, config: &'a Config) -> RuleContext<
 /// and absent, wearing a green result.
 #[derive(Debug, Clone, serde::Serialize, Default, JsonSchema)]
 pub struct CheckReport {
+    /// What the rules that judge a record against its past compared it with.
+    pub baseline: Option<ComparedWith>,
     pub violations: Vec<Violation>,
     pub skipped_rules: Vec<SkippedRule>,
     pub rule_coverage: Vec<RuleCoverage>,
@@ -1189,6 +1228,7 @@ pub(crate) fn run_rules(
     skipped.sort_by(|a, b| a.rule_id.cmp(&b.rule_id));
 
     Ok(CheckReport {
+        baseline: since.baseline().and_then(Comparison::compared_with),
         violations,
         skipped_rules: skipped,
         rule_coverage: coverage,

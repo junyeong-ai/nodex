@@ -184,6 +184,11 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
     };
 
     let result = nodex_core::CheckResult {
+        baseline: check_report.baseline,
+        since: match target.change {
+            Some(Change::Range { start, .. }) => start,
+            _ => None,
+        },
         total: violations_final.len(),
         violations: violations_final,
         skipped_rules: check_report.skipped_rules,
@@ -293,6 +298,8 @@ enum Change {
     /// it lost.
     Range {
         changes: nodex_core::diff::GraphDiff,
+        /// The commit `changes` is taken from, as the answer reports it.
+        start: Option<nodex_core::rules::ComparedWith>,
         since: String,
         gone: BTreeSet<String>,
     },
@@ -307,6 +314,7 @@ impl CheckTarget {
                 changes,
                 since,
                 gone,
+                ..
             }) if self.baseline_violations.is_none() => Since::Narrowed {
                 baseline,
                 changes,
@@ -718,12 +726,12 @@ fn resolve_diff(
                 .heads()
                 .context("the commits the project is at could not be read")?;
             let (start, warning) = since.start_of_change(&repository, &heads)?;
-            Some((repository, start, source, warning))
+            Some((repository, git_ref, start, source, warning))
         }
         None => None,
     };
     let (mut prior, changes, since) = match &named {
-        Some((repository, start, source, _)) => {
+        Some((repository, git_ref, start, source, _)) => {
             let report_steps = if config.rules.immutable_baseline.is_some() {
                 super::git_checkout::Steps::None
             } else {
@@ -731,6 +739,7 @@ fn resolve_diff(
             };
             let mut prior = super::git_checkout::diff_against_ref(
                 repository,
+                git_ref,
                 start,
                 config,
                 current,
@@ -766,7 +775,11 @@ fn resolve_diff(
     let change = match changes {
         Some((BaselineResolution::Resolved(baseline), source)) => {
             prior.unread.extend(baseline.warnings);
-            Some((baseline.comparison.diff().clone(), source))
+            Some((
+                baseline.comparison.compared_with(),
+                baseline.comparison.diff().clone(),
+                source,
+            ))
         }
         Some((BaselineResolution::Inert { warning }, _)) => {
             prior.unread.push(warning);
@@ -776,9 +789,11 @@ fn resolve_diff(
         }
         Some((BaselineResolution::NotApplicable, _)) => None,
         None => match (&prior.baseline, since) {
-            (BaselineResolution::Resolved(baseline), Some(source)) => {
-                Some((baseline.comparison.diff().clone(), source))
-            }
+            (BaselineResolution::Resolved(baseline), Some(source)) => Some((
+                baseline.comparison.compared_with(),
+                baseline.comparison.diff().clone(),
+                source,
+            )),
             (BaselineResolution::Inert { .. }, Some(_)) => {
                 prior.unread.push(nodex_core::Warning::new(nodex_core::WarningCode::GateSuppression,
                     "--since could not be resolved into a set of changed nodes, so the report covers every node rather than the scope requested"));
@@ -788,16 +803,19 @@ fn resolve_diff(
         },
     };
     let change = match (change, &named) {
-        (Some((changes, since)), Some((repository, start, ..))) => Some(Change::Range {
-            changes,
-            since,
-            gone: repository
-                .removed_since(start.object(), &[])
-                .context("the files the change removed could not be listed")?
-                .iter()
-                .map(|path| nodex_core::path_guard::forward_string(path))
-                .collect(),
-        }),
+        (Some((compared, changes, since)), Some((repository, _, start, ..))) => {
+            Some(Change::Range {
+                start: compared,
+                changes,
+                since,
+                gone: repository
+                    .removed_since(start.object(), &[])
+                    .context("the files the change removed could not be listed")?
+                    .iter()
+                    .map(|path| nodex_core::path_guard::forward_string(path))
+                    .collect(),
+            })
+        }
         _ => None,
     };
     let Prior {
@@ -821,7 +839,7 @@ fn resolve_diff(
         BaselineResolution::NotApplicable => None,
     };
     let carried = match &named {
-        Some((repository, start, ..)) if args.introduced => {
+        Some((repository, _, start, ..)) if args.introduced => {
             Some(super::git_checkout::violations_at(
                 repository,
                 start,

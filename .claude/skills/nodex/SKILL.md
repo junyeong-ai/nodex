@@ -76,6 +76,7 @@ documents alone: code that names the old one is yours to read and repoint.
 
 - Exit 0 from `check` is not "valid" until you have read `warnings`, `skipped_rules`, and
   the `rule_coverage` rows with `subjects: 0` or `unjudged` above 0.
+  Where `baseline.changed` is 0, a lock compared each record with itself.
 - `check --since` covers only what the range touched and does not mention standing errors.
   Gate with `check`; `query issues` exits 0 whatever it lists.
 - `NOT_FOUND` also covers a file that does not parse, which `nodex check` reports, and one

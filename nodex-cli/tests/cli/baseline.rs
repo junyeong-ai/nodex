@@ -12,6 +12,107 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
+/// A clean verdict says what it was clean against. A record whose id the
+/// baseline never held was compared with nothing, and the commit that brought
+/// it compared it with nothing either, so it stays counted once committed; and
+/// a run that compared a commit with itself says so.
+#[test]
+fn a_check_says_which_commit_its_locks_compared_with() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let git = git_runner(root);
+    fs::write(
+        root.join("nodex.toml"),
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n\
+         [statuses]\nallowed = [\"active\", \"archived\"]\nterminal = [\"archived\"]\n\
+         initial = \"active\"\n\
+         [[rules.body_immutable]]\nname = \"rec\"\nmode = \"frozen\"\n",
+    )
+    .unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    write_doc(
+        root,
+        "docs/a.md",
+        "---\nstatus: archived\n---\n# A\n\nDecided.\n",
+    );
+    write_doc(root, "docs/b.md", "---\nstatus: archived\n---\n# B\n");
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    git(&["checkout", "-q", "-b", "work"]);
+    git(&["mv", "docs/a.md", "docs/moved.md"]);
+    write_doc(
+        root,
+        "docs/moved.md",
+        "---\nstatus: archived\n---\n# A\n\nRewritten.\n",
+    );
+    git(&["add", "-A"]);
+
+    let judged = |args: &[&str]| {
+        let answer = run_json(nodex(root).arg("check").args(args));
+        let lock = (answer["rule_coverage"].as_array().unwrap().iter())
+            .find(|row| row["rule_id"] == "body_immutable/rec")
+            .map_or(Value::Null, |row| {
+                serde_json::json!([row["subjects"], row["unjudged"]])
+            });
+        (lock, answer["baseline"].clone(), answer["since"].clone())
+    };
+    let head = |name: &str| {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", name])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let main = head("main");
+    let from_main = serde_json::json!({"ref": "main", "commit": main, "changed": 2});
+    let one_of_two = serde_json::json!([1, 1]);
+
+    let uncommitted = judged(&["--baseline", "main"]);
+    assert_eq!(
+        uncommitted,
+        (one_of_two.clone(), from_main.clone(), Value::Null)
+    );
+    git(&["commit", "-q", "-m", "move and rewrite"]);
+    let committed = judged(&["--baseline", "main"]);
+    assert_eq!(
+        committed,
+        (one_of_two.clone(), from_main.clone(), Value::Null)
+    );
+    let ranged = judged(&["--baseline", "main", "--since", "main"]);
+    assert_eq!(ranged, (one_of_two, from_main.clone(), from_main));
+
+    let (_, itself, _) = judged(&["--baseline", "HEAD"]);
+    assert_eq!(
+        itself,
+        serde_json::json!({"ref": "HEAD", "commit": head("HEAD"), "changed": 0})
+    );
+    let (lock, none, _) = judged(&[]);
+    assert_eq!(
+        (lock, none),
+        (Value::Null, Value::Null),
+        "no baseline, and the rule says so"
+    );
+}
+
+/// `--baseline` names what the locks read. Where there is no lock, nothing
+/// reads it, and a run that passed over it in silence reads as one it gated.
+#[test]
+fn a_baseline_no_lock_reads_is_said_to_be_unread() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_project(root);
+    write_doc(root, "docs/a.md", "# A\n");
+    let answer = run_envelope(nodex(root).args(["check", "--baseline", "no-such-ref"]));
+    assert_eq!(answer["warnings"][0]["code"], "baseline_inert", "{answer}");
+    assert!(
+        warning_msg(&answer["warnings"][0])
+            .unwrap()
+            .contains("declares no lock"),
+        "{answer}"
+    );
+}
+
 /// A reference into a document the baseline holds but cannot parse reached
 /// something there. Once the change deletes that document it reaches nothing,
 /// which is a change to the document holding the reference, so `--since`

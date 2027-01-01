@@ -2760,6 +2760,8 @@ mod tests {
         let schema = m.per_command.get("check").expect("check entry");
         let validator = jsonschema::draft202012::new(schema).expect("check schema must compile");
         let instance = serde_json::to_value(CheckResult {
+            baseline: None,
+            since: None,
             violations: vec![],
             skipped_rules: vec![],
             rule_coverage: vec![],

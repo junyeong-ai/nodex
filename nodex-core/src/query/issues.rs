@@ -76,6 +76,10 @@ pub struct IssueReport {
     pub orphans: Vec<OrphanEntry>,
     pub stale: Vec<StaleEntry>,
     pub unresolved_edges: Vec<UnresolvedEdge>,
+    /// What the rules that judge a record against its past compared it with.
+    /// Absent where they compared it with no commit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<crate::rules::ComparedWith>,
     pub violations: Vec<Violation>,
     /// Rules that the runner declined to evaluate, with their reason.
     /// Surfaced alongside violations so a consumer never has to guess
@@ -173,6 +177,7 @@ pub fn find_issues(
         orphans,
         stale,
         unresolved_edges,
+        baseline: report.baseline,
         violations: report.violations,
         skipped_rules: report.skipped_rules,
         rule_coverage: report.rule_coverage,

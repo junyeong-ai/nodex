@@ -277,6 +277,13 @@ pub enum ProposalChange {
 /// from what the command actually emits.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct CheckResult {
+    /// What the locks and the other rules that judge a record against its past
+    /// compared it with. Absent where they compared it with no commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<crate::rules::ComparedWith>,
+    /// Where the change `--since` reports on starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<crate::rules::ComparedWith>,
     pub violations: Vec<crate::rules::Violation>,
     /// Rules the runner declined to evaluate, with their reasons.
     /// Surfaced alongside violations so a consumer never confuses
@@ -341,6 +348,8 @@ impl CheckResult {
     pub fn reported_beside_the_list(&self, violation: &crate::rules::Violation) -> bool {
         let Self {
             standing,
+            baseline: _,
+            since: _,
             violations: _,
             total: _,
             skipped_rules: _,

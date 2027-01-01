@@ -277,6 +277,31 @@ exit: 0
               }
             ]
           },
+          "ComparedWith": {
+            "description": "A commit a project was compared with.",
+            "properties": {
+              "changed": {
+                "description": "How many documents differ from that commit. At 0 every record was\ncompared with itself, and nothing could have been found.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "commit": {
+                "description": "The commit read for it.",
+                "type": "string"
+              },
+              "ref": {
+                "description": "The ref, as the config or the flag names it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref",
+              "commit",
+              "changed"
+            ],
+            "type": "object"
+          },
           "DriftHotspot": {
             "description": "The document that contributed the most commits to a `git_drift`\ntotal — the single edge an operator should review first.",
             "properties": {
@@ -1494,6 +1519,17 @@ exit: 0
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "`check [--severity --since | --content --remove]` result. The CLI envelope is\nricher than the core [`crate::rules::CheckReport`] because it also\nexposes the post-filter violation count and the typed pass/fail flag\nthe runner uses to decide the exit code (1 vs 0). Keeping it a\ndedicated `*Result` type means the envelope-schema entry for `check`\nis derived from this struct — no hand-rolled JSON shape can drift\nfrom what the command actually emits.",
         "properties": {
+          "baseline": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ComparedWith"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the locks and the other rules that judge a record against its past\ncompared it with. Absent where they compared it with no commit."
+          },
           "has_errors": {
             "description": "`true` when any violation the rules judged has severity `Error` —\ndrives the CLI exit-code-1 contract. Read from the judged set, not\nfrom `violations`: `--severity` narrows what is listed, and a verdict\nthat followed the listing would report a project holding errors as\ngreen to whoever filtered them out of view. A finding the response\nstops reporting at all ([`Self::reported_beside_the_list`]) is\ndisclosed as `gate_suppression`, so `has_errors` disagreeing with the\nlist on screen always has a stated reason — either that warning, or\n`standing` still holding the finding the list dropped.",
             "type": "boolean"
@@ -1514,6 +1550,17 @@ exit: 0
               "$ref": "#/$defs/RuleCoverage"
             },
             "type": "array"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ComparedWith"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the change `--since` reports on starts."
           },
           "skipped_rules": {
             "description": "Rules the runner declined to evaluate, with their reasons.\nSurfaced alongside violations so a consumer never confuses\n\"rule passed\" with \"rule never ran\" — the same \"no silent\nskips\" discipline `query issues` follows.",
@@ -4971,6 +5018,31 @@ exit: 0
               }
             ]
           },
+          "ComparedWith": {
+            "description": "A commit a project was compared with.",
+            "properties": {
+              "changed": {
+                "description": "How many documents differ from that commit. At 0 every record was\ncompared with itself, and nothing could have been found.",
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "commit": {
+                "description": "The commit read for it.",
+                "type": "string"
+              },
+              "ref": {
+                "description": "The ref, as the config or the flag names it.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref",
+              "commit",
+              "changed"
+            ],
+            "type": "object"
+          },
           "DriftHotspot": {
             "description": "The document that contributed the most commits to a `git_drift`\ntotal — the single edge an operator should review first.",
             "properties": {
@@ -6346,6 +6418,17 @@ exit: 0
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "Aggregate of actionable findings and informational references.\n\nTyped listings and violations describe the same findings. Each warning or\nerror finding contributes once through its violation under `violation_<rule_id>`.\nEvery one from an unresolved edge also appears in `unresolved_edges`. An\ninformational reference is counted under its policy row's name, outside\n`summary.total`, and `nodex query issues` lists it only under `--info`.",
         "properties": {
+          "baseline": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ComparedWith"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the rules that judge a record against its past compared it with.\nAbsent where they compared it with no commit."
+          },
           "orphans": {
             "items": {
               "$ref": "#/$defs/OrphanEntry"

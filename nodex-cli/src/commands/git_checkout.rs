@@ -75,18 +75,21 @@ pub struct Current<'a> {
 /// ref.
 pub fn diff_against_ref(
     repository: &Repository,
+    git_ref: &str,
     at: &ResolvedRef,
     config: &nodex_core::Config,
     current: Current<'_>,
     steps: Steps<'_>,
 ) -> Result<Prior> {
-    prior(repository, at, config, current, steps)
+    prior(repository, git_ref, at, config, current, steps)
 }
 
-/// The baseline at `at` and the history `steps` reaches, read through one
-/// checkout where the ref carries the project.
+/// The baseline at `at`, the commit read for `git_ref`, and the history
+/// `steps` reaches, read through one checkout where the ref carries the
+/// project.
 fn prior(
     repository: &Repository,
+    git_ref: &str,
     at: &ResolvedRef,
     config: &nodex_core::Config,
     current: Current<'_>,
@@ -118,7 +121,8 @@ fn prior(
                     &baseline.graph,
                     current.graph,
                     Arc::new(baseline.documents),
-                ),
+                )
+                .with_commit(git_ref, at.object()),
                 warnings: baseline.warnings,
             })),
             baseline.ancestry,
@@ -1012,9 +1016,10 @@ pub fn baseline_diff(
     // be reporting on rules that can never fire.
     let binding = nodex_core::BaselineBinding::resolve(root, config)?;
     match binding.bound() {
-        Some((repository, git_ref)) => prior(
+        Some((repository, git_ref, commit)) => prior(
             repository,
-            &ResolvedRef::resolve(repository, git_ref)?,
+            git_ref,
+            &ResolvedRef::resolve(repository, commit)?,
             config,
             current,
             steps,
