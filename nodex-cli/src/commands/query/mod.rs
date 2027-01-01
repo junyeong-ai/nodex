@@ -8,7 +8,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use jiff::civil::Date;
 use std::path::{Path, PathBuf};
 
-use nodex_core::query::recent::{DEFAULT_LIMIT, DEFAULT_SINCE_DAYS, RecentField};
+use nodex_core::query::recent::{DEFAULT_SINCE_DAYS, RecentField};
 
 /// Query subcommands. Each variant carries exactly the arguments its
 /// query needs; the top-level dispatcher just passes this value to
@@ -212,13 +212,12 @@ pub struct SimilarityArgs {
     /// Restrict candidates to this exact project-relative parent directory.
     #[arg(long)]
     pub parent_dir: Option<PathBuf>,
-    /// Maximum candidates returned. Defaults to
-    /// `config.similarity.default_limit` — the operator-capacity cap.
+    /// Cap returned candidates (applied after ranking; `total` still
+    /// reports every match). Defaults to `similarity.default_limit`.
     #[arg(long)]
     pub limit: Option<usize>,
-    /// Opt-in score cutoff: keep only candidates whose composite
-    /// similarity is at least this value. Defaults to no cutoff
-    /// (positive-overlap candidates up to `--limit` are returned).
+    /// Count as a match only a candidate scoring at least this value.
+    /// Without it, one shared title word, tag or neighbour is a match.
     #[arg(long)]
     pub min_score: Option<f64>,
 }
@@ -239,8 +238,9 @@ pub struct RecentArgs {
     /// Which date field to consult.
     #[arg(long, value_enum, default_value_t = FieldArg::Any)]
     pub field: FieldArg,
-    /// Maximum entries returned.
-    #[arg(long, default_value_t = DEFAULT_LIMIT)]
+    /// Cap returned entries (applied after newest-first sort; `total`
+    /// still reports every match).
+    #[arg(long, default_value_t = 20)]
     pub limit: usize,
 }
 

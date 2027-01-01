@@ -84,13 +84,9 @@ pub struct Envelope<T: Serialize> {
 /// Constructing through [`ItemsEnvelope::new`] /
 /// [`ItemsEnvelope::capped`] keeps the three fields in lockstep — the
 /// single seam where the invariant lives, so no command can ship them
-/// out of sync. For plain listings (the `*Filter` tier), `capped` is
-/// the only place a result is truncated: their core query functions
-/// return complete deterministic results, and presentation capping
-/// (token economy) happens here. Selection-semantics commands (the
-/// `*Options` tier — similar, recent) deliberately
-/// select in core and wrap with `new`; their `total` is the size of
-/// the selection itself.
+/// out of sync. `capped` is the only place a result is truncated: core
+/// query functions return complete deterministic results, and
+/// presentation capping (token economy) happens here.
 #[derive(Serialize)]
 pub struct ItemsEnvelope<T: Serialize> {
     pub items: Vec<T>,

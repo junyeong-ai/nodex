@@ -853,8 +853,10 @@ fn similar_candidates(
     config: &Config,
 ) -> Result<Vec<crate::SimilarityEntry>> {
     let target = crate::SimilarityTarget::Node(id);
-    let opts = crate::SimilarityOptions::from_config(config);
-    Ok(crate::compute_similarity(graph, config, &target, &opts)?.entries)
+    let filter = crate::SimilarityFilter::default();
+    let mut candidates = crate::compute_similarity(graph, config, &target, &filter)?.entries;
+    candidates.truncate(config.similarity.default_limit);
+    Ok(candidates)
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use std::collections::{BTreeSet, BinaryHeap};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use crate::config::{Config, SimilarityWeights};
@@ -42,33 +42,21 @@ pub enum SimilarityTarget<'a> {
     Spec { title: &'a str, tags: &'a [String] },
 }
 
-#[derive(Debug, Clone)]
-pub struct SimilarityOptions {
-    pub limit: usize,
+/// Which documents are candidates. Every named field must match.
+#[derive(Debug, Clone, Default)]
+pub struct SimilarityFilter {
     pub kind: Option<String>,
     pub status: Option<String>,
     /// Exact project-relative parent directory; the CLI normalizes authored paths.
     pub parent_dir: Option<PathBuf>,
 }
 
-impl SimilarityOptions {
-    pub fn from_config(config: &Config) -> Self {
-        Self {
-            limit: config.similarity.default_limit,
-            kind: None,
-            status: None,
-            parent_dir: None,
-        }
-    }
-}
-
-/// Select positive-overlap candidates, descending by score and then by id.
-/// Filters precede ranking, so excluded documents never consume a result slot.
+/// Every positive-overlap candidate, descending by score and then by id.
 pub fn compute_similarity(
     graph: &Graph,
     config: &Config,
     target: &SimilarityTarget<'_>,
-    opts: &SimilarityOptions,
+    filter: &SimilarityFilter,
 ) -> Result<RankingOutcome<SimilarityEntry>> {
     let (title, tags, exclude_id) = match target {
         SimilarityTarget::Node(id) => {
@@ -87,98 +75,48 @@ pub fn compute_similarity(
     let tag_set = tags.iter().map(|tag| tag.to_lowercase()).collect();
     let neighbours = neighbour_set(graph, exclude_id);
     let weights = &config.similarity.weights;
-    let linked_bound = (!neighbours.is_empty()).then_some(1.0);
-    let mut top: BinaryHeap<HeapEntry> = BinaryHeap::new();
+    let mut entries = Vec::new();
     let mut unscored = 0;
 
     for node in graph.nodes().values().filter(|node| {
         exclude_id.is_none_or(|id| node.id != id)
-            && opts
+            && filter
                 .kind
                 .as_deref()
                 .is_none_or(|kind| node.kind.as_str() == kind)
-            && opts
+            && filter
                 .status
                 .as_deref()
                 .is_none_or(|status| node.status.as_str() == status)
-            && opts
+            && filter
                 .parent_dir
                 .as_deref()
                 .is_none_or(|dir| node.path.parent() == Some(dir))
     }) {
-        let title = jaccard(&title_tokens, &tokenize_title(&node.title, &stop_words));
-        let tags = jaccard(
-            &tag_set,
-            &node.tags.iter().map(|tag| tag.to_lowercase()).collect(),
-        );
-        // Only graph overlap remains unmeasured. Assuming full overlap gives
-        // an upper bound with the same target-side denominator as the score.
-        let upper = compose(
-            weights,
-            &SimilarityComponents {
-                title,
-                tags,
-                linked: linked_bound,
-            },
-        );
-        let Some(upper) = upper else {
-            unscored += 1;
-            continue;
-        };
-        if opts.limit == 0 || upper <= 0.0 {
-            continue;
-        }
-        if top.len() == opts.limit && upper < top.peek().expect("non-empty heap").0.score {
-            continue;
-        }
         let components = SimilarityComponents {
-            title,
-            tags,
+            title: jaccard(&title_tokens, &tokenize_title(&node.title, &stop_words)),
+            tags: jaccard(
+                &tag_set,
+                &node.tags.iter().map(|tag| tag.to_lowercase()).collect(),
+            ),
             linked: jaccard(&neighbours, &neighbour_set(graph, Some(&node.id))),
         };
-        let score = compose(weights, &components).expect("target-side signals are unchanged");
-        if score <= 0.0 {
-            continue;
-        }
-        top.push(HeapEntry(SimilarityEntry {
-            node: NodeRef::from_node(node),
-            score,
-            components,
-        }));
-        if top.len() > opts.limit {
-            top.pop();
+        match compose(weights, &components) {
+            None => unscored += 1,
+            Some(score) if score > 0.0 => entries.push(SimilarityEntry {
+                node: NodeRef::from_node(node),
+                score,
+                components,
+            }),
+            Some(_) => {}
         }
     }
-    let mut entries: Vec<_> = top.into_iter().map(|entry| entry.0).collect();
     entries.sort_by(|a, b| {
         b.score
             .total_cmp(&a.score)
             .then_with(|| a.node.id.cmp(&b.node.id))
     });
     Ok(RankingOutcome { entries, unscored })
-}
-
-struct HeapEntry(SimilarityEntry);
-
-impl PartialEq for HeapEntry {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == std::cmp::Ordering::Equal
-    }
-}
-impl Eq for HeapEntry {}
-impl PartialOrd for HeapEntry {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for HeapEntry {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        other
-            .0
-            .score
-            .total_cmp(&self.0.score)
-            .then_with(|| self.0.node.id.cmp(&other.0.node.id))
-    }
 }
 
 fn neighbour_set<'a>(graph: &'a Graph, id: Option<&str>) -> BTreeSet<&'a str> {
@@ -279,7 +217,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions::from_config(&cfg),
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
@@ -299,12 +237,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
@@ -329,7 +262,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions::from_config(&cfg),
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
@@ -351,19 +284,9 @@ mod tests {
             title: "Auth retry policy v2",
             tags: &["auth".to_string()],
         };
-        let entries = compute_similarity(
-            &g,
-            &cfg,
-            &target,
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
-        )
-        .unwrap()
-        .entries;
+        let entries = compute_similarity(&g, &cfg, &target, &SimilarityFilter::default())
+            .unwrap()
+            .entries;
         assert!(!entries.is_empty(), "should warn about existing duplicate");
         assert_eq!(entries[0].node.id, "existing");
     }
@@ -379,12 +302,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
@@ -399,7 +317,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("ghost"),
-            &SimilarityOptions::from_config(&cfg),
+            &SimilarityFilter::default(),
         )
         .unwrap_err();
         assert!(matches!(err, crate::error::Error::MissingNode { .. }));
@@ -445,7 +363,7 @@ mod tests {
             &graph,
             &config,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions::from_config(&config),
+            &SimilarityFilter::default(),
         )
         .unwrap();
         assert_eq!(result.entries.len(), 1);
@@ -474,24 +392,14 @@ mod tests {
         ]);
         let cfg = Config::default();
         let tags_of = |target, id: &str| {
-            compute_similarity(
-                &g,
-                &cfg,
-                &target,
-                &SimilarityOptions {
-                    limit: 10,
-                    status: None,
-                    kind: None,
-                    parent_dir: None,
-                },
-            )
-            .unwrap()
-            .entries
-            .iter()
-            .find(|e| e.node.id == id)
-            .expect("candidate ranks")
-            .components
-            .tags
+            compute_similarity(&g, &cfg, &target, &SimilarityFilter::default())
+                .unwrap()
+                .entries
+                .iter()
+                .find(|e| e.node.id == id)
+                .expect("candidate ranks")
+                .components
+                .tags
         };
         assert_eq!(
             tags_of(SimilarityTarget::Node("a"), "tagged"),
@@ -521,19 +429,9 @@ mod tests {
             title: "Auth retry policy",
             tags: &[],
         };
-        let entries = compute_similarity(
-            &g,
-            &cfg,
-            &target,
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
-        )
-        .unwrap()
-        .entries;
+        let entries = compute_similarity(&g, &cfg, &target, &SimilarityFilter::default())
+            .unwrap()
+            .entries;
         let e = entries.iter().find(|e| e.node.id == "existing").unwrap();
         assert_eq!(
             e.components.linked, None,
@@ -559,12 +457,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
@@ -592,12 +485,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
@@ -649,12 +537,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
@@ -677,12 +560,7 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("a"),
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
@@ -723,88 +601,13 @@ mod tests {
             title: "a", // single ASCII char → tokenises empty → title None
             tags: &[],  // → tags None
         };
-        let outcome = compute_similarity(
-            &g,
-            &cfg,
-            &target,
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
-        )
-        .unwrap();
+        let outcome = compute_similarity(&g, &cfg, &target, &SimilarityFilter::default()).unwrap();
         assert!(
             outcome.entries.is_empty(),
             "a well-described candidate is unrankable by a query that asks nothing; got {:?}",
             outcome.entries
         );
         assert_eq!(outcome.unscored, 1, "the exclusion is counted, not silent");
-    }
-
-    /// The stage-1 prune decides what is *ranked*, never what is
-    /// counted. A `limit` well below the corpus size fills the heap on
-    /// the first candidate and prunes from the second onward, and the
-    /// unscored tally has to come out the same as it would unpruned —
-    /// on both sides of the split, since whether a candidate can be
-    /// scored at all is decided by the target and so holds for the
-    /// whole corpus at once.
-    #[test]
-    fn prune_decides_the_ranking_never_the_unscored_count() {
-        let g = graph_with(vec![
-            node("s1", "auth retry policy", "adr", vec![], "docs/s1.md"),
-            node("s2", "payment ledger notes", "adr", vec![], "docs/s2.md"),
-            node("s3", "deploy runbook steps", "adr", vec![], "docs/s3.md"),
-            node("s4", "auth retry budget", "adr", vec![], "docs/s4.md"),
-        ]);
-        let cfg = Config::default();
-
-        let ranked = compute_similarity(
-            &g,
-            &cfg,
-            &SimilarityTarget::Spec {
-                title: "auth retry policy",
-                tags: &[],
-            },
-            &SimilarityOptions {
-                limit: 1,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
-        )
-        .unwrap();
-        assert_eq!(ranked.entries.len(), 1, "the limit caps the ranking");
-        assert_eq!(
-            ranked.unscored, 0,
-            "every candidate is scorable against a signal-carrying target"
-        );
-
-        let blind = compute_similarity(
-            &g,
-            &cfg,
-            &SimilarityTarget::Spec {
-                title: "a", // tokenises empty
-                tags: &[],
-            },
-            &SimilarityOptions {
-                limit: 1,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
-        )
-        .unwrap();
-        assert!(
-            blind.entries.is_empty(),
-            "a target with no signal ranks nothing; got {:?}",
-            blind.entries
-        );
-        assert_eq!(
-            blind.unscored, 4,
-            "every candidate is counted, not just the ones the limit had room for"
-        );
     }
 
     /// A candidate is never advantaged by declaring less. Against a
@@ -833,12 +636,7 @@ mod tests {
                 title: "auth retry policy",
                 tags: &[],
             },
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap();
         let tagged = outcome.entries.iter().find(|e| e.node.id == "tagged");
@@ -857,90 +655,31 @@ mod tests {
         );
     }
 
-    /// Regression: with three candidates that hash to the *same*
-    /// composite score, `limit=2` must retain the two lowest ids.
-    /// The final sort orders equal scores ascending by id, so the
-    /// heap-eviction tie-break has to drop the highest id — not the
-    /// lowest. (Prior bug: heap evicted the lower id, leaving the
-    /// final result inconsistent with the documented ordering.)
     #[test]
-    fn top_k_tie_break_keeps_lower_id() {
+    fn equal_scores_order_by_id() {
         let g = graph_with(vec![
+            node("ccc", "auth retry policy", "adr", vec![], "docs/ccc.md"),
             node("aaa", "auth retry policy", "adr", vec![], "docs/aaa.md"),
             node("bbb", "auth retry policy", "adr", vec![], "docs/bbb.md"),
-            node("ccc", "auth retry policy", "adr", vec![], "docs/ccc.md"),
         ]);
-        let cfg = Config::default();
-        // Use a pre-creation Spec target so none of the candidates is
-        // excluded, and so every candidate gets the same component
-        // values across the board → identical composite scores.
         let target = SimilarityTarget::Spec {
             title: "auth retry policy",
             tags: &[],
         };
         let entries = compute_similarity(
             &g,
-            &cfg,
+            &Config::default(),
             &target,
-            &SimilarityOptions {
-                limit: 2,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
         let ids: Vec<&str> = entries.iter().map(|e| e.node.id.as_str()).collect();
-        assert_eq!(
-            ids,
-            vec!["aaa", "bbb"],
-            "tied scores must keep the two lowest ids in ascending order; got {ids:?}",
-        );
+        assert_eq!(ids, ["aaa", "bbb", "ccc"]);
     }
 
     #[test]
-    fn compute_similarity_limit_zero_returns_empty() {
-        // Library-level contract: `limit=0` is a legitimate "skip this
-        // ranking" request and must return an empty Vec without
-        // panicking. The CLI rejects zero up-front to surface the
-        // operator footgun, but the library accepts every limit
-        // because composed callers may pass zero in a tight loop where
-        // it means "no candidates this round". Anchors the heap's
-        // `opts.limit == 0` short-circuit at `compute_similarity:160`.
-        let g = graph_with(vec![
-            node("a", "auth retry policy", "adr", vec![], "docs/a.md"),
-            node("b", "auth retry policy v2", "adr", vec![], "docs/b.md"),
-        ]);
-        let cfg = Config::default();
-        let entries = compute_similarity(
-            &g,
-            &cfg,
-            &SimilarityTarget::Node("a"),
-            &SimilarityOptions {
-                limit: 0,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
-        )
-        .unwrap()
-        .entries;
-        assert!(
-            entries.is_empty(),
-            "limit=0 must return empty; got {} entries",
-            entries.len()
-        );
-    }
-
-    #[test]
-    fn compute_similarity_single_node_graph_excluded_target_returns_empty() {
-        // Smallest possible Node-target graph: one node, which *is*
-        // the target. The candidate filter at `compute_similarity:144`
-        // excludes it; the corpus is now empty so the ranking must be
-        // empty too. Defends the "self never ranks against itself"
-        // contract on a graph with no other candidates to mask the
-        // bug.
+    fn a_document_is_never_its_own_candidate() {
         let g = graph_with(vec![node(
             "solo",
             "auth retry policy",
@@ -953,102 +692,10 @@ mod tests {
             &g,
             &cfg,
             &SimilarityTarget::Node("solo"),
-            &SimilarityOptions {
-                limit: 10,
-                status: None,
-                kind: None,
-                parent_dir: None,
-            },
+            &SimilarityFilter::default(),
         )
         .unwrap()
         .entries;
-        assert!(
-            entries.is_empty(),
-            "single-node graph with target excluded must return empty; got {entries:?}",
-        );
-    }
-    #[test]
-    fn bounded_ranking_matches_complete_ranking_across_overlap_signals() {
-        use crate::model::{Edge, ResolvedTarget};
-        let nodes = (0..32)
-            .map(|index| {
-                node(
-                    &format!("n-{index:02}"),
-                    &format!(
-                        "{} {}",
-                        if index % 2 == 0 { "policy" } else { "ledger" },
-                        index % 3
-                    ),
-                    "adr",
-                    if index % 4 == 0 { vec!["auth"] } else { vec![] },
-                    &format!("docs/{index}.md"),
-                )
-            })
-            .collect();
-        let mut graph = graph_with(nodes);
-        let edges = (0..24)
-            .map(|index| Edge {
-                references: Vec::new(),
-                source: format!("n-{index:02}"),
-                target: ResolvedTarget::resolved(format!("n-{:02}", 24 + index % 4)),
-                relation: "references".into(),
-                location: "L1".into(),
-            })
-            .collect();
-        graph = Graph::new(
-            graph.nodes().clone(),
-            edges,
-            vec![],
-            crate::model::GraphMeta::default(),
-        );
-        for weights in [
-            SimilarityWeights::default(),
-            SimilarityWeights {
-                title: 0.0,
-                tags: 1.0,
-                linked: 0.0,
-            },
-            SimilarityWeights {
-                title: 0.0,
-                tags: 0.0,
-                linked: 1.0,
-            },
-        ] {
-            let mut config = Config::default();
-            config.similarity.weights = weights;
-            let full = compute_similarity(
-                &graph,
-                &config,
-                &SimilarityTarget::Node("n-00"),
-                &SimilarityOptions {
-                    limit: usize::MAX,
-                    ..SimilarityOptions::from_config(&config)
-                },
-            )
-            .unwrap();
-            for limit in [1, 2, 7] {
-                let bounded = compute_similarity(
-                    &graph,
-                    &config,
-                    &SimilarityTarget::Node("n-00"),
-                    &SimilarityOptions {
-                        limit,
-                        ..SimilarityOptions::from_config(&config)
-                    },
-                )
-                .unwrap();
-                let ids = |entries: &[SimilarityEntry]| {
-                    entries
-                        .iter()
-                        .map(|entry| (entry.node.id.clone(), entry.score))
-                        .collect::<Vec<_>>()
-                };
-                assert_eq!(
-                    ids(&bounded.entries),
-                    ids(&full.entries[..full.entries.len().min(limit)])
-                );
-                assert_eq!(bounded.unscored, full.unscored);
-            }
-        }
+        assert!(entries.is_empty(), "{entries:?}");
     }
 }

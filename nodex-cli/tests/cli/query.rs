@@ -783,7 +783,7 @@ fn similar_finds_existing_doc_with_token_overlap() {
 }
 
 #[test]
-fn query_similar_limit_caps_results() {
+fn query_similar_limit_reports_honest_counts() {
     let tmp = scratch();
     init_project(tmp.path());
     write_doc(
@@ -804,8 +804,9 @@ fn query_similar_limit_caps_results() {
 
     let data =
         run_json(nodex(tmp.path()).args(["query", "similar", "--id", "doc-a", "--limit", "1"]));
-    let total = data.get("total").and_then(Value::as_u64).unwrap_or(0);
-    assert_eq!(total, 1, "--limit 1 must truncate to a single candidate");
+    assert_eq!(data["items"].as_array().unwrap().len(), 1, "{data}");
+    assert_eq!(data["returned"], 1, "{data}");
+    assert_eq!(data["total"], 2, "{data}");
 }
 
 #[test]
@@ -868,6 +869,27 @@ fn recent_lists_docs_within_window_newest_first() {
         .collect();
     assert_eq!(ids, vec!["doc-recent"]);
     assert_eq!(data.get("total").and_then(Value::as_u64), Some(1));
+}
+
+#[test]
+fn query_recent_default_limit_reports_honest_counts() {
+    // The caller named no limit, so only the answer can say there is one.
+    let tmp = scratch();
+    init_project(tmp.path());
+    let today = jiff::ZonedDateTime::now().date();
+    for n in 0..21 {
+        write_doc(
+            tmp.path(),
+            &format!("docs/d{n}.md"),
+            &format!(
+                "---\nid: d{n}\ntitle: D\nkind: generic\nstatus: active\nupdated: {today}\n---\n# D\n"
+            ),
+        );
+    }
+    let data = run_json(nodex(tmp.path()).args(["query", "recent"]));
+    assert_eq!(data["items"].as_array().unwrap().len(), 20, "{data}");
+    assert_eq!(data["returned"], 20, "{data}");
+    assert_eq!(data["total"], 21, "{data}");
 }
 
 #[test]

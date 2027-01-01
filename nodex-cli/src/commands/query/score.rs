@@ -2,7 +2,7 @@ use anyhow::Result;
 use nodex_core::warning::{RankingExclusion, WarningDetails};
 use std::path::Path;
 
-use nodex_core::query::similar::{SimilarityOptions, SimilarityTarget};
+use nodex_core::query::similar::{SimilarityFilter, SimilarityTarget};
 
 use nodex_core::builder::{self, BuildOutcome};
 
@@ -35,8 +35,7 @@ pub(crate) fn run_similar(root: &Path, args: SimilarityArgs, pretty: bool) -> Re
         reject_non_finite_or_out_of_unit_range(cutoff, "--min-score")?;
     }
 
-    let opts = SimilarityOptions {
-        limit: args.limit.unwrap_or(config.similarity.default_limit),
+    let filter = SimilarityFilter {
         kind: args.kind,
         status: args.status,
         parent_dir: args
@@ -63,14 +62,14 @@ pub(crate) fn run_similar(root: &Path, args: SimilarityArgs, pretty: bool) -> Re
             &graph,
             &config,
             &SimilarityTarget::Node(id),
-            &opts,
+            &filter,
         )?,
         (None, Some(title)) => {
             let target = SimilarityTarget::Spec {
                 title,
                 tags: &args.tags,
             };
-            nodex_core::query::similar::compute_similarity(&graph, &config, &target, &opts)?
+            nodex_core::query::similar::compute_similarity(&graph, &config, &target, &filter)?
         }
         (None, None) => {
             unreachable!("clap group enforces exactly one of --id / --title")
@@ -78,11 +77,6 @@ pub(crate) fn run_similar(root: &Path, args: SimilarityArgs, pretty: bool) -> Re
     };
     let mut items = outcome.entries;
 
-    // Opt-in score cutoff. Applied after ranking + truncation so the
-    // semantic is unambiguous: "of the top-`limit` candidates, keep
-    // only those scoring at least `min_score`". The ranking primitive
-    // never carries the cutoff so a corpus drift doesn't silently
-    // change top-K results.
     if let Some(min_score) = args.min_score {
         items.retain(|e| e.score >= min_score);
     }
@@ -108,6 +102,12 @@ pub(crate) fn run_similar(root: &Path, args: SimilarityArgs, pretty: bool) -> Re
             }),
         );
     }
-    emit_read_with(ItemsEnvelope::new(items), warnings, &config, pretty);
+    let limit = args.limit.unwrap_or(config.similarity.default_limit);
+    emit_read_with(
+        ItemsEnvelope::capped(items, Some(limit)),
+        warnings,
+        &config,
+        pretty,
+    );
     Ok(())
 }

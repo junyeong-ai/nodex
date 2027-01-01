@@ -1437,10 +1437,8 @@ fn default_display_limit() -> usize {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SimilarityConfig {
-    /// Default `limit` applied when callers don't supply one — this
-    /// is the operator-capacity contract. Score cutoffs are not part
-    /// of the ranking primitive; opt-in filters live at the CLI
-    /// layer (`--min-score`).
+    /// How many candidates `scaffold` lists, and `query similar` without
+    /// `--limit`.
     #[serde(default = "default_similarity_limit")]
     pub default_limit: usize,
     #[serde(default = "default_similarity_weights")]

@@ -2,7 +2,7 @@ use anyhow::Result;
 use jiff::civil::Date;
 use std::path::Path;
 
-use nodex_core::query::recent::{RecentOptions, RecentSince};
+use nodex_core::query::recent::{RecentFilter, RecentSince};
 
 use nodex_core::builder::{self, BuildOutcome};
 
@@ -204,13 +204,17 @@ pub(crate) fn run_recent(root: &Path, args: RecentArgs, pretty: bool, today: Dat
         Some(d) => RecentSince::Date(d),
         None => RecentSince::Days(args.days),
     };
-    let opts = RecentOptions {
+    let filter = RecentFilter {
         since,
         kind: args.kind,
         field: args.field.into(),
-        limit: Some(args.limit),
     };
-    let items = nodex_core::query::recent::find_recent(&graph, &opts, today);
-    emit_read_with(ItemsEnvelope::new(items), warnings, &config, pretty);
+    let items = nodex_core::query::recent::find_recent(&graph, &filter, today);
+    emit_read_with(
+        ItemsEnvelope::capped(items, Some(args.limit)),
+        warnings,
+        &config,
+        pretty,
+    );
     Ok(())
 }

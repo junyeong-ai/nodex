@@ -79,10 +79,10 @@ pub use query::dependents::{DependentEntry, DependentsReport, find_dependents};
 pub use query::detect::{OrphanEntry, StaleEntry, find_orphans, find_stale};
 pub use query::issues::{IssueReport, IssueSummary, UnresolvedEdge, find_issues};
 pub use query::listing::{NodeFilter, find_nodes, find_nodes_containing, find_nodes_projected};
-pub use query::recent::{RecentEntry, RecentField, RecentOptions, RecentSince, find_recent};
+pub use query::recent::{RecentEntry, RecentField, RecentFilter, RecentSince, find_recent};
 pub use query::search::{SearchComponents, SearchEntry, search};
 pub use query::similar::{
-    SimilarityComponents, SimilarityEntry, SimilarityOptions, SimilarityTarget, compute_similarity,
+    SimilarityComponents, SimilarityEntry, SimilarityFilter, SimilarityTarget, compute_similarity,
 };
 pub use query::structure::{
     Component, Neighborhood, NeighborhoodEntry, find_components, find_neighborhood,

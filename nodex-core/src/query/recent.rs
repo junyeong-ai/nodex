@@ -40,28 +40,22 @@ pub enum RecentField {
 
 /// Default lookback when no explicit window is supplied. Centralised
 /// here so the CLI flag's `default_value_t` and
-/// [`RecentOptions::default`] cannot drift apart.
+/// [`RecentFilter::default`] cannot drift apart.
 pub const DEFAULT_SINCE_DAYS: u32 = 7;
 
-/// Default cap on returned entries — same rationale as
-/// [`DEFAULT_SINCE_DAYS`].
-pub const DEFAULT_LIMIT: usize = 20;
-
 #[derive(Debug, Clone)]
-pub struct RecentOptions {
+pub struct RecentFilter {
     pub since: RecentSince,
     pub kind: Option<String>,
     pub field: RecentField,
-    pub limit: Option<usize>,
 }
 
-impl Default for RecentOptions {
+impl Default for RecentFilter {
     fn default() -> Self {
         Self {
             since: RecentSince::Days(DEFAULT_SINCE_DAYS),
             kind: None,
             field: RecentField::default(),
-            limit: Some(DEFAULT_LIMIT),
         }
     }
 }
@@ -81,63 +75,35 @@ pub struct RecentEntry {
     pub days_ago: u32,
 }
 
-/// Find nodes whose configured date field is on/after the cut-off,
+/// Every node whose configured date field is on/after the cut-off,
 /// with a relative window measured from `today`. Sorted newest-first
 /// with id as a stable tie-break.
-pub fn find_recent(graph: &Graph, opts: &RecentOptions, today: Date) -> Vec<RecentEntry> {
-    let cutoff = match opts.since {
-        RecentSince::Date(d) => d,
-        RecentSince::Days(n) => match crate::calendar::days_before(today, n) {
-            Some(d) => d,
-            // Pathological window — the calendar does not reach it. Treat
-            // every doc as in-window (no cut-off filter).
-            None => return collect_all(graph, opts, today),
-        },
+pub fn find_recent(graph: &Graph, filter: &RecentFilter, today: Date) -> Vec<RecentEntry> {
+    let cutoff = match filter.since {
+        RecentSince::Date(d) => Some(d),
+        // `None`: the window opens before the calendar does, so every
+        // date is inside it.
+        RecentSince::Days(n) => crate::calendar::days_before(today, n),
     };
 
     let mut entries: Vec<RecentEntry> = graph
         .nodes()
         .values()
-        .filter(|node| match_kind(node, opts.kind.as_deref()))
+        .filter(|node| match_kind(node, filter.kind.as_deref()))
         .filter_map(|node| {
-            let (field, date) = pick_field(node, opts.field)?;
-            (date >= cutoff).then(|| RecentEntry {
-                node: NodeRef::from_node(node),
-                field,
-                date,
-                days_ago: super::days_between_clamped(today, date),
-            })
+            let (field, date) = pick_field(node, filter.field)?;
+            cutoff
+                .is_none_or(|cutoff| date >= cutoff)
+                .then(|| RecentEntry {
+                    node: NodeRef::from_node(node),
+                    field,
+                    date,
+                    days_ago: super::days_between_clamped(today, date),
+                })
         })
         .collect();
-
-    sort_and_truncate(&mut entries, opts.limit);
-    entries
-}
-
-fn collect_all(graph: &Graph, opts: &RecentOptions, today: Date) -> Vec<RecentEntry> {
-    let mut entries: Vec<RecentEntry> = graph
-        .nodes()
-        .values()
-        .filter(|node| match_kind(node, opts.kind.as_deref()))
-        .filter_map(|node| {
-            let (field, date) = pick_field(node, opts.field)?;
-            Some(RecentEntry {
-                node: NodeRef::from_node(node),
-                field,
-                date,
-                days_ago: super::days_between_clamped(today, date),
-            })
-        })
-        .collect();
-    sort_and_truncate(&mut entries, opts.limit);
-    entries
-}
-
-fn sort_and_truncate(entries: &mut Vec<RecentEntry>, limit: Option<usize>) {
     entries.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| a.node.id.cmp(&b.node.id)));
-    if let Some(n) = limit {
-        entries.truncate(n);
-    }
+    entries
 }
 
 fn match_kind(node: &Node, kind: Option<&str>) -> bool {
@@ -225,12 +191,12 @@ mod tests {
             make_node("recent", "adr", None, Some(recent), None),
             make_node("stale", "adr", None, Some(stale), None),
         ]);
-        let opts = RecentOptions {
+        let filter = RecentFilter {
             since: RecentSince::Days(7),
             field: RecentField::Updated,
             ..Default::default()
         };
-        let entries = find_recent(&g, &opts, today);
+        let entries = find_recent(&g, &filter, today);
         let ids: Vec<&str> = entries.iter().map(|e| e.node.id.as_str()).collect();
         assert_eq!(ids, vec!["recent"]);
     }
@@ -248,7 +214,7 @@ mod tests {
         let g = graph_with(vec![n]);
         let entries = find_recent(
             &g,
-            &RecentOptions {
+            &RecentFilter {
                 since: RecentSince::Days(7),
                 field: RecentField::Any,
                 ..Default::default()
@@ -268,11 +234,10 @@ mod tests {
         ]);
         let entries = find_recent(
             &g,
-            &RecentOptions {
+            &RecentFilter {
                 since: RecentSince::Days(7),
                 kind: Some("adr".into()),
                 field: RecentField::Updated,
-                ..Default::default()
             },
             today,
         );
@@ -290,7 +255,7 @@ mod tests {
         ]);
         let entries = find_recent(
             &g,
-            &RecentOptions {
+            &RecentFilter {
                 since: RecentSince::Days(7),
                 field: RecentField::Updated,
                 ..Default::default()
@@ -302,41 +267,11 @@ mod tests {
     }
 
     #[test]
-    fn limit_truncates_after_sort() {
-        let today = crate::test_today();
-        let g = graph_with(
-            (0..5)
-                .map(|i| {
-                    make_node(
-                        &format!("n{i:02}"),
-                        "adr",
-                        None,
-                        Some(today - (i as i64).days()),
-                        None,
-                    )
-                })
-                .collect(),
-        );
-        let entries = find_recent(
-            &g,
-            &RecentOptions {
-                since: RecentSince::Days(30),
-                field: RecentField::Updated,
-                limit: Some(2),
-                ..Default::default()
-            },
-            today,
-        );
-        let ids: Vec<&str> = entries.iter().map(|e| e.node.id.as_str()).collect();
-        assert_eq!(ids, vec!["n00", "n01"]);
-    }
-
-    #[test]
     fn nodes_without_matching_field_are_skipped() {
         let g = graph_with(vec![make_node("dateless", "adr", None, None, None)]);
         let entries = find_recent(
             &g,
-            &RecentOptions {
+            &RecentFilter {
                 since: RecentSince::Days(7),
                 field: RecentField::Updated,
                 ..Default::default()
@@ -360,7 +295,7 @@ mod tests {
         )]);
         let entries = find_recent(
             &g,
-            &RecentOptions {
+            &RecentFilter {
                 since: RecentSince::Days(7),
                 field: RecentField::Updated,
                 ..Default::default()
@@ -381,7 +316,7 @@ mod tests {
         ]);
         let entries = find_recent(
             &g,
-            &RecentOptions {
+            &RecentFilter {
                 since: RecentSince::Date(cutoff),
                 field: RecentField::Updated,
                 ..Default::default()
