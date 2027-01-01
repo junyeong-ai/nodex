@@ -8,6 +8,24 @@ exit: 0
     "dependents": [
       {
         "hops": 1,
+        "id": "adr-alpha",
+        "kind": "adr",
+        "path": "docs/decisions/alpha.md",
+        "status": "superseded",
+        "title": "Alpha",
+        "via": [
+          {
+            "relation": "superseded_by",
+            "source": "adr-alpha",
+            "target": {
+              "id": "adr-beta",
+              "type": "resolved"
+            }
+          }
+        ]
+      },
+      {
+        "hops": 1,
         "id": "guide-index",
         "kind": "guide",
         "path": "docs/index.md",

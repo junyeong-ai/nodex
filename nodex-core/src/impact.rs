@@ -96,7 +96,7 @@ pub fn compute_impact(
     let mut impacted = Vec::new();
     let mut likely_breaking = Vec::new();
 
-    for id in diff.touched_ids() {
+    for id in diff.changed_ids().into_iter().map(str::to_string) {
         if added.contains(id.as_str()) {
             continue; // a brand-new node had no prior dependents
         }
@@ -255,43 +255,39 @@ mod tests {
     }
 
     fn implements_edge(source: &str, target: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.into(),
-            target: ResolvedTarget::resolved(target),
-            relation: "implements".into(),
-            location: "frontmatter:implements".into(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::resolved(target),
+            "implements",
+            "frontmatter:implements",
+        )
     }
 
     fn dangling_implements(source: &str, raw: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.into(),
-            target: ResolvedTarget::unresolved(raw, crate::model::UnresolvedCause::IdNotFound),
-            relation: "implements".into(),
-            location: "frontmatter:implements".into(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::unresolved(raw, crate::model::UnresolvedCause::IdNotFound),
+            "implements",
+            "frontmatter:implements",
+        )
     }
 
     fn dangling_reference(source: &str, raw: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.into(),
-            target: ResolvedTarget::unresolved(raw, crate::model::UnresolvedCause::Missing),
-            relation: "references".into(),
-            location: "L1".into(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::unresolved(raw, crate::model::UnresolvedCause::Missing),
+            "references",
+            "L1",
+        )
     }
 
     fn dangling_covers(source: &str, raw: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.into(),
-            target: ResolvedTarget::unresolved(raw, crate::model::UnresolvedCause::Missing),
-            relation: "covers".into(),
-            location: "frontmatter:covers".into(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::unresolved(raw, crate::model::UnresolvedCause::Missing),
+            "covers",
+            "frontmatter:covers",
+        )
     }
 
     fn node_at(id: &str, path: &str) -> Node {
@@ -466,13 +462,12 @@ mod tests {
     fn a_move_that_strands_a_path_reference_is_likely_breaking() {
         let before = graph_with(
             vec![node_at("a", "docs/a.md"), node_at("b", "docs/b.md")],
-            vec![Edge {
-                references: Vec::new(),
-                source: "b".into(),
-                target: ResolvedTarget::resolved("a"),
-                relation: "references".into(),
-                location: "L1".into(),
-            }],
+            vec![Edge::authored(
+                "b",
+                ResolvedTarget::resolved("a"),
+                "references",
+                "L1",
+            )],
         );
         let after = graph_with(
             vec![node_at("a", "docs/moved/a.md"), node_at("b", "docs/b.md")],

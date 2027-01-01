@@ -186,13 +186,12 @@ mod tests {
     }
 
     fn dangling(source: &str, raw: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.to_string(),
-            target: ResolvedTarget::unresolved(raw, UnresolvedCause::Missing),
-            relation: "references".to_string(),
-            location: "L1".to_string(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::unresolved(raw, UnresolvedCause::Missing),
+            "references",
+            "L1",
+        )
     }
 
     fn graph_of(nodes: Vec<Node>, edges: Vec<Edge>) -> Graph {

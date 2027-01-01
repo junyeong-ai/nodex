@@ -185,8 +185,15 @@ required = ["created"]
 
     let backlinks = run_json(nodex(root).args(["query", "backlinks", "adr-0002-graphql-api"]));
     assert_eq!(
-        items(&backlinks, &["id", "relation", "location"]),
-        [json!(["guide-docs-guides-api-setup", "references", "L7"])]
+        items(&backlinks, &["id", "relation", "locations"]),
+        [
+            json!([
+                "adr-0001-rest-api",
+                "superseded_by",
+                ["frontmatter:superseded_by"]
+            ]),
+            json!(["guide-docs-guides-api-setup", "references", ["L7"]])
+        ]
     );
 
     write_doc(

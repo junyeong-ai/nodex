@@ -331,14 +331,8 @@ mod tests {
 
     fn diff_with(changes: Vec<FieldChange>) -> GraphDiff {
         GraphDiff {
-            added_nodes: vec![],
-            removed_nodes: vec![],
-            added_edges: vec![],
-            removed_edges: vec![],
-            status_transitions: vec![],
-            path_changes: vec![],
             field_changes: changes,
-            body_changes: vec![],
+            ..GraphDiff::default()
         }
     }
 
@@ -487,14 +481,9 @@ mod tests {
         status_transitions: Vec<crate::diff::StatusTransition>,
     ) -> GraphDiff {
         GraphDiff {
-            added_nodes: vec![],
-            removed_nodes: vec![],
-            added_edges: vec![],
-            removed_edges: vec![],
             status_transitions,
             field_changes,
-            path_changes: vec![],
-            body_changes: vec![],
+            ..GraphDiff::default()
         }
     }
 

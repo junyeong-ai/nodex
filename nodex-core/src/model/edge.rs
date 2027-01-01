@@ -141,9 +141,9 @@ impl std::fmt::Display for UnresolvedCause {
     }
 }
 
-/// Reserved built-in relation names, including unresolved-only succession.
-/// Project declarations cannot replace their resolution or lifecycle behavior.
-pub(crate) const EDGE_RELATIONS: &[&str] = &[
+/// The built-in relations a document can write down. A project's declarations
+/// cannot replace their resolution or lifecycle behavior.
+pub(crate) const AUTHORED_RELATIONS: &[&str] = &[
     "references",
     "supersedes",
     "superseded_by",
@@ -152,20 +152,11 @@ pub(crate) const EDGE_RELATIONS: &[&str] = &[
     "covers",
 ];
 
-/// The relations a *resolved* edge can carry — `EDGE_RELATIONS` less
-/// the ones that exist only where resolution failed.
-///
-/// This is the vocabulary of every surface that reads resolved edges: a
-/// traversal (`query dependents`, `impact`), a cycle check
-/// (`rules.acyclic_relations`), a drift measurement
-/// (`detection.git_drift_relations`). `Config::known_relations` adds the
-/// project's own link-pattern relations to it, so a future built-in is
-/// acknowledged in one place.
-///
-/// Naming a relation here that no resolved edge can carry would let each
-/// of those surfaces accept a filter that matches nothing and report a
-/// clean run over it — the vacuous pass `RuleRun::subjects` exists to
-/// expose, arriving through the config instead.
+/// The built-in relations an edge runs along: [`AUTHORED_RELATIONS`] less
+/// [`SUPERSEDED_BY_RELATION`], whose edge runs as its successor's
+/// `supersedes`. A setting that reads edges takes these and no more
+/// (`Config::edge_relations`): one naming the other would load, match nothing
+/// and report a clean run over it.
 pub const BUILTIN_EDGE_RELATIONS: &[&str] = &[
     "references",
     "supersedes",
@@ -174,15 +165,9 @@ pub const BUILTIN_EDGE_RELATIONS: &[&str] = &[
     "covers",
 ];
 
-/// The relation a `superseded_by:` scalar leaves on an edge when it names
-/// no node.
-///
-/// A resolved one is materialised by the builder as a `supersedes` edge
-/// in the canonical direction, so this relation exists only where
-/// resolution failed: it is in [`EDGE_RELATIONS`], and deliberately not
-/// in [`BUILTIN_EDGE_RELATIONS`]. `Config::unresolved_edge_relations` is
-/// the vocabulary that admits it — the one surface that reads unresolved
-/// edges, `[[detection.unresolved_policy]]`.
+/// The relation a `superseded_by:` scalar declares. Resolved, its edge is the
+/// successor's `supersedes` and the text is read back through
+/// [`Edge::mentions`]; unresolved, it is the edge's own.
 pub(crate) const SUPERSEDED_BY_RELATION: &str = "superseded_by";
 
 /// The one relation resolved strictly by path: `covers` names
@@ -335,7 +320,101 @@ pub struct Edge {
     pub location: String,
 }
 
+/// One document naming another in text of its own: an edge, seen from the
+/// document whose text it is. An edge runs the way its relation does, and
+/// `superseded_by: new` is kept as `new` superseding its author, so the
+/// document an edge starts at is not always the one that wrote it.
+#[derive(Debug, Clone)]
+pub struct Mention<'g> {
+    /// The document whose text names `of`.
+    pub by: &'g str,
+    /// The document named, or `None` where the text reaches none.
+    pub of: Option<&'g str>,
+    /// The relation the text declares.
+    pub relation: &'g str,
+    pub references: Vec<&'g Reference>,
+}
+
 impl Edge {
+    /// What the documents that authored this edge name in it: one each, and
+    /// two where a supersession is written down at both ends.
+    pub fn mentions(&self) -> impl Iterator<Item = Mention<'_>> {
+        let (own, mirrored): (Vec<&Reference>, Vec<&Reference>) = self
+            .references
+            .iter()
+            .partition(|reference| reference.source == self.source);
+        let own = (!own.is_empty()).then(|| Mention {
+            by: &self.source,
+            of: self.target.id(),
+            relation: &self.relation,
+            references: own,
+        });
+        let mirrored = mirrored.first().copied().map(|first| Mention {
+            by: &first.source,
+            of: Some(&self.source),
+            relation: SUPERSEDED_BY_RELATION,
+            references: mirrored,
+        });
+        own.into_iter().chain(mirrored)
+    }
+
+    /// An edge its source authored once, at `location`.
+    #[cfg(test)]
+    pub(crate) fn authored(
+        source: impl Into<String>,
+        target: ResolvedTarget,
+        relation: impl Into<String>,
+        location: impl Into<String>,
+    ) -> Self {
+        let (source, location) = (source.into(), location.into());
+        let (syntax, at) = match location.strip_prefix("frontmatter:") {
+            Some(field) => (
+                ReferenceSyntax::Frontmatter,
+                ReferenceLocation::Frontmatter {
+                    field: field.into(),
+                },
+            ),
+            None => (
+                ReferenceSyntax::Markdown,
+                ReferenceLocation::Body {
+                    start_line: 1,
+                    end_line: 1,
+                },
+            ),
+        };
+        let named = match &target {
+            ResolvedTarget::Resolved { id } => id,
+            ResolvedTarget::Unresolved { raw, .. } => raw,
+        };
+        Self {
+            references: vec![Reference {
+                source: source.clone(),
+                syntax,
+                target: named.clone(),
+                location: at,
+            }],
+            source,
+            target,
+            relation: relation.into(),
+            location,
+        }
+    }
+
+    /// This supersession, written down by the record it supersedes as well.
+    #[cfg(test)]
+    pub(crate) fn mirrored(mut self) -> Self {
+        let older = self.target.id().expect("a resolved supersession").into();
+        self.references.push(Reference {
+            source: older,
+            syntax: ReferenceSyntax::Frontmatter,
+            target: self.source.clone(),
+            location: ReferenceLocation::Frontmatter {
+                field: SUPERSEDED_BY_RELATION.into(),
+            },
+        });
+        self
+    }
+
     pub fn syntax(&self) -> ReferenceSyntax {
         self.references
             .first()
@@ -459,11 +538,11 @@ mod tests {
         let mut expected: Vec<&str> = vec![PATH_ONLY_RELATION, BODY_REFERENCE_RELATION];
         expected.extend_from_slice(ID_RESOLVED_RELATIONS);
         expected.sort_unstable();
-        let mut actual: Vec<&str> = EDGE_RELATIONS.to_vec();
+        let mut actual: Vec<&str> = AUTHORED_RELATIONS.to_vec();
         actual.sort_unstable();
         assert_eq!(
             actual, expected,
-            "EDGE_RELATIONS must partition into \
+            "AUTHORED_RELATIONS must partition into \
              {{PATH_ONLY_RELATION}} ∪ ID_RESOLVED_RELATIONS ∪ {{BODY_REFERENCE_RELATION}}"
         );
     }
@@ -477,7 +556,7 @@ mod tests {
         // built-in absent from both sets would be one no surface can
         // filter on, and one present in both would be a filter that
         // matches nothing.
-        let mut expected: Vec<&str> = EDGE_RELATIONS
+        let mut expected: Vec<&str> = AUTHORED_RELATIONS
             .iter()
             .copied()
             .filter(|relation| *relation != SUPERSEDED_BY_RELATION)

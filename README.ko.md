@@ -142,7 +142,7 @@ required = ["created"]
 | 실행 | 결과 |
 |---|---|
 | `nodex query chain adr-0001-rest-api` | `adr-0001-rest-api`(superseded), 이어서 `adr-0002-graphql-api`(active) |
-| `nodex query backlinks adr-0002-graphql-api` | `guide-docs-guides-api-setup`, 7행에서 링크 |
+| `nodex query backlinks adr-0002-graphql-api` | `superseded_by`로 가리키는 `adr-0001-rest-api`와, 7행에서 링크하는 `guide-docs-guides-api-setup` |
 | `nodex rename docs/decisions/0002-graphql-api.md docs/decisions/0002-graphql.md` | 파일을 옮기고, id는 유지하고, 가이드의 링크를 고침 |
 
 에이전트가 세 번째 결정의 초안에서 `created`를 빠뜨렸습니다. 파일은 쓰이지 않고 결과가 타입으로 나오므로, 메시지를 해석하지 않고 빠진 필드를 채울 수 있습니다.

@@ -2,12 +2,9 @@
 //!
 //! A document no other document's record names, and no file `[citations]`
 //! reads cites, is unreachable by navigation and by traversal — the graph
-//! carries it without anything leading to it. What names a document is
-//! [`crate::query::detect::find_orphans`]'s to say, because the pointer a
-//! predecessor authors at its successor is the one that leaves no edge
-//! behind. Four things say a document is not expected to be reached:
-//! terminal status, because every remedy here is a maintenance action
-//! and the project has stopped maintaining it; `detection.orphan_ok_kinds`
+//! carries it without anything leading to it. Four things say a document
+//! is not expected to be reached: terminal status, because every remedy
+//! here is a maintenance action and the project has stopped maintaining it; `detection.orphan_ok_kinds`
 //! for kinds that are leaf-by-design; the per-node `orphan_ok` flag for
 //! the heterogeneous ones; and `detection.orphan_grace_days` for
 //! documents too new to have been linked yet. What they leave is the
@@ -17,9 +14,8 @@
 //! edit that creates one touches the neighbour and never the document
 //! itself. That is what the rule tells a diff ([`Rule::touched_by`]): a
 //! finding here is the diff's when the document's own record moved *or*
-//! a pointer at it did — an edge added or removed, a predecessor's
-//! `superseded_by` changed. The second is how a document is orphaned by
-//! an edit elsewhere, and reading only the first would drop the finding
+//! another began or ceased to name it. The second is how a document is
+//! orphaned by an edit elsewhere, and reading only the first would drop the finding
 //! exactly when it is new. What the diff did not reach stays out of a
 //! narrowed report, so a corpus of standing orphans is not re-reported
 //! on every pull request. A diff compares documents, so an edit to code that
@@ -50,8 +46,7 @@ impl Rule for OrphanRule {
     }
 
     fn description(&self) -> &str {
-        "Live documents nothing names — no incoming reference, no predecessor's \
-         `superseded_by`, no file `[citations]` reads — outside `detection.orphan_ok_kinds`, \
+        "Live documents nothing names — no other document, no file `[citations]` reads — outside `detection.orphan_ok_kinds`, \
          the per-node `orphan_ok` flag, and `detection.orphan_grace_days`"
     }
 
@@ -199,13 +194,12 @@ mod tests {
                 doc("by-kind", "guide"),
                 doc("linker", "generic"),
             ],
-            vec![Edge {
-                references: Vec::new(),
-                source: "linker".into(),
-                target: ResolvedTarget::resolved("linked"),
-                relation: "references".into(),
-                location: "L1".into(),
-            }],
+            vec![Edge::authored(
+                "linker",
+                ResolvedTarget::resolved("linked"),
+                "references",
+                "L1",
+            )],
         );
 
         let listing = crate::query::detect::find_orphans(&graph, &config, today);
@@ -253,12 +247,13 @@ mod tests {
     fn a_predecessor_that_stops_pointing_forward_relinks_its_successor() {
         let today = crate::test_today();
         let config = Config::default();
-        let successor_edge = || Edge {
-            references: Vec::new(),
-            source: "new".into(),
-            target: ResolvedTarget::resolved("old"),
-            relation: "supersedes".into(),
-            location: "frontmatter:supersedes".into(),
+        let successor_edge = || {
+            Edge::authored(
+                "new",
+                ResolvedTarget::resolved("old"),
+                "supersedes",
+                "frontmatter:supersedes",
+            )
         };
         let before = graph_of(
             vec![
@@ -269,7 +264,7 @@ mod tests {
                 doc("new", "generic"),
                 doc("standing", "generic"),
             ],
-            vec![successor_edge()],
+            vec![successor_edge().mirrored()],
         );
         let after = graph_of(
             vec![
@@ -325,13 +320,12 @@ mod tests {
                 doc("leaf", "generic"),
                 doc("standing", "generic"),
             ],
-            vec![Edge {
-                references: Vec::new(),
-                source: "hub".into(),
-                target: ResolvedTarget::resolved("leaf"),
-                relation: "references".into(),
-                location: "L1".into(),
-            }],
+            vec![Edge::authored(
+                "hub",
+                ResolvedTarget::resolved("leaf"),
+                "references",
+                "L1",
+            )],
         );
         let after = graph_of(
             vec![

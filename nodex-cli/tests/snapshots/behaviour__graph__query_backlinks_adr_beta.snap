@@ -7,16 +7,29 @@ exit: 0
   "data": {
     "items": [
       {
+        "id": "adr-alpha",
+        "kind": "adr",
+        "locations": [
+          "frontmatter:superseded_by"
+        ],
+        "path": "docs/decisions/alpha.md",
+        "relation": "superseded_by",
+        "status": "superseded",
+        "title": "Alpha"
+      },
+      {
         "id": "guide-index",
         "kind": "guide",
-        "location": "L16",
+        "locations": [
+          "L16"
+        ],
         "path": "docs/index.md",
         "relation": "references",
         "status": "active",
         "title": "Index"
       }
     ],
-    "total": 1
+    "total": 2
   },
   "ok": true
 }

@@ -16,20 +16,21 @@ pub struct BodyRange {
     pub body_end: usize,
 }
 
-/// Find all nodes that link TO the given node — "backlinks" in the
-/// "what attends to this from elsewhere" sense, so self-references
-/// (a→a) are filtered out. Use [`crate::model::Graph::incoming_edges`]
-/// for the honest, self-inclusive view (`query node` does).
+/// The documents naming `target_id`, one row per document and relation
+/// ([`Graph::mentions_of`]).
 pub fn find_backlinks(graph: &Graph, target_id: &str) -> Vec<BacklinkEntry> {
     graph
-        .external_incoming_edges(target_id)
-        .iter()
-        .filter_map(|edge| {
-            let source = graph.node(&edge.source)?;
+        .mentions_of(target_id)
+        .into_iter()
+        .filter_map(|mention| {
             Some(BacklinkEntry {
-                node: NodeRef::from_node(source),
-                relation: edge.relation.clone(),
-                location: edge.location.clone(),
+                node: NodeRef::from_node(graph.node(mention.by)?),
+                relation: mention.relation.to_string(),
+                locations: mention
+                    .references
+                    .iter()
+                    .map(|reference| reference.location.to_string())
+                    .collect(),
             })
         })
         .collect()
@@ -52,8 +53,11 @@ pub struct BacklinkListing {
 pub struct BacklinkEntry {
     #[serde(flatten)]
     pub node: NodeRef,
+    /// The relation the document declares in its own text, so the record a
+    /// `superseded_by` is written in names its successor by that.
     pub relation: String,
-    pub location: String,
+    /// Every place in it that does, as `L42` or `frontmatter:supersedes`.
+    pub locations: Vec<String>,
 }
 
 /// The full supersession lineage containing `start_id`: every document
@@ -462,34 +466,20 @@ mod tests {
             nodes.insert(id.to_string(), node(id));
         }
         let edges = vec![
-            Edge {
-                references: Vec::new(),
-                source: "z".into(),
-                target: ResolvedTarget::resolved("x"),
-                relation: "references".into(),
-                location: "L1".into(),
-            },
-            Edge {
-                references: Vec::new(),
-                source: "x".into(),
-                target: ResolvedTarget::resolved("y"),
-                relation: "references".into(),
-                location: "L2".into(),
-            },
-            Edge {
-                references: Vec::new(),
-                source: "x".into(),
-                target: ResolvedTarget::unresolved("gone", UnresolvedCause::IdNotFound),
-                relation: "related".into(),
-                location: "frontmatter:related".into(),
-            },
-            Edge {
-                references: Vec::new(),
-                source: "x".into(),
-                target: ResolvedTarget::unresolved("lib.rs", UnresolvedCause::Missing),
-                relation: "covers".into(),
-                location: "frontmatter:covers".into(),
-            },
+            Edge::authored("z", ResolvedTarget::resolved("x"), "references", "L1"),
+            Edge::authored("x", ResolvedTarget::resolved("y"), "references", "L2"),
+            Edge::authored(
+                "x",
+                ResolvedTarget::unresolved("gone", UnresolvedCause::IdNotFound),
+                "related",
+                "frontmatter:related",
+            ),
+            Edge::authored(
+                "x",
+                ResolvedTarget::unresolved("lib.rs", UnresolvedCause::Missing),
+                "covers",
+                "frontmatter:covers",
+            ),
         ];
         let root = tempfile::TempDir::new().unwrap();
         std::fs::write(root.path().join("lib.rs"), "").unwrap();
@@ -523,20 +513,18 @@ mod tests {
             nodes.insert(id.to_string(), node(id));
         }
         let edges = vec![
-            Edge {
-                references: Vec::new(),
-                source: "v2".into(),
-                target: ResolvedTarget::resolved("v1"),
-                relation: "supersedes".into(),
-                location: "frontmatter:supersedes".into(),
-            },
-            Edge {
-                references: Vec::new(),
-                source: "v3".into(),
-                target: ResolvedTarget::resolved("v2"),
-                relation: "supersedes".into(),
-                location: "frontmatter:supersedes".into(),
-            },
+            Edge::authored(
+                "v2",
+                ResolvedTarget::resolved("v1"),
+                "supersedes",
+                "frontmatter:supersedes",
+            ),
+            Edge::authored(
+                "v3",
+                ResolvedTarget::resolved("v2"),
+                "supersedes",
+                "frontmatter:supersedes",
+            ),
         ];
         let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
         let chain_ids = |start: &str| -> Vec<String> {
@@ -574,12 +562,13 @@ mod tests {
             }
             let edges = pairs
                 .iter()
-                .map(|(newer, older)| Edge {
-                    references: Vec::new(),
-                    source: (*newer).into(),
-                    target: ResolvedTarget::resolved(*older),
-                    relation: "supersedes".into(),
-                    location: "frontmatter:supersedes".into(),
+                .map(|(newer, older)| {
+                    Edge::authored(
+                        *newer,
+                        ResolvedTarget::resolved(*older),
+                        "supersedes",
+                        "frontmatter:supersedes",
+                    )
                 })
                 .collect();
             let graph = Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default());
@@ -623,12 +612,13 @@ mod tests {
             let mut doc = node(id);
             doc.path = PathBuf::from(format!("docs/{id}.md"));
             nodes.insert(id.to_string(), doc);
-            edges.extend(covers.iter().map(|raw| Edge {
-                references: Vec::new(),
-                source: id.to_string(),
-                target: ResolvedTarget::unresolved(*raw, crate::model::UnresolvedCause::Missing),
-                relation: "covers".into(),
-                location: "frontmatter".into(),
+            edges.extend(covers.iter().map(|raw| {
+                Edge::authored(
+                    *id,
+                    ResolvedTarget::unresolved(*raw, crate::model::UnresolvedCause::Missing),
+                    "covers",
+                    "frontmatter",
+                )
             }));
         }
         Graph::new(nodes, edges, vec![], crate::model::GraphMeta::default())

@@ -512,24 +512,22 @@ mod tests {
             map.insert(n.id.clone(), n);
         }
         let edges = vec![
-            Edge {
-                references: Vec::new(),
-                source: "a".to_string(),
-                target: ResolvedTarget::Resolved {
+            Edge::authored(
+                "a",
+                ResolvedTarget::Resolved {
                     id: "c".to_string(),
                 },
-                relation: "related".to_string(),
-                location: "frontmatter:related".to_string(),
-            },
-            Edge {
-                references: Vec::new(),
-                source: "b".to_string(),
-                target: ResolvedTarget::Resolved {
+                "related",
+                "frontmatter:related",
+            ),
+            Edge::authored(
+                "b",
+                ResolvedTarget::Resolved {
                     id: "c".to_string(),
                 },
-                relation: "related".to_string(),
-                location: "frontmatter:related".to_string(),
-            },
+                "related",
+                "frontmatter:related",
+            ),
         ];
         let g = Graph::new(map, edges, vec![], crate::model::GraphMeta::default());
         let cfg = Config::default();

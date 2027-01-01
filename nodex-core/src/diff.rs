@@ -15,7 +15,7 @@ use crate::query::NodeRef;
 
 /// A structural delta between graph A (the "before" snapshot) and
 /// graph B (the "after" snapshot).
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 pub struct GraphDiff {
     pub added_nodes: Vec<NodeRef>,
     pub removed_nodes: Vec<NodeRef>,
@@ -42,6 +42,13 @@ pub struct GraphDiff {
     /// avoids advertising an envelope axis that has no audience.
     #[serde(skip)]
     pub body_changes: Vec<BodyChange>,
+    /// The documents whose own text names something it did not, or no longer
+    /// does: written differently, or reaching a document that came or went.
+    #[serde(skip)]
+    pub referrers: BTreeSet<String>,
+    /// The documents such a text names now or named before.
+    #[serde(skip)]
+    pub relinked: BTreeSet<String>,
 }
 
 /// A flat view of an [`Edge`] suitable for diff output. We re-emit the
@@ -157,22 +164,16 @@ impl GraphDiff {
             .unwrap_or(current)
     }
 
-    /// Every node id this diff names, across every variant: added /
-    /// removed nodes, status transitions, field, path & body changes,
-    /// and edge sources. The canonical "what changed" set —
-    /// `check --since` narrows its rules to it, `impact` seeds its
-    /// dependents search from it. Every id-naming variant MUST contribute,
-    /// or both consumers silently under-scope.
-    pub fn touched_ids(&self) -> BTreeSet<String> {
+    /// The documents whose own record differs between the snapshots: present
+    /// in one alone, or with another status, field, path or body.
+    pub fn changed_ids(&self) -> BTreeSet<&str> {
         let mut ids = BTreeSet::new();
-        ids.extend(self.added_nodes.iter().map(|n| n.id.clone()));
-        ids.extend(self.removed_nodes.iter().map(|n| n.id.clone()));
-        ids.extend(self.status_transitions.iter().map(|t| t.id.clone()));
-        ids.extend(self.field_changes.iter().map(|c| c.id.clone()));
-        ids.extend(self.path_changes.iter().map(|c| c.id.clone()));
-        ids.extend(self.body_changes.iter().map(|c| c.id.clone()));
-        ids.extend(self.added_edges.iter().map(|e| e.source.clone()));
-        ids.extend(self.removed_edges.iter().map(|e| e.source.clone()));
+        ids.extend(self.added_nodes.iter().map(|n| n.id.as_str()));
+        ids.extend(self.removed_nodes.iter().map(|n| n.id.as_str()));
+        ids.extend(self.status_transitions.iter().map(|t| t.id.as_str()));
+        ids.extend(self.field_changes.iter().map(|c| c.id.as_str()));
+        ids.extend(self.path_changes.iter().map(|c| c.id.as_str()));
+        ids.extend(self.body_changes.iter().map(|c| c.id.as_str()));
         ids
     }
 
@@ -180,28 +181,14 @@ impl GraphDiff {
     /// asks it per finding. `since` is the ref the diff was taken
     /// against.
     pub fn touched(&self, since: &str) -> Touched {
-        // A pointer at a document is an edge to it, except the one the
-        // build folds into an edge the other way: a predecessor's
-        // `superseded_by`. That pointer moves as a field change on the
-        // predecessor, so the successor it named before or names after
-        // is relinked by it.
-        let named_as_successor = self
-            .field_changes
-            .iter()
-            .filter(|c| c.field == "superseded_by")
-            .flat_map(|c| [c.before.as_ref(), c.after.as_ref()])
-            .flatten()
-            .filter_map(serde_json::Value::as_str);
         Touched {
-            documents: self.touched_ids(),
-            relinked: self
-                .added_edges
-                .iter()
-                .chain(&self.removed_edges)
-                .filter_map(|e| e.target.id())
-                .chain(named_as_successor)
+            documents: self
+                .changed_ids()
+                .into_iter()
                 .map(str::to_string)
+                .chain(self.referrers.iter().cloned())
                 .collect(),
+            relinked: self.relinked.clone(),
             since: since.to_string(),
         }
     }
@@ -209,8 +196,8 @@ impl GraphDiff {
 
 /// What a diff touched, as two membership questions and the range it
 /// arrived in. A finding is about a document, and a diff reaches a
-/// document two ways: through its own record, or through an edge
-/// somebody else's record aims at it. Which of the two a rule's
+/// document two ways: through its own record, or through another's text
+/// naming it. Which of the two a rule's
 /// findings answer to is the rule's to say
 /// ([`crate::rules::Rule::touched_by`]) — the diff cannot know whether
 /// a rule reads a document or its neighbours. A rule whose reading is
@@ -231,15 +218,14 @@ impl Touched {
         &self.since
     }
 
-    /// The document's own record moved: it was added or removed, its
-    /// status, a field or its body changed, or an edge it authored did — [`GraphDiff::touched_ids`].
+    /// The document's own record moved ([`GraphDiff::changed_ids`]), or what
+    /// its text names did ([`GraphDiff::referrers`]).
     pub fn document(&self, id: &str) -> bool {
         self.documents.contains(id)
     }
 
-    /// A pointer *at* the document was added or removed — an edge to it,
-    /// or a predecessor's `superseded_by` naming it. The record that
-    /// moved is the other document's; what changed for this one is who
+    /// Another document names it that did not, or no longer does. The record
+    /// that moved is the other document's; what changed for this one is who
     /// points at it.
     pub fn relinked(&self, id: &str) -> bool {
         self.relinked.contains(id)
@@ -326,6 +312,12 @@ pub fn compute_diff(before: &Graph, after: &Graph) -> GraphDiff {
         }
     }
 
+    let (named_before, named_after) = (mention_index(before), mention_index(after));
+    let (referrers, relinked): (Vec<&str>, Vec<Option<&str>>) = named_before
+        .symmetric_difference(&named_after)
+        .map(|named| (named.by, named.of))
+        .unzip();
+
     field_changes.sort_by(|x, y| x.id.cmp(&y.id).then_with(|| x.field.cmp(&y.field)));
     path_changes.sort_by(|x, y| x.id.cmp(&y.id));
     body_changes.sort_by(|x, y| x.id.cmp(&y.id));
@@ -339,6 +331,8 @@ pub fn compute_diff(before: &Graph, after: &Graph) -> GraphDiff {
         field_changes,
         path_changes,
         body_changes,
+        referrers: referrers.into_iter().map(str::to_string).collect(),
+        relinked: relinked.into_iter().flatten().map(str::to_string).collect(),
     }
 }
 
@@ -384,6 +378,34 @@ fn edge_index(graph: &Graph) -> BTreeMap<EdgeKey, &Edge> {
         idx.entry(EdgeKey::from_edge(edge)).or_insert(edge);
     }
     idx
+}
+
+/// One text naming something: whose it is, what it declares and what it
+/// reaches, or the text and the cause where it reaches nothing.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Named<'g> {
+    by: &'g str,
+    relation: &'g str,
+    of: Option<&'g str>,
+    unresolved: Option<(&'g str, UnresolvedCause)>,
+}
+
+fn mention_index(graph: &Graph) -> BTreeSet<Named<'_>> {
+    graph
+        .edges()
+        .iter()
+        .flat_map(|edge| {
+            edge.mentions().map(|mention| Named {
+                by: mention.by,
+                relation: mention.relation,
+                of: mention.of,
+                unresolved: match &edge.target {
+                    ResolvedTarget::Resolved { .. } => None,
+                    ResolvedTarget::Unresolved { raw, cause } => Some((raw.as_str(), *cause)),
+                },
+            })
+        })
+        .collect()
 }
 
 fn edge_ref_from(edge: &Edge) -> EdgeRef {
@@ -516,13 +538,12 @@ mod tests {
     }
 
     fn edge(source: &str, target: &str, relation: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.into(),
-            target: ResolvedTarget::Resolved { id: target.into() },
-            relation: relation.into(),
-            location: "L1".into(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::Resolved { id: target.into() },
+            relation,
+            "L1",
+        )
     }
 
     #[test]
@@ -580,7 +601,7 @@ mod tests {
 
     /// A move that keeps the id is a change to the record — every
     /// path-keyed reading of the document moved with it — so the diff
-    /// names it and `touched_ids` carries it, or a `filename_pattern`
+    /// names it and `changed_ids` carries it, or a `filename_pattern`
     /// finding a move creates would be the one `--since` never shows.
     #[test]
     fn detects_a_move_that_keeps_the_id() {
@@ -596,7 +617,7 @@ mod tests {
             d.field_changes.is_empty(),
             "a path is not an authored field"
         );
-        assert!(d.touched_ids().contains("a"));
+        assert!(d.changed_ids().contains("a"));
     }
 
     #[test]
@@ -623,17 +644,17 @@ mod tests {
         // same logical reference regardless of resolver cause, but
         // the output must still carry the original `Unresolved.cause`
         // so the caller knows *why* the edge failed to resolve.
-        let unresolved_edge =
-            |source: &str, raw: &str, cause: crate::model::UnresolvedCause| Edge {
-                references: Vec::new(),
-                source: source.into(),
-                target: ResolvedTarget::Unresolved {
+        let unresolved_edge = |source: &str, raw: &str, cause: crate::model::UnresolvedCause| {
+            Edge::authored(
+                source,
+                ResolvedTarget::Unresolved {
                     raw: raw.into(),
                     cause,
                 },
-                relation: "references".into(),
-                location: "L1".into(),
-            };
+                "references",
+                "L1",
+            )
+        };
 
         // `before` has no edges; `after` introduces an unresolved one
         // with a meaningful cause. The added edge in the diff must

@@ -4,7 +4,7 @@ use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use super::edge::Edge;
+use super::edge::{Edge, Mention};
 use super::node::Node;
 use crate::citations::{Citation, Citations};
 
@@ -183,11 +183,8 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Edges pointing to `id`. Includes self-loops (a doc that
-    /// references itself surfaces here) — callers that measure
-    /// *external attention* (orphan detection and backlinks queries) should use [`Self::external_incoming_edges`] instead,
-    /// which filters self-loops out. Honest graph-structure callers
-    /// (node detail, diff, component analysis) use this method.
+    /// Edges pointing to `id`, a self-loop among them. They run the way
+    /// their relation does; who wrote `id` down is [`Self::mentions_of`].
     pub fn incoming_edges(&self, id: &str) -> Vec<&Edge> {
         self.incoming_indices(id)
             .iter()
@@ -195,17 +192,20 @@ impl Graph {
             .collect()
     }
 
-    /// Edges pointing to `id` with self-loops filtered out. Returned
-    /// for queries that ask "who else attends to this node?" — a
-    /// self-reference (a→a) does not represent attention from outside
-    /// and would otherwise mask a node that is structurally isolated.
-    /// See [`Self::incoming_edges`] for the un-filtered view.
-    pub fn external_incoming_edges(&self, id: &str) -> Vec<&Edge> {
-        self.incoming_indices(id)
-            .iter()
-            .filter_map(|&idx| self.edges.get(idx))
-            .filter(|e| e.source != id)
-            .collect()
+    /// The other documents naming `id` in text of their own, by document and
+    /// relation: who links here, who a change to it reaches and whether
+    /// anything leads to it are all this one question. A document naming
+    /// itself is left out, since nothing outside it does.
+    pub fn mentions_of(&self, id: &str) -> Vec<Mention<'_>> {
+        let mut mentions: Vec<Mention<'_>> = self
+            .incoming_edges(id)
+            .into_iter()
+            .chain(self.outgoing_edges(id))
+            .flat_map(Edge::mentions)
+            .filter(|mention| mention.of == Some(id) && mention.by != id)
+            .collect();
+        mentions.sort_by(|a, b| (a.by, a.relation).cmp(&(b.by, b.relation)));
+        mentions
     }
 
     /// Edges originating from `id`.

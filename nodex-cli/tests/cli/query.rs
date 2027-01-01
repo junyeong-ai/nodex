@@ -164,43 +164,62 @@ fn query_issues_returns_summary_shape() {
     assert!(summary.get("by_category").is_some());
 }
 
+/// Every command asked who names a document reads it off the same texts:
+/// `superseded_by` names the successor, whose own record names nothing, and a
+/// document linking twice is one document naming it at two places.
 #[test]
-fn superseded_by_surfaces_as_incoming_supersedes_edge() {
+fn commands_agree_on_which_documents_name_another() {
     let tmp = scratch();
-    init_project(tmp.path());
-    // doc-old declares superseded_by only — no `supersedes` on doc-new.
-    write_doc(
-        tmp.path(),
-        "docs/old.md",
-        "---\nid: doc-old\ntitle: Old\nkind: generic\nstatus: superseded\nsuperseded_by: doc-new\n---\n# Old\n",
+    let root = tmp.path();
+    init_project(root);
+    for (id, fields, body) in [
+        ("old", "status: superseded\nsuperseded_by: new\n", ""),
+        ("new", "status: active\n", ""),
+        (
+            "guide",
+            "status: active\n",
+            "[new](new.md)\n\n[new](new.md)\n",
+        ),
+    ] {
+        write_doc(
+            root,
+            &format!("docs/{id}.md"),
+            &format!("---\nid: {id}\ntitle: {id}\n{fields}---\n{body}"),
+        );
+    }
+    let naming = |args: &[&str], list: &str| -> Vec<Value> {
+        run_json(nodex(root).args(args))[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].clone())
+            .collect()
+    };
+    assert_eq!(
+        naming(&["query", "backlinks", "new"], "items"),
+        ["guide", "old"]
     );
-    write_doc(
-        tmp.path(),
-        "docs/new.md",
-        "---\nid: doc-new\ntitle: New\nkind: generic\nstatus: active\n---\n# New\n",
+    assert_eq!(
+        naming(&["query", "dependents", "new"], "dependents"),
+        ["guide", "old"]
     );
+    assert_eq!(
+        naming(
+            &["query", "dependents", "new", "--relations", "superseded_by"],
+            "dependents"
+        ),
+        ["old"]
+    );
+    assert!(naming(&["query", "backlinks", "old"], "items").is_empty());
+    assert!(naming(&["query", "dependents", "old"], "dependents").is_empty());
+    assert_eq!(naming(&["query", "orphans"], "items"), ["guide"]);
 
-    // Canonical supersedes edge direction is newer → older. Deriving it
-    // from `superseded_by` on doc-old means doc-new now has an
-    // *outgoing* supersedes edge and doc-old has an *incoming* one.
-    //
-    //   query backlinks doc-old → should include doc-new
-    //   query node doc-new.outgoing → should include doc-old
-    let data = run_json(nodex(tmp.path()).args(["query", "backlinks", "doc-old"]));
-    let items = data.get("items").and_then(Value::as_array).unwrap();
-    let relations: Vec<&str> = items
-        .iter()
-        .filter_map(|v| v.get("relation").and_then(Value::as_str))
-        .collect();
-    assert!(
-        relations.contains(&"supersedes"),
-        "backlinks of doc-old should include a supersedes edge, got {relations:?}"
+    let backlinks = run_json(nodex(root).args(["query", "backlinks", "new"]));
+    assert_eq!(
+        backlinks["items"][0]["locations"],
+        serde_json::json!(["L6", "L8"])
     );
-
-    // chain still walks the supersession graph using the same edges.
-    let data = run_json(nodex(tmp.path()).args(["query", "chain", "doc-old"]));
-    let total = data.get("total").and_then(Value::as_u64).unwrap_or(0);
-    assert_eq!(total, 2, "chain length must be 2 (doc-old → doc-new)");
+    assert_eq!(naming(&["query", "chain", "new"], "items"), ["old", "new"]);
 }
 
 #[test]

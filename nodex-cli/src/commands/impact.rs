@@ -52,7 +52,7 @@ pub fn run(root: &Path, args: ImpactArgs, pretty: bool) -> Result<()> {
     // Both graphs carry the lens's relations and no others, so the lens is
     // the vocabulary `--relations` names: a relation it does not declare
     // matches no edge on either side.
-    let known = after_config.known_relations();
+    let known = after_config.authored_relations();
     let unknown: Vec<&str> = args
         .relations
         .iter()

@@ -1874,7 +1874,7 @@ fn validate_accepts_known_git_drift_relations() {
 #[test]
 fn validate_accepts_user_declared_git_drift_relation() {
     // A relation produced by [[parser.link_patterns]] is part of
-    // `known_relations()` — git_drift may filter on it.
+    // `edge_relations()` — git_drift may filter on it.
     let mut config = Config::default();
     config.parser.link_patterns = vec![LinkPattern {
         pattern: r"@import\s+(.+)".into(),
@@ -2827,7 +2827,7 @@ fn validate_rejects_unknown_acyclic_relation() {
 #[test]
 fn validate_accepts_user_declared_acyclic_relation() {
     // A relation produced by [[parser.link_patterns]] is part of
-    // `known_relations()` — a project may declare it acyclic.
+    // `edge_relations()` — a project may declare it acyclic.
     let mut config = Config::default();
     config.parser.link_patterns = vec![LinkPattern {
         pattern: r"@depends\s+(.+)".into(),
@@ -4670,7 +4670,7 @@ severity = "error"
     let mut parsed: Config = toml::from_str(&shadow).unwrap();
     parsed.validate().unwrap();
     parsed.detection.unresolved_policy[0].relations = parsed
-        .unresolved_edge_relations()
+        .authored_relations()
         .into_iter()
         .filter(|relation| parsed.parser.is_id_relation(relation))
         .collect();

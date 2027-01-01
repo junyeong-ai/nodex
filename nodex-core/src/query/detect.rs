@@ -1,6 +1,5 @@
 use jiff::civil::Date;
 use schemars::JsonSchema;
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::config::Config;
@@ -27,18 +26,10 @@ pub struct OrphanEntry {
 /// Terminal records are outside maintenance populations, consistently with
 /// stale, drift and superseded-reference detection.
 ///
-/// A document is referenced when another document's record names it.
-/// Every authored pointer but one is an incoming edge; the one is
-/// `superseded_by`, which the build folds into the canonical
-/// successor → predecessor edge, so the pointer a predecessor authors
-/// at its successor — the field `lifecycle supersede` writes — leaves
-/// the successor no incoming edge to be found by. The record still
-/// names it, and a reader at the predecessor follows it, so it is read
-/// here from the field itself. A successor whose predecessor does not
-/// point forward is not named by anything, and stays unreached however
-/// its own `supersedes` reads. `query backlinks` reads edges — citations, not succession — and
-/// list nothing for such a successor; `query chain` is the traversal
-/// that follows the lineage from either end.
+/// A document is referenced when another names it ([`Graph::mentions_of`]) or
+/// a file `[citations]` reads cites it. A successor whose predecessor does not
+/// point forward is named by nothing, and stays unreached however its own
+/// `supersedes` reads.
 ///
 /// `orphan_grace_days` is a user-supplied `u32`; the cutoff is
 /// subtracted through the checked API, and a horizon no document can be
@@ -51,12 +42,6 @@ pub fn find_orphans(graph: &Graph, config: &Config, today: Date) -> DetectionOut
         return DetectionOutcome::inert();
     };
 
-    let named_as_successor: BTreeSet<&str> = graph
-        .nodes()
-        .values()
-        .filter_map(|node| node.superseded_by.as_deref().filter(|s| *s != node.id))
-        .collect();
-
     let mut subjects = 0;
     let mut entries: Vec<OrphanEntry> = graph
         .nodes()
@@ -67,16 +52,11 @@ pub fn find_orphans(graph: &Graph, config: &Config, today: Date) -> DetectionOut
         .filter(|node| !node.created.is_some_and(|created| created > grace_cutoff))
         .filter_map(|node| {
             subjects += 1;
-            // A self-reference (a→a) is not "attention from outside",
-            // so a doc whose only incoming edge or citation is its own
-            // does not escape orphan classification. Honest-graph queries
-            // (`query node`, `query backlinks` from another node)
-            // still see the self-edge; only this isolation metric
-            // filters it out.
-            (graph.external_incoming_edges(&node.id).is_empty()
+            // A citation in the document's own text is no attention from
+            // outside either.
+            (graph.mentions_of(&node.id).is_empty()
                 && (graph.citations_of(&node.id).iter())
-                    .all(|citation| Path::new(&citation.path) == node.path)
-                && !named_as_successor.contains(node.id.as_str()))
+                    .all(|citation| Path::new(&citation.path) == node.path))
             .then(|| OrphanEntry {
                 node: NodeRef::from_node(node),
                 created: node.created,
@@ -326,13 +306,12 @@ mod tests {
                 node("cited", "generic", "active"),
                 node("retired", "generic", "archived"),
             ],
-            vec![Edge {
-                references: Vec::new(),
-                source: "retired".into(),
-                target: ResolvedTarget::resolved("cited"),
-                relation: "references".into(),
-                location: "L1".into(),
-            }],
+            vec![Edge::authored(
+                "retired",
+                ResolvedTarget::resolved("cited"),
+                "references",
+                "L1",
+            )],
         );
         let outcome = find_orphans(&g, &config, today);
         let ids: Vec<&str> = outcome.entries.iter().map(|o| o.node.id.as_str()).collect();
@@ -363,20 +342,19 @@ mod tests {
                 node("one-sided-successor", "generic", "active"),
             ],
             vec![
-                Edge {
-                    references: Vec::new(),
-                    source: "new".into(),
-                    target: ResolvedTarget::resolved("old"),
-                    relation: "supersedes".into(),
-                    location: "frontmatter:supersedes".into(),
-                },
-                Edge {
-                    references: Vec::new(),
-                    source: "one-sided-successor".into(),
-                    target: ResolvedTarget::resolved("unpointed-old"),
-                    relation: "supersedes".into(),
-                    location: "frontmatter:supersedes".into(),
-                },
+                Edge::authored(
+                    "new",
+                    ResolvedTarget::resolved("old"),
+                    "supersedes",
+                    "frontmatter:supersedes",
+                )
+                .mirrored(),
+                Edge::authored(
+                    "one-sided-successor",
+                    ResolvedTarget::resolved("unpointed-old"),
+                    "supersedes",
+                    "frontmatter:supersedes",
+                ),
             ],
         );
         let outcome = find_orphans(&g, &config, today);
@@ -404,13 +382,12 @@ mod tests {
         let mut config = Config::default();
         config.detection.orphan_ok_kinds = vec!["guide".into()];
         config.detection.orphan_grace_days = 14;
-        let self_edge = Edge {
-            references: Vec::new(),
-            source: "self-citing".into(),
-            target: ResolvedTarget::resolved("self-citing"),
-            relation: "references".into(),
-            location: "L1".into(),
-        };
+        let self_edge = Edge::authored(
+            "self-citing",
+            ResolvedTarget::resolved("self-citing"),
+            "references",
+            "L1",
+        );
         let g = graph_with(
             vec![
                 node("bare", "generic", "active"),

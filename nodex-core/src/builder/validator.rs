@@ -89,13 +89,12 @@ mod tests {
     use crate::model::ResolvedTarget;
 
     fn make_supersedes_edge(source: &str, target: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.to_string(),
-            target: ResolvedTarget::resolved(target),
-            relation: "supersedes".to_string(),
-            location: "frontmatter:supersedes".to_string(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::resolved(target),
+            "supersedes",
+            "frontmatter:supersedes",
+        )
     }
 
     #[test]
@@ -125,13 +124,12 @@ mod tests {
 
     #[test]
     fn non_supersedes_edges_ignored() {
-        let edges = vec![Edge {
-            references: Vec::new(),
-            source: "a".to_string(),
-            target: ResolvedTarget::resolved("b"),
-            relation: "references".to_string(),
-            location: "L1".to_string(),
-        }];
+        let edges = vec![Edge::authored(
+            "a",
+            ResolvedTarget::resolved("b"),
+            "references",
+            "L1",
+        )];
         assert!(validate_supersedes_dag(&edges).is_ok());
     }
 }

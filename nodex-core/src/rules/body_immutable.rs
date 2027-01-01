@@ -306,14 +306,8 @@ mod tests {
 
     fn diff_with(changes: Vec<BodyChange>) -> GraphDiff {
         GraphDiff {
-            added_nodes: vec![],
-            removed_nodes: vec![],
-            added_edges: vec![],
-            removed_edges: vec![],
-            status_transitions: vec![],
-            path_changes: vec![],
-            field_changes: vec![],
             body_changes: changes,
+            ..GraphDiff::default()
         }
     }
 

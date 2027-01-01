@@ -281,31 +281,21 @@ impl Config {
             .find(|ov| ov.kinds.iter().any(|k| k == kind))
     }
 
-    /// Every relation a *resolved* edge in this project can carry —
-    /// [`crate::model::BUILTIN_EDGE_RELATIONS`] plus every
-    /// body-pattern and frontmatter relation the operator declared.
-    ///
-    /// Consumed by the surfaces that read resolved edges and take a
-    /// user-supplied relation filter (`query dependents --relations …`,
-    /// `impact --relations …`, `detection.git_drift_relations`,
-    /// `rules.acyclic_relations`), so a typo surfaces as a typed error
-    /// instead of silently matching zero edges — and so does a relation
-    /// no resolved edge can carry, which would read the same.
-    pub fn known_relations(&self) -> std::collections::BTreeSet<String> {
+    /// Every relation an edge in this project can run along
+    /// ([`crate::model::BUILTIN_EDGE_RELATIONS`] plus the relations the
+    /// project declares): the vocabulary of a setting that reads edges,
+    /// `detection.git_drift_relations` and `rules.acyclic_relations`.
+    pub fn edge_relations(&self) -> std::collections::BTreeSet<String> {
         self.relations_over(crate::model::BUILTIN_EDGE_RELATIONS)
     }
 
-    /// Every relation an *unresolved* edge in this project can carry:
-    /// [`known_relations`](Self::known_relations) plus the relations that
-    /// exist only where resolution failed.
-    ///
-    /// `superseded_by` is the one of those — a resolved successor
-    /// reference is materialised as a `supersedes` edge — and
-    /// `[[detection.unresolved_policy]]` is the one surface that reads
-    /// the unresolved plane, so it is the one place the wider vocabulary
-    /// is in scope.
-    pub fn unresolved_edge_relations(&self) -> std::collections::BTreeSet<String> {
-        self.relations_over(crate::model::edge::EDGE_RELATIONS)
+    /// Every relation a document in this project can write down:
+    /// [`edge_relations`](Self::edge_relations) plus `superseded_by`, whose
+    /// edge runs as its successor's `supersedes` once it resolves. The
+    /// vocabulary of what reads the text a document names another in:
+    /// `--relations` and `[[detection.unresolved_policy]]`.
+    pub fn authored_relations(&self) -> std::collections::BTreeSet<String> {
+        self.relations_over(crate::model::edge::AUTHORED_RELATIONS)
     }
 
     fn relations_over(&self, builtin: &[&str]) -> std::collections::BTreeSet<String> {

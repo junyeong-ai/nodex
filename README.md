@@ -143,7 +143,7 @@ required = ["created"]
 | Run | Get |
 |---|---|
 | `nodex query chain adr-0001-rest-api` | `adr-0001-rest-api` (superseded), then `adr-0002-graphql-api` (active) |
-| `nodex query backlinks adr-0002-graphql-api` | `guide-docs-guides-api-setup`, which links to it on line 7 |
+| `nodex query backlinks adr-0002-graphql-api` | `adr-0001-rest-api`, whose `superseded_by` names it, and `guide-docs-guides-api-setup`, which links to it on line 7 |
 | `nodex rename docs/decisions/0002-graphql-api.md docs/decisions/0002-graphql.md` | The file moves, its id stays, and the guide's link is rewritten |
 
 An agent drafts a third decision and forgets `created`. Nothing is written, and the finding is typed, so it can fix the field without reading the message:

@@ -695,7 +695,7 @@ pub struct RulesConfig {
     pub immutable_history: ImmutableHistory,
     /// Relations whose resolved edge graph must stay acyclic — a cycle
     /// is a design defect (circular dependency) reported at Error
-    /// severity. Validated against [`Config::known_relations`] at load;
+    /// severity. Validated against [`Config::edge_relations`] at load;
     /// an empty list is rejected (it would silently fire nothing).
     /// `supersedes` is validated separately — and harder, as a
     /// build-time error — by `builder::validate_supersedes_dag`.
@@ -1241,7 +1241,7 @@ pub struct UnresolvedPolicyRuleConfig {
     /// tells them apart exactly: a dangling `superseded_by:` and a dead
     /// inline citation are the same cause and often the same target, and
     /// only the relation says which of them a project is looking at.
-    /// Validated against `Config::unresolved_edge_relations` at load —
+    /// Validated against `Config::authored_relations` at load —
     /// the vocabulary an *unresolved* edge can carry, so
     /// `superseded_by` is nameable here and nowhere a resolved edge is
     /// read.

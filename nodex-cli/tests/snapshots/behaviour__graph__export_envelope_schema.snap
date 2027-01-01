@@ -2845,7 +2845,7 @@ exit: 0
                 "type": "string"
               },
               "via": {
-                "description": "One edge per hop, from the dependent down to the root.\n`via[0].source == self.node.id`; `via.last().target` resolves to\n`root_id`. Captures *one* shortest path — when multiple exist\n(a node reaches the root through several distinct ancestors)\nthe first BFS-discovered one wins. Deterministic for a given\ngraph because the graph stores edges in a fixed\n`(source, relation, location)` order (the builder's edge sort,\npreserved through the incoming index), so `external_incoming_edges`\nyields a stable sequence and BFS discovery order is fixed.",
+                "description": "One edge per hop, from the dependent down to the root.\n`via[0].source == self.node.id`; `via.last().target` resolves to\n`root_id`. One shortest path: where a node reaches the root through\nseveral, a given graph always yields the same one.",
                 "items": {
                   "$ref": "#/$defs/EdgeRef"
                 },
@@ -3338,13 +3338,18 @@ exit: 0
               "kind": {
                 "type": "string"
               },
-              "location": {
-                "type": "string"
+              "locations": {
+                "description": "Every place in it that does, as `L42` or `frontmatter:supersedes`.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "path": {
                 "type": "string"
               },
               "relation": {
+                "description": "The relation the document declares in its own text, so the record a\n`superseded_by` is written in names its successor by that.",
                 "type": "string"
               },
               "status": {
@@ -3361,7 +3366,7 @@ exit: 0
               "status",
               "path",
               "relation",
-              "location"
+              "locations"
             ],
             "type": "object"
           },
@@ -3684,7 +3689,7 @@ exit: 0
                 "type": "string"
               },
               "via": {
-                "description": "One edge per hop, from the dependent down to the root.\n`via[0].source == self.node.id`; `via.last().target` resolves to\n`root_id`. Captures *one* shortest path — when multiple exist\n(a node reaches the root through several distinct ancestors)\nthe first BFS-discovered one wins. Deterministic for a given\ngraph because the graph stores edges in a fixed\n`(source, relation, location)` order (the builder's edge sort,\npreserved through the incoming index), so `external_incoming_edges`\nyields a stable sequence and BFS discovery order is fixed.",
+                "description": "One edge per hop, from the dependent down to the root.\n`via[0].source == self.node.id`; `via.last().target` resolves to\n`root_id`. One shortest path: where a node reaches the root through\nseveral, a given graph always yields the same one.",
                 "items": {
                   "$ref": "#/$defs/EdgeRef"
                 },

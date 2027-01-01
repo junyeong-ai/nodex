@@ -646,16 +646,15 @@ mod tests {
         nodes.insert(node.id.clone(), node);
         let graph = Graph::new(
             nodes,
-            vec![Edge {
-                references: Vec::new(),
-                source: "doc-x".to_string(),
-                target: crate::model::ResolvedTarget::unresolved(
+            vec![Edge::authored(
+                "doc-x",
+                crate::model::ResolvedTarget::unresolved(
                     dir.path().join("src/auth.rs").to_string_lossy(),
                     UnresolvedCause::Absolute,
                 ),
-                relation: "covers".to_string(),
-                location: "frontmatter:covers".to_string(),
-            }],
+                "covers",
+                "frontmatter:covers",
+            )],
             Vec::new(),
             GraphMeta::default(),
         );
@@ -752,23 +751,21 @@ mod tests {
         let graph = Graph::new(
             nodes,
             vec![
-                Edge {
-                    references: Vec::new(),
-                    source: "reviewer".to_string(),
-                    target: crate::model::ResolvedTarget::resolved("measured"),
-                    relation: "implements".to_string(),
-                    location: "frontmatter:implements".to_string(),
-                },
-                Edge {
-                    references: Vec::new(),
-                    source: "reviewer".to_string(),
-                    target: crate::model::ResolvedTarget::unresolved(
+                Edge::authored(
+                    "reviewer",
+                    crate::model::ResolvedTarget::resolved("measured"),
+                    "implements",
+                    "frontmatter:implements",
+                ),
+                Edge::authored(
+                    "reviewer",
+                    crate::model::ResolvedTarget::unresolved(
                         "src/covered.rs",
                         UnresolvedCause::Missing,
                     ),
-                    relation: "covers".to_string(),
-                    location: "frontmatter:covers".to_string(),
-                },
+                    "covers",
+                    "frontmatter:covers",
+                ),
             ],
             Vec::new(),
             GraphMeta::default(),
@@ -894,13 +891,12 @@ mod tests {
         nodes.insert(node.id.clone(), node);
         let graph = Graph::new(
             nodes,
-            vec![Edge {
-                references: Vec::new(),
-                source: "doc-x".to_string(),
-                target: crate::model::ResolvedTarget::unresolved("src", UnresolvedCause::Missing),
-                relation: "covers".to_string(),
-                location: "frontmatter:covers".to_string(),
-            }],
+            vec![Edge::authored(
+                "doc-x",
+                crate::model::ResolvedTarget::unresolved("src", UnresolvedCause::Missing),
+                "covers",
+                "frontmatter:covers",
+            )],
             Vec::new(),
             GraphMeta::default(),
         );
@@ -1003,23 +999,20 @@ mod tests {
             ["src/z.rs", "src/a.rs", "src/z.rs"]
                 .iter()
                 .zip(["covers", "covers", "references"])
-                .map(|(target, relation)| Edge {
-                    references: Vec::new(),
-                    source: "doc-offers".to_string(),
-                    target: crate::model::ResolvedTarget::unresolved(
-                        *target,
-                        UnresolvedCause::Missing,
-                    ),
-                    relation: relation.to_string(),
-                    location: format!("frontmatter:{relation}"),
+                .map(|(target, relation)| {
+                    Edge::authored(
+                        "doc-offers",
+                        crate::model::ResolvedTarget::unresolved(*target, UnresolvedCause::Missing),
+                        relation,
+                        format!("frontmatter:{relation}"),
+                    )
                 })
-                .chain([Edge {
-                    references: Vec::new(),
-                    source: "doc-offers-undated".to_string(),
-                    target: crate::model::ResolvedTarget::resolved("doc-offers"),
-                    relation: "references".to_string(),
-                    location: "L1".to_string(),
-                }])
+                .chain([Edge::authored(
+                    "doc-offers-undated",
+                    crate::model::ResolvedTarget::resolved("doc-offers"),
+                    "references",
+                    "L1",
+                )])
                 .collect(),
             Vec::new(),
             GraphMeta::default(),

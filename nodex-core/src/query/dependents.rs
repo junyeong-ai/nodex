@@ -1,5 +1,5 @@
-//! Transitive reverse traversal: every doc that ultimately reaches
-//! the root via an incoming edge chain.
+//! Transitive reverse traversal: every doc that ultimately names the
+//! root, each naming the next ([`Graph::mentions_of`]).
 //!
 //! Distinct from `query backlinks` (1-hop reverse) and `query
 //! neighborhood` (undirected BFS) — this query answers the "what
@@ -26,13 +26,8 @@ pub struct DependentEntry {
     pub hops: u32,
     /// One edge per hop, from the dependent down to the root.
     /// `via[0].source == self.node.id`; `via.last().target` resolves to
-    /// `root_id`. Captures *one* shortest path — when multiple exist
-    /// (a node reaches the root through several distinct ancestors)
-    /// the first BFS-discovered one wins. Deterministic for a given
-    /// graph because the graph stores edges in a fixed
-    /// `(source, relation, location)` order (the builder's edge sort,
-    /// preserved through the incoming index), so `external_incoming_edges`
-    /// yields a stable sequence and BFS discovery order is fixed.
+    /// `root_id`. One shortest path: where a node reaches the root through
+    /// several, a given graph always yields the same one.
     pub via: Vec<EdgeRef>,
 }
 
@@ -50,9 +45,7 @@ pub struct DependentsReport {
     pub dependents: Vec<DependentEntry>,
 }
 
-/// Every node that transitively depends on `id`, expanding only along
-/// incoming edges (the reverse direction). Self-loops are skipped —
-/// they don't represent external dependency.
+/// Every node that transitively depends on `id`, by what each names.
 ///
 /// - `id` must be a known node; returns [`crate::error::Error::MissingNode`]
 ///   otherwise.
@@ -60,7 +53,7 @@ pub struct DependentsReport {
 ///   bound, expansion stops after exactly that many hops.
 /// - `relations` filters which edge relations the traversal follows.
 ///   Empty list = follow every relation. The caller is expected to have
-///   validated the values against [`crate::config::Config::known_relations`]
+///   validated the values against [`crate::config::Config::authored_relations`]
 ///   before calling — this function does *not* re-validate, the same
 ///   way `find_neighborhood` doesn't re-check `depth >= 0`.
 pub fn find_dependents(
@@ -95,25 +88,22 @@ pub fn find_dependents(
         {
             continue;
         }
-        // Reverse step: every external incoming edge points *from*
-        // a dependent *to* `current`. The dependent is the edge's
-        // source.
-        for edge in graph.external_incoming_edges(&current) {
+        for mention in graph.mentions_of(&current) {
             if relation_filter
                 .as_ref()
-                .is_some_and(|f| !f.contains(edge.relation.as_str()))
+                .is_some_and(|f| !f.contains(mention.relation))
             {
                 continue;
             }
-            let parent = edge.source.clone();
+            let parent = mention.by.to_string();
             if visited.contains(&parent) {
                 continue;
             }
             visited.insert(parent.clone());
             let edge_ref = EdgeRef {
-                source: edge.source.clone(),
+                source: parent.clone(),
                 target: ResolvedTarget::resolved(&current),
-                relation: edge.relation.clone(),
+                relation: mention.relation.to_string(),
             };
             predecessor.insert(parent.clone(), (current.clone(), edge_ref));
             hops.insert(parent.clone(), depth + 1);
@@ -200,13 +190,7 @@ mod tests {
     }
 
     fn edge(src: &str, dst: &str, rel: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: src.into(),
-            target: ResolvedTarget::resolved(dst),
-            relation: rel.into(),
-            location: "test".into(),
-        }
+        Edge::authored(src, ResolvedTarget::resolved(dst), rel, "test")
     }
 
     fn graph(ids: &[&str], edges: Vec<Edge>) -> Graph {

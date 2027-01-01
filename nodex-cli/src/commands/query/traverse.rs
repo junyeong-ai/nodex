@@ -152,7 +152,7 @@ pub(crate) fn run_dependents(
     // asked for.
     reject_zero_u32(depth, "--depth")?;
     if !relations.is_empty() {
-        let known = config.known_relations();
+        let known = config.authored_relations();
         let unknown: Vec<&str> = relations
             .iter()
             .filter(|r| !known.contains(r.as_str()))

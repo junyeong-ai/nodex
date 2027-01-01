@@ -274,13 +274,12 @@ mod tests {
     }
 
     fn edge(source: &str, target: &str, relation: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.into(),
-            target: ResolvedTarget::Resolved { id: target.into() },
-            relation: relation.into(),
-            location: "test".into(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::Resolved { id: target.into() },
+            relation,
+            "test",
+        )
     }
 
     fn build(node_ids: &[&str], edges: Vec<Edge>) -> Graph {

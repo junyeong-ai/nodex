@@ -575,25 +575,23 @@ mod tests {
     }
 
     fn dangling(source: &str, raw: &str, relation: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.to_string(),
-            target: ResolvedTarget::unresolved(raw, UnresolvedCause::Missing),
-            relation: relation.to_string(),
-            location: "L1".to_string(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::unresolved(raw, UnresolvedCause::Missing),
+            relation,
+            "L1",
+        )
     }
 
     /// An id relation naming no node — what the builder leaves for a
     /// `supersedes:` / `related:` / `superseded_by:` value it cannot bind.
     fn dangling_id(source: &str, raw: &str, relation: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.to_string(),
-            target: ResolvedTarget::unresolved(raw, UnresolvedCause::IdNotFound),
-            relation: relation.to_string(),
-            location: format!("frontmatter:{relation}"),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::unresolved(raw, UnresolvedCause::IdNotFound),
+            relation,
+            format!("frontmatter:{relation}"),
+        )
     }
 
     fn row(
@@ -870,13 +868,12 @@ mod tests {
     fn finds_unresolved_edges() {
         let graph = graph_of(
             vec![node("a")],
-            vec![Edge {
-                references: Vec::new(),
-                source: "a".to_string(),
-                target: ResolvedTarget::unresolved("missing.md", UnresolvedCause::Missing),
-                relation: "references".to_string(),
-                location: "L42".to_string(),
-            }],
+            vec![Edge::authored(
+                "a",
+                ResolvedTarget::unresolved("missing.md", UnresolvedCause::Missing),
+                "references",
+                "L42",
+            )],
         );
 
         let unresolved = find_unresolved_edges(
@@ -918,13 +915,12 @@ mod tests {
         both.reviewed = Some(today - 300.days());
         let graph = graph_of(
             vec![both],
-            vec![Edge {
-                references: Vec::new(),
-                source: "both-problems".to_string(),
-                target: ResolvedTarget::unresolved("gone.md", UnresolvedCause::Missing),
-                relation: "references".to_string(),
-                location: "L1".to_string(),
-            }],
+            vec![Edge::authored(
+                "both-problems",
+                ResolvedTarget::unresolved("gone.md", UnresolvedCause::Missing),
+                "references",
+                "L1",
+            )],
         );
         let report = find_issues(
             &graph,
@@ -1005,20 +1001,18 @@ mod tests {
         let graph = graph_of(
             vec![node("a")],
             vec![
-                Edge {
-                    references: Vec::new(),
-                    source: "a".to_string(),
-                    target: ResolvedTarget::unresolved("x.md", UnresolvedCause::Missing),
-                    relation: "references".to_string(),
-                    location: "L1".to_string(),
-                },
-                Edge {
-                    references: Vec::new(),
-                    source: "a".to_string(),
-                    target: ResolvedTarget::unresolved("y.md", UnresolvedCause::Missing),
-                    relation: "references".to_string(),
-                    location: "L2".to_string(),
-                },
+                Edge::authored(
+                    "a",
+                    ResolvedTarget::unresolved("x.md", UnresolvedCause::Missing),
+                    "references",
+                    "L1",
+                ),
+                Edge::authored(
+                    "a",
+                    ResolvedTarget::unresolved("y.md", UnresolvedCause::Missing),
+                    "references",
+                    "L2",
+                ),
             ],
         );
         let report = find_issues(
@@ -1125,7 +1119,7 @@ mod tests {
                 "point-in-time",
                 UnresolvedCause::Missing,
                 &["references"],
-                Some("spec-*"),
+                Some("docs/spec-*"),
                 UnresolvedSeverity::Info,
             ),
         ]);

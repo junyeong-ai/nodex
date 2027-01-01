@@ -9,7 +9,9 @@ exit: 0
       {
         "id": "guide-overview",
         "kind": "guide",
-        "location": "L16",
+        "locations": [
+          "L16"
+        ],
         "path": "docs/overview.md",
         "relation": "references",
         "status": "active",

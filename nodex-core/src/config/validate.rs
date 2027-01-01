@@ -1201,7 +1201,7 @@ impl Config {
                     entry.field
                 )));
             }
-            if crate::model::edge::EDGE_RELATIONS.contains(&entry.relation())
+            if crate::model::edge::AUTHORED_RELATIONS.contains(&entry.relation())
                 || self
                     .parser
                     .link_patterns
@@ -1267,7 +1267,7 @@ impl Config {
         // by that rule behind the `violation_` prefix, so the one
         // free-standing key left is the unresolved fallthrough.
         let reserved = [categories::UNRESOLVED_EDGE];
-        let unresolved_relations = self.unresolved_edge_relations();
+        let unresolved_relations = self.authored_relations();
         let mut policy_names = std::collections::BTreeSet::new();
         let mut coverage = super::cover::Coverage::default();
         for (idx, row) in self.detection.unresolved_policy.iter().enumerate() {
@@ -1932,7 +1932,7 @@ impl Config {
     /// empty list or an unknown relation would otherwise silently match
     /// nothing.
     fn validate_relations(&self) -> Result<()> {
-        let known = self.known_relations();
+        let known = self.edge_relations();
         let mut seen = std::collections::BTreeSet::new();
         for relation in &self.detection.superseded_reference_ok_relations {
             if !known.contains(relation) || !seen.insert(relation) {
@@ -1964,7 +1964,7 @@ impl Config {
                 "detection.git_drift_relations lists {dup:?} more than once — drop the duplicate"
             )));
         }
-        let known = self.known_relations();
+        let known = self.edge_relations();
         for (idx, rel) in self.detection.git_drift_relations.iter().enumerate() {
             if !known.contains(rel) {
                 let known_sorted: Vec<&str> = known.iter().map(String::as_str).collect();
@@ -1994,7 +1994,7 @@ impl Config {
                 "rules.acyclic_relations lists {dup:?} more than once — drop the duplicate"
             )));
         }
-        let known = self.known_relations();
+        let known = self.edge_relations();
         for (idx, rel) in self.rules.acyclic_relations.iter().enumerate() {
             if !known.contains(rel) {
                 let known_sorted: Vec<&str> = known.iter().map(String::as_str).collect();

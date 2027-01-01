@@ -307,13 +307,12 @@ mod tests {
     use std::path::PathBuf;
 
     fn implements_edge(source: &str, target: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: source.to_string(),
-            target: ResolvedTarget::resolved(target),
-            relation: "implements".to_string(),
-            location: "frontmatter:implements".to_string(),
-        }
+        Edge::authored(
+            source,
+            ResolvedTarget::resolved(target),
+            "implements",
+            "frontmatter:implements",
+        )
     }
 
     fn make_node(id: &str) -> Node {
@@ -642,12 +641,13 @@ mod tests {
         // A project that declares `depends_on` acyclic (and not
         // `implements`) must get cycle detection on depends_on edges
         // only — the relation set is config-sourced, never hardcoded.
-        let custom_edge = |source: &str, target: &str| Edge {
-            references: Vec::new(),
-            source: source.to_string(),
-            target: ResolvedTarget::resolved(target),
-            relation: "depends_on".to_string(),
-            location: "body:depends_on".to_string(),
+        let custom_edge = |source: &str, target: &str| {
+            Edge::authored(
+                source,
+                ResolvedTarget::resolved(target),
+                "depends_on",
+                "body:depends_on",
+            )
         };
         let mut nodes = indexmap::IndexMap::new();
         for id in ["a", "b"] {

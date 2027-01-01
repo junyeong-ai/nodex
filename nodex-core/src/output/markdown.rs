@@ -115,13 +115,7 @@ fn render_god_nodes(out: &mut String, graph: &Graph, config: &Config) {
                 .map(|n| !config.is_terminal(n.status.as_str()))
                 .unwrap_or(false)
         })
-        // "Backlinks" here is the same external-attention measure
-        // `query backlinks` and orphan
-        // detection use — `external_incoming_edges` excludes self-loops,
-        // so a self-referencing node can't inflate its own god-node rank
-        // (and a node `query orphans` calls an orphan can't also appear
-        // here with a phantom backlink).
-        .map(|id| (id.as_str(), graph.external_incoming_edges(id).len()))
+        .map(|id| (id.as_str(), graph.mentions_of(id).len()))
         .filter(|(_, count)| *count > 0)
         .collect();
 
@@ -297,13 +291,12 @@ mod tests {
     }
 
     fn supersedes_edge(newer: &str, older: &str) -> Edge {
-        Edge {
-            references: Vec::new(),
-            source: newer.into(),
-            target: ResolvedTarget::resolved(older),
-            relation: "supersedes".into(),
-            location: "frontmatter:supersedes".into(),
-        }
+        Edge::authored(
+            newer,
+            ResolvedTarget::resolved(older),
+            "supersedes",
+            "frontmatter:supersedes",
+        )
     }
 
     fn graph(nodes: Vec<Node>, edges: Vec<Edge>) -> Graph {
