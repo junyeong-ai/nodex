@@ -199,8 +199,8 @@ pub enum ReadFor {
     /// the record alone.
     Locks,
     /// A report of what changed since. It answers for who points at a
-    /// document too, so what cites one is read, and it leaves out what a
-    /// changed `nodex.toml` finds elsewhere, which is said.
+    /// document too, so what cites one is read, and it cannot answer for what
+    /// a changed `nodex.toml` did itself, which is said.
     Change,
 }
 
@@ -282,8 +282,8 @@ pub fn baseline_graph(
             reconfigured = Some(Warning::new(
                 WarningCode::ConfigChanged,
                 format!(
-                    "{} is not what it was at {git_ref}, and what it finds now in documents the \
-                     change did not touch is left out; `nodex check` lists it",
+                    "{} changed since {git_ref}, and both were read under it as it is now, so what \
+                     that change did, such as removing a lock, is not in this answer",
                     nodex_core::CONFIG_FILE
                 ),
             ));

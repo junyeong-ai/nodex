@@ -737,8 +737,9 @@ fn schema_require_explicit_reds_an_inferred_status_end_to_end() {
 
 /// One config reads both sides of a comparison, the later one, so a change
 /// that moves the config to a new shape can be judged at all. What the new
-/// config finds in documents the change left alone is not the change's, and
-/// each answer says it leaves that out.
+/// config finds in documents the change left alone is not the change's, and a
+/// lock the change removed holds neither side: each answer says so, a pass
+/// with nothing left out included.
 #[test]
 fn a_range_across_a_config_change_is_judged_and_says_what_it_leaves_out() {
     let tmp = scratch();
@@ -751,14 +752,15 @@ fn a_range_across_a_config_change_is_judged_and_says_what_it_leaves_out() {
         "nodex.toml",
         &format!("{config}[retired]\nkey = true\n"),
     );
-    write_doc(
-        root,
-        "docs/a.md",
-        "---\ntitle: A\norphan_ok: true\n---\n# A\n",
-    );
+    write_doc(root, "docs/a.md", "---\ntitle: A\n---\n# A\n");
     git(&["init", "-q"]);
     git(&["add", "-A"]);
     git(&["commit", "-qm", "a section this binary does not know"]);
+    write_doc(
+        root,
+        "nodex.toml",
+        &format!("{config}[schema]\nrequired = [\"owner\"]\n"),
+    );
 
     let codes = |args: &[&str]| -> Vec<String> {
         let env = run_envelope(nodex(root).args(args));
@@ -767,16 +769,6 @@ fn a_range_across_a_config_change_is_judged_and_says_what_it_leaves_out() {
             .map(|warning| warning["code"].as_str().unwrap().to_string())
             .collect()
     };
-    write_doc(root, "nodex.toml", config);
-    assert!(
-        codes(&["check", "--since", "HEAD"]).is_empty(),
-        "nothing is left out"
-    );
-    write_doc(
-        root,
-        "nodex.toml",
-        &format!("{config}[schema]\nrequired = [\"owner\"]\n"),
-    );
     for args in [
         &["check", "--since", "HEAD"][..],
         &["check", "--since", "HEAD", "--introduced"],
@@ -791,6 +783,18 @@ fn a_range_across_a_config_change_is_judged_and_says_what_it_leaves_out() {
     ] {
         assert_eq!(codes(args), ["config_changed"], "{args:?}");
     }
+
+    let record = |body: &str| format!("---\nowner: o\norphan_ok: true\n---\n{body}\n");
+    let lock = "[[rules.body_immutable]]\nname = \"frozen\"\nmode = \"frozen\"\n\
+                trigger = \"creation\"\n";
+    write_doc(root, "docs/a.md", &record("as decided"));
+    write_doc(root, "nodex.toml", &format!("{config}{lock}"));
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "a frozen record"]);
+    write_doc(root, "docs/a.md", &record("rewritten"));
+    write_doc(root, "nodex.toml", config);
+    git(&["commit", "-qam", "the lock goes, and the record with it"]);
+    assert_eq!(codes(&["check", "--since", "HEAD~1"]), ["config_changed"]);
 }
 
 /// `--since` reports the orphan a diff made and not the ones it did not

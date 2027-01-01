@@ -86,7 +86,7 @@ None of these is reported as a lock violation:
 
 - The record's id changed: `git mv` of a document whose id comes from its path. Give records an explicit `id`, or move them with `nodex rename`.
 - The record was deleted, or left the scope (`exclude`).
-- The same change edits `nodex.toml`: the baseline is read under the new config, so removing a lock or reclassifying a kind passes.
+- The same change edits `nodex.toml`: the baseline is read under the new config, so removing a lock or reclassifying a kind passes. `check --since` warns `config_changed` then, and a `check` with `--baseline` alone does not.
 - `trigger` was omitted: it defaults to `terminal`, so a live record stays editable.
 - The edit that moves a record into an armed status also rewrites what the lock covers.
 - `trigger = "status"` on a kind no `[[statuses.flow]]` governs: an edit of `status` disarms it.
