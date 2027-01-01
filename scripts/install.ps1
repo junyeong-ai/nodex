@@ -470,14 +470,14 @@ function Start-Install {
             Install-Binary -SourcePath $binarySrc -DestDir $InstallDir
         }
 
-        if ($skillLevel -ne "none") {
-            $skillSrc = if ($repoDir -and (Test-Path (Join-Path $repoDir ".claude\skills\$Script:SkillName"))) {
-                Join-Path $repoDir ".claude\skills\$Script:SkillName"
-            } else {
-                Get-SkillTarball -TargetVersion $targetVersion
-            }
-            if ($skillSrc) { Install-Skill -Level $skillLevel -Source $skillSrc }
+        $skillSrc = if ($skillLevel -eq "none") {
+            $null
+        } elseif ($repoDir -and (Test-Path (Join-Path $repoDir ".claude\skills\$Script:SkillName"))) {
+            Join-Path $repoDir ".claude\skills\$Script:SkillName"
+        } else {
+            Get-SkillTarball -TargetVersion $targetVersion
         }
+        if ($skillSrc) { Install-Skill -Level $skillLevel -Source $skillSrc }
 
         Write-Host ""
         Test-PathMembership -Dir $InstallDir
@@ -487,7 +487,7 @@ function Start-Install {
         Write-Host "Next steps:"
         Write-Host "  nodex init       Initialize nodex.toml"
         Write-Host "  nodex build      Build the document graph"
-        Write-Host "  /nodex           Use as Claude Code skill"
+        if ($skillSrc) { Write-Host "  /nodex           Use as Claude Code skill" }
     }
     finally {
         if ($Script:TmpDir -and (Test-Path $Script:TmpDir)) {

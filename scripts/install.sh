@@ -736,7 +736,9 @@ the binary on disk. Re-run when the release asset is reachable, or pass --skill 
     printf '\nNext steps:\n'
     printf '  %s%s init%s       Initialize nodex.toml\n' "$C_BOLD" "$BINARY_NAME" "$C_RESET"
     printf '  %s%s build%s      Build the document graph\n' "$C_BOLD" "$BINARY_NAME" "$C_RESET"
-    printf '  %s/nodex%s            Use as Claude Code skill\n' "$C_BOLD" "$C_RESET"
+    if [ "$skill_level" != "none" ]; then
+        printf '  %s/nodex%s            Use as Claude Code skill\n' "$C_BOLD" "$C_RESET"
+    fi
 }
 
 main "$@"
