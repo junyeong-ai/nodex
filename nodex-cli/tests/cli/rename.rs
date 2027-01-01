@@ -495,7 +495,7 @@ fn a_rename_leaves_the_references_a_policy_row_keeps() {
 
 #[test]
 fn rename_refuses_a_directory_source() {
-    // rename moves a single document; a directory source would slide a
+    // rename moves a single file; a directory source would slide a
     // whole tree past the per-document guarantees (destination gate, id
     // anchoring, reference rewriting) and dangle every reference into
     // it — tracked or not, it is refused loudly.

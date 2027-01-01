@@ -71,7 +71,7 @@ pub fn run(
         }
         .into());
     }
-    // rename moves a single document. A directory source would slide a
+    // rename moves a single file. A directory source would slide a
     // whole tree past every per-document guarantee — the destination
     // gate, id anchoring, and reference rewriting all reason about one
     // file — silently dangling every reference into the tree. Refuse
@@ -84,8 +84,8 @@ pub fn run(
     })?;
     if old_meta.is_dir() {
         return Err(CoreError::InvalidArgument(format!(
-            "rename moves a single document; {old_path:?} is a directory — move its documents \
-             individually so their references can be rewritten"
+            "rename moves a single file; {old_path:?} is a directory — move the files in it \
+             one at a time, so that what names each is rewritten"
         ))
         .into());
     }
