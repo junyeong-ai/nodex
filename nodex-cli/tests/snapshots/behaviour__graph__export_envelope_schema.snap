@@ -4356,6 +4356,10 @@ exit: 0
           "action": {
             "type": "string"
           },
+          "changed": {
+            "description": "`false` where the document already said it, and nothing was written.",
+            "type": "boolean"
+          },
           "node_id": {
             "type": "string"
           },
@@ -4366,7 +4370,8 @@ exit: 0
         "required": [
           "node_id",
           "action",
-          "path"
+          "path",
+          "changed"
         ],
         "title": "LifecycleResult",
         "type": "object"
@@ -4378,6 +4383,10 @@ exit: 0
           "action": {
             "type": "string"
           },
+          "changed": {
+            "description": "`false` where the document already said it, and nothing was written.",
+            "type": "boolean"
+          },
           "node_id": {
             "type": "string"
           },
@@ -4388,7 +4397,8 @@ exit: 0
         "required": [
           "node_id",
           "action",
-          "path"
+          "path",
+          "changed"
         ],
         "title": "LifecycleResult",
         "type": "object"
@@ -4400,6 +4410,10 @@ exit: 0
           "action": {
             "type": "string"
           },
+          "changed": {
+            "description": "`false` where the document already said it, and nothing was written.",
+            "type": "boolean"
+          },
           "node_id": {
             "type": "string"
           },
@@ -4410,7 +4424,8 @@ exit: 0
         "required": [
           "node_id",
           "action",
-          "path"
+          "path",
+          "changed"
         ],
         "title": "LifecycleResult",
         "type": "object"

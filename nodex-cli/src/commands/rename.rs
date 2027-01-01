@@ -10,7 +10,9 @@ use nodex_core::command_result::{IdStability, RenameResult};
 use nodex_core::error::Error as CoreError;
 use nodex_core::parser::Completion;
 use nodex_core::parser::editor::FrontmatterEditor;
-use nodex_core::parser::frontmatter::{canonicalize, parse_frontmatter, split_frontmatter};
+use nodex_core::parser::frontmatter::{
+    Notation, canonicalize, parse_frontmatter, split_frontmatter,
+};
 
 use crate::format::emit_batch_write;
 
@@ -374,8 +376,15 @@ pub fn run(
     .context("the immutability locks could not be evaluated")?;
     let held_back: BTreeSet<std::path::PathBuf> =
         (narrowing.held.iter().map(|held| held.rel_path.clone())).collect();
+    let mut locked: Vec<String> = Vec::new();
     for held in narrowing.held {
         let shown = nodex_core::path_guard::forward_string(&held.rel_path);
+        locked.push(match &held.kept {
+            nodex_core::Kept::Whole(lock) => format!("{shown} ({lock})"),
+            nodex_core::Kept::Parts(parts) => {
+                format!("{} of {shown}", nodex_core::named_parts(parts))
+            }
+        });
         let inbound = matches!(kinds[&held.rel_path], PlanKind::Inbound);
         skipped.push(match held.kept {
             // The moved document is composed rather than edited, so a lock
@@ -426,7 +435,14 @@ pub fn run(
     )
     .context("the project this rename would produce could not be checked")?;
     if let Some(refusal) = introduced.refusal(format!("rename of {old_path:?} to {new_path:?}")) {
-        return Err(refusal.into());
+        let refusal = anyhow::Error::from(refusal);
+        return Err(match locked.is_empty() {
+            true => refusal,
+            false => refusal.context(format!(
+                "a lock kept the rename from rewriting {}",
+                locked.join(", ")
+            )),
+        });
     }
 
     let destination_plan = writable.iter().find(|plan| plan.rel_path == new_rel);
@@ -481,13 +497,11 @@ pub fn run(
         }
         .filter(|_| !nodex_core::path_guard::is_symlink(&old_abs));
         let replacement = destination_plan
-            .map(|plan| plan.content.as_str())
-            .or(moved
-                .as_ref()
-                .and_then(|document| document.anchor.as_deref()))
+            .map(nodex_core::Planned::written)
+            .or(moved.as_ref().and_then(|document| document.anchor.clone()))
             .zip(original)
             .map(|(content, original)| {
-                nodex_core::path_guard::stage_in_root(root, &new_abs, content)
+                nodex_core::path_guard::stage_in_root(root, &new_abs, &content)
                     .map(|staged| (staged, original))
             })
             .transpose()?;
@@ -980,7 +994,7 @@ fn plan_all_references<'a>(
             ));
         } else {
             plans.push((
-                nodex_core::Planned::composed(new_rel.to_path_buf(), content),
+                nodex_core::Planned::composed(new_rel.to_path_buf(), content, destination),
                 PlanKind::Rewritten,
             ));
         }
@@ -1355,7 +1369,7 @@ fn plan_moved_document(
     let mut editor = FrontmatterEditor::parse(yaml, old_abs)?;
     editor.set("id", &inferred_old_id);
     let new_frontmatter = editor.render();
-    let anchored = format!("---\n{new_frontmatter}---\n{body}");
+    let anchored = Notation::of(&raw).write(&format!("---\n{new_frontmatter}---\n{body}"));
     Ok(RewrittenDocument {
         original: raw.clone(),
         destination: Proposed::Content(anchored.clone()),

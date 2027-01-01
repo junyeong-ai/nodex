@@ -47,6 +47,7 @@ use crate::builder::scanner::{ProjectFiles, Proposed};
 use crate::config::Config;
 use crate::error::Result;
 use crate::git::RefState;
+use crate::parser::frontmatter::Notation;
 use crate::path_guard;
 use crate::rules::DocumentPart;
 use crate::warning::{Warning, WarningCode};
@@ -823,6 +824,8 @@ pub struct Planned {
     pub rel_path: PathBuf,
     pub content: String,
     source: Source,
+    /// How the file writes its text, where `content` is the canonical one.
+    notation: Option<Notation>,
     revision: Option<String>,
 }
 
@@ -839,22 +842,47 @@ enum Source {
 }
 
 impl Planned {
-    /// A write that composes its document rather than editing one.
-    pub fn composed(rel_path: PathBuf, content: String) -> Self {
+    /// A write that composes its document rather than editing one, from the
+    /// text `of` a file that stands elsewhere.
+    pub fn composed(rel_path: PathBuf, content: String, of: &str) -> Self {
         Self {
             rel_path,
             content,
             source: Source::Composed,
+            notation: Some(Notation::of(of)),
             revision: None,
         }
     }
 
-    pub(crate) fn replacing(rel_path: PathBuf, content: String, revision: String) -> Self {
+    /// A write that replaces the document `standing` at its path.
+    pub(crate) fn replacing(rel_path: PathBuf, content: String, standing: &str) -> Self {
         Self {
-            rel_path,
-            content,
-            source: Source::Composed,
-            revision: Some(revision),
+            revision: Some(crate::hash::sha256_hex(standing)),
+            ..Self::composed(rel_path, content, standing)
+        }
+    }
+
+    /// A write that replaces the file `standing` at its path with exactly
+    /// `content`: one that is no document, whose text has no canonical form.
+    pub(crate) fn verbatim(rel_path: PathBuf, content: String, standing: &str) -> Self {
+        Self {
+            notation: None,
+            ..Self::replacing(rel_path, content, standing)
+        }
+    }
+
+    /// Whether the file will hold anything else than it does.
+    pub(crate) fn changes_its_file(&self) -> bool {
+        self.revision
+            .as_ref()
+            .is_none_or(|revision| *revision != crate::hash::sha256_hex(&self.written()))
+    }
+
+    /// The text the file will hold.
+    pub fn written(&self) -> String {
+        match self.notation {
+            Some(notation) => notation.write(&self.content),
+            None => self.content.clone(),
         }
     }
 
@@ -958,6 +986,7 @@ impl Planned {
             rel_path: self.rel_path.clone(),
             content,
             source: self.source.clone(),
+            notation: self.notation,
             revision: self.revision.clone(),
         }))
     }
@@ -1295,6 +1324,7 @@ pub fn plan_file(
             rel_path: rel_path.to_path_buf(),
             content: canonical(&planned),
             source: Source::Edit(canonical(&content)),
+            notation: Some(Notation::of(&content)),
             revision: Some(crate::hash::sha256_hex(&content)),
         }),
         None => PlanOutcome::Unchanged,
@@ -1445,7 +1475,7 @@ pub fn write_plan(root: &Path, plan: &Planned) -> Result<()> {
 /// Each commit checks its source revision again; a batch of replacements is
 /// not a filesystem transaction.
 pub fn stage_plan(root: &Path, plan: &Planned) -> Result<path_guard::Staged> {
-    let staged = path_guard::stage_in_root(root, &root.join(&plan.rel_path), &plan.content)?;
+    let staged = path_guard::stage_in_root(root, &root.join(&plan.rel_path), &plan.written())?;
     match &plan.revision {
         Some(revision) => staged.expect_revision(revision),
         None => Ok(staged),
@@ -1945,7 +1975,7 @@ mod tests {
             /// generated rather than listed.
             #[test]
             fn framing_a_document_and_reassembling_it_is_the_identity(content in document()) {
-                let plan = Planned::composed(PathBuf::from("docs/a.md"), String::new());
+                let plan = Planned::composed(PathBuf::from("docs/a.md"), String::new(), "");
                 let framed = plan.framed(&content).expect("a generated document splits");
                 // A generated block may repeat a key, which the editor refuses
                 // by design and `without` propagates as a typed parse error.
@@ -2160,6 +2190,7 @@ mod tests {
         let plan = Planned::composed(
             PathBuf::from("docs/a.md"),
             "---\nid: a\n---\n# A\n".to_string(),
+            "",
         );
         assert!(plan.without(&field("id")).expect("narrowed").is_none());
         assert!(plan.without(&BTreeSet::new()).expect("narrowed").is_some());

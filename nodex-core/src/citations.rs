@@ -712,11 +712,7 @@ pub fn repoint(root: &Path, graph: &Graph, from: &str, to: &str) -> Result<Vec<R
         if content != text {
             repointed.push(Repointed {
                 citing: path,
-                plan: Planned::replacing(
-                    inside.to_path_buf(),
-                    content,
-                    crate::hash::sha256_hex(&text),
-                ),
+                plan: Planned::verbatim(inside.to_path_buf(), content, &text),
             });
         }
     }

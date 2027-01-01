@@ -93,12 +93,22 @@ fn is_yaml_line_break(c: char) -> bool {
     matches!(c, '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
-/// `value` in place of a scalar spelled `spelled`: plain where that was plain
-/// and the build parser reads the plain spelling back as this very string, and
-/// as [`quote`] writes it otherwise.
+/// `value` in place of a scalar spelled `spelled` on a line of its own: plain
+/// where that was plain and the build parser reads the plain spelling back as
+/// this very string, and as [`quote`] writes it otherwise.
 pub fn respell(spelled: &str, value: &str) -> String {
+    respell_read_as(spelled, value, format!("- {value}"))
+}
+
+/// [`respell`] for a scalar between the brackets of an inline list, where a
+/// comma ends one.
+pub fn respell_inline(spelled: &str, value: &str) -> String {
+    respell_read_as(spelled, value, format!("[{value}]"))
+}
+
+fn respell_read_as(spelled: &str, value: &str, list: String) -> String {
     let plain = !spelled.starts_with(['"', '\''])
-        && yaml_serde::from_str::<Vec<yaml_serde::Value>>(&format!("- {value}"))
+        && yaml_serde::from_str::<Vec<yaml_serde::Value>>(&list)
             .is_ok_and(|read| read == [yaml_serde::Value::String(value.to_string())]);
     if plain {
         value.to_string()
@@ -164,30 +174,64 @@ pub fn parse_list_item(line: &str) -> Option<(Range<usize>, Cow<'_, str>)> {
     locate_scalar(line, rest)
 }
 
+/// The scalars of the list a `key: [a, b]` line holds whole, each read and
+/// located as [`locate_scalar_value`] does one. `None` where the value is no
+/// such list: one that goes on below the line, or holds a collection.
+pub fn parse_inline_list(line: &str) -> Option<Vec<(Range<usize>, Cow<'_, str>)>> {
+    let value = line.find(':')? + 1;
+    let open = line.len() - line[value..].trim_start_matches(is_yaml_space).len();
+    let mut at = open + line[open..].strip_prefix('[').map(|_| 1)?;
+    let mut items = Vec::new();
+    loop {
+        at = line.len() - line[at..].trim_start_matches(is_yaml_space).len();
+        let rest = &line[at..];
+        if let Some(tail) = rest.strip_prefix(']') {
+            return is_only_trailing_comment(tail).then_some(items);
+        }
+        let length = match rest.as_bytes().first()? {
+            quote @ (b'"' | b'\'') => closed_length(rest, *quote)?,
+            _ => rest.find([',', ']'])?,
+        };
+        let spelled = rest[..length].trim_end_matches(is_yaml_space);
+        if !spelled.starts_with(['"', '\'']) && spelled.contains(['[', '{', '}', '#']) {
+            return None;
+        }
+        items.push((at..at + spelled.len(), parse_scalar(spelled)?));
+        at += length;
+        let after = line[at..].trim_start_matches(is_yaml_space);
+        at = line.len() - after.len();
+        match after.as_bytes().first()? {
+            b',' => at += 1,
+            b']' => {}
+            _ => return None,
+        }
+    }
+}
+
 /// The scalar `rest`, the tail of `line`, opens with, and where on `line`.
 fn locate_scalar<'a>(line: &str, rest: &'a str) -> Option<(Range<usize>, Cow<'a, str>)> {
     let value = parse_scalar(rest)?;
     let length = match rest.as_bytes().first() {
-        Some(quote @ (b'"' | b'\'')) => quoted_length(rest, *quote),
+        Some(quote @ (b'"' | b'\'')) => closed_length(rest, *quote)?,
         _ => strip_plain_comment(rest).len(),
     };
     let start = line.len() - rest.len();
     Some((start..start + length, value))
 }
 
-/// The length of the quoted scalar `rest` opens with, one [`parse_scalar`] has
-/// read, so it closes.
-fn quoted_length(rest: &str, quote: u8) -> usize {
+/// The length of the quoted scalar `rest` opens with, `None` where it does not
+/// close.
+fn closed_length(rest: &str, quote: u8) -> Option<usize> {
     let bytes = rest.as_bytes();
     let mut at = 1;
-    while bytes[at] != quote || (quote == b'\'' && bytes.get(at + 1) == Some(&quote)) {
+    while *bytes.get(at)? != quote || (quote == b'\'' && bytes.get(at + 1) == Some(&quote)) {
         at += match bytes[at] {
             b'\\' if quote == b'"' => 2,
             b'\'' if quote == b'\'' => 2,
             _ => 1,
         };
     }
-    at + 1
+    Some(at + 1)
 }
 
 fn parse_scalar(rest: &str) -> Option<Cow<'_, str>> {

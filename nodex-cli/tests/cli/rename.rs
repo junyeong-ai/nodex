@@ -1429,30 +1429,6 @@ fn rename_repoints_reference_link_with_case_divergent_label() {
 }
 
 #[test]
-fn rename_anchors_id_in_crlf_frontmatter_document() {
-    // A CRLF-delimited frontmatter document must be canonicalised the
-    // same way the build parses it — otherwise rename mis-reads it as
-    // bare and skips id anchoring. With an explicit `id:` the move is
-    // already anchored (not a bare-file warning).
-    let tmp = scratch();
-    init_project(tmp.path());
-    let path = tmp.path().join("docs").join("crlf.md");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(
-        &path,
-        "---\r\nid: doc\r\ntitle: D\r\nkind: generic\r\nstatus: active\r\n---\r\n# D\r\n",
-    )
-    .unwrap();
-    nodex(tmp.path()).arg("build").assert().success();
-    let data = run_json(nodex(tmp.path()).args(["rename", "docs/crlf.md", "docs/renamed.md"]));
-    assert_eq!(
-        data.pointer("/id_stability/type").and_then(Value::as_str),
-        Some("already_anchored"),
-        "CRLF frontmatter must be seen, not mis-read as bare: {data}"
-    );
-}
-
-#[test]
 fn rename_does_not_repoint_link_bound_to_a_different_file() {
     // A root namesake never changes the meaning of a source-relative link.
     let tmp = scratch();

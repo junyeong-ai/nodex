@@ -46,6 +46,8 @@ pub struct LifecycleResult {
     pub node_id: String,
     pub action: String,
     pub path: String,
+    /// `false` where the document already said it, and nothing was written.
+    pub changed: bool,
 }
 
 /// One planned (or applied) frontmatter injection inside `migrate`.

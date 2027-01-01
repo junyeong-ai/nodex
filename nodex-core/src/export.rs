@@ -2491,6 +2491,7 @@ mod tests {
                     node_id: "doc-a".into(),
                     action: "supersede".into(),
                     path: "docs/a.md".into(),
+                    changed: true,
                 })
                 .unwrap(),
             ),

@@ -53,6 +53,35 @@ pub fn canonicalize(content: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// How a file writes the text [`canonicalize`] reads out of it: whether a byte
+/// order mark opens it, and what ends its lines. An edit is made on the
+/// canonical text and written back this way, so it changes the lines it edits.
+/// A file that mixes line endings takes its first line's throughout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Notation {
+    marked: bool,
+    line_end: &'static str,
+}
+
+impl Notation {
+    pub fn of(content: &str) -> Self {
+        let line_end = match content.find(['\n', '\r']) {
+            Some(at) if content[at..].starts_with("\r\n") => "\r\n",
+            Some(at) if content[at..].starts_with('\r') => "\r",
+            _ => "\n",
+        };
+        Self {
+            marked: content.starts_with('\u{FEFF}'),
+            line_end,
+        }
+    }
+
+    pub fn write(self, canonical: &str) -> String {
+        let mark = if self.marked { "\u{FEFF}" } else { "" };
+        format!("{mark}{}", canonical.replace('\n', self.line_end))
+    }
+}
+
 /// True when `line` is a frontmatter fence: exactly `---` after
 /// stripping trailing spaces and tabs (`^---[ \t]*$`). `----` and
 /// `---suffix` are never fences.

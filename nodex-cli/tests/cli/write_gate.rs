@@ -1560,3 +1560,69 @@ unique = true
         "the field the new kind requires, and not the one already missing: {message}"
     );
 }
+
+/// An edit changes what it was asked to. A file whose lines end as Windows
+/// ends them, opened by a byte order mark, keeps both through every command
+/// that writes one, and a status the document already has is no edit.
+#[test]
+fn an_edit_leaves_the_rest_of_the_file_as_it_was() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n",
+    );
+    let windows = |path: &str, text: &str| {
+        let text = text.replace('\n', "\r\n");
+        write_doc(root, path, &format!("\u{FEFF}{text}"));
+    };
+    windows("docs/old.md", "---\nstatus: active\n---\n# Old\n");
+    windows("docs/new.md", "---\nid: new\n---\n# New\n");
+    windows("docs/bare.md", "# Bare\n\nText.\n");
+    windows(
+        "docs/reader.md",
+        "---\nid: reader\nrelated: [generic-docs-old] # why\n---\n[old](old.md)\n",
+    );
+    let text = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+
+    let standing = text("docs/old.md");
+    let set =
+        run_json(nodex(root).args(["lifecycle", "set", "generic-docs-old", "--status", "active"]));
+    assert_eq!(set["changed"], false);
+    assert_eq!(text("docs/old.md"), standing);
+
+    for (args, path, holds) in [
+        (
+            &["migrate", "--apply", "docs/bare.md"][..],
+            "docs/bare.md",
+            "title: \"Bare\"",
+        ),
+        (
+            &["rename", "docs/old.md", "docs/past/old.md"],
+            "docs/past/old.md",
+            "id: \"generic-docs-old\"",
+        ),
+        (
+            &["rename", "docs/reader.md", "docs/past/reader.md"],
+            "docs/past/reader.md",
+            "[old](old.md)",
+        ),
+        (
+            &["retarget", "generic-docs-old", "new", "--supersede"],
+            "docs/past/reader.md",
+            "related: [new] # why",
+        ),
+        (&["lifecycle", "review", "new"], "docs/new.md", "reviewed: "),
+    ] {
+        run_json(nodex(root).args(args));
+        let written = text(path);
+        assert!(written.contains(holds), "{args:?}: {written:?}");
+        assert!(written.starts_with('\u{FEFF}'), "{args:?}: {written:?}");
+        assert!(
+            !written.replace("\r\n", "").contains(['\r', '\n']),
+            "{args:?}: {written:?}"
+        );
+    }
+    assert!(text("docs/past/old.md").contains("superseded_by: \"new\"\r\n"));
+}

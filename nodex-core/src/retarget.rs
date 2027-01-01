@@ -97,7 +97,7 @@ pub fn retarget_document(
         false => OnRecord::of(config, node, relation).map(KeptBecause::OnRecord),
     };
     let mut kept: BTreeMap<KeptBecause, KeptSites> = BTreeMap::new();
-    let mut edits: Vec<(&str, Vec<(&str, Option<&str>)>)> = Vec::new();
+    let mut edits: Vec<(&str, Vec<Edit<'_>>)> = Vec::new();
     for field in relation_fields(parser) {
         let values = node.relation_values(field.name).unwrap_or_default();
         if !values.iter().any(|value| value == old_id) {
@@ -180,14 +180,13 @@ fn relation_fields(parser: &ParserConfig) -> impl Iterator<Item = RelationField<
         )
 }
 
+/// A value a list holds and what it becomes, `None` dropping it.
+type Edit<'a> = (&'a str, Option<&'a str>);
+
 /// Each of `values` with what it becomes: `new_id` for `old_id`, and nothing for
 /// a duplicate, since the successor may already be referenced alongside the
 /// predecessor.
-fn replace_dedup<'a>(
-    values: &'a [String],
-    old_id: &str,
-    new_id: &'a str,
-) -> Vec<(&'a str, Option<&'a str>)> {
+fn replace_dedup<'a>(values: &'a [String], old_id: &str, new_id: &'a str) -> Vec<Edit<'a>> {
     let mut seen = BTreeSet::new();
     (values.iter().map(String::as_str))
         .map(|held| {

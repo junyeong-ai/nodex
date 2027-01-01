@@ -718,6 +718,28 @@ fn rename_skips_locked_bodies_with_a_warning() {
         frozen_before,
         "frozen history untouched"
     );
+
+    // Where the project calls a broken link an error, the reference the lock
+    // holds refuses the move, and the refusal says what holds it.
+    let config = fs::read_to_string(root.join("nodex.toml")).unwrap();
+    write_doc(
+        root,
+        "nodex.toml",
+        &config.replace(
+            "[rules]\n",
+            "[rules]\nseverity = { unresolved_reference = \"error\" }\n",
+        ),
+    );
+    git(&["checkout", "-q", "--", "docs"]);
+    fs::remove_file(root.join("docs/target-v2.md")).unwrap();
+    let refused = envelope_of(nodex(root).args(["rename", "docs/target.md", "docs/target-v2.md"]));
+    assert_eq!(refused["error"]["code"], "CONTENT_VIOLATIONS", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("docs/frozen.md")
+            && message.contains("body_immutable/frozen-when-archived"),
+        "{message}"
+    );
 }
 
 /// The move is the half that cannot be undone, so every refusal has to happen

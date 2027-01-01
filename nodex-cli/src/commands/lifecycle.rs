@@ -111,7 +111,7 @@ pub fn run(root: &Path, cmd: LifecycleCommand, pretty: bool, today: Date) -> Res
     // probe, leaving the transition unconstrained by immutability.
     let probe = super::git_checkout::write_baseline(root, &config)?;
 
-    lifecycle::transition(
+    let changed = lifecycle::transition(
         root,
         &rel_path,
         action,
@@ -128,6 +128,7 @@ pub fn run(root: &Path, cmd: LifecycleCommand, pretty: bool, today: Date) -> Res
             node_id,
             action: action_name.to_string(),
             path: nodex_core::path_guard::forward_string(&rel_path),
+            changed,
         },
         result.warnings,
         &probe,

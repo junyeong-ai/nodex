@@ -307,8 +307,16 @@ pub fn run(
         }
         for (plan, staged) in staged {
             let shown = nodex_core::path_guard::forward_string(&plan.rel_path);
+            let succeeds = (succession.as_ref()).is_some_and(|old| old.rel_path == plan.rel_path);
             match staged.commit() {
                 Ok(()) => updated.push(shown),
+                // It is planned first, so no reference has moved to a
+                // successor nothing records.
+                Err(e) if succeeds => {
+                    return Err(anyhow::Error::from(e).context(format!(
+                        "{shown} could not be marked superseded, so nothing was written"
+                    )));
+                }
                 Err(e) => {
                     failures.push(nodex_core::FileWriteFailure::of(&plan.rel_path, &e));
                     skipped.push(format!(

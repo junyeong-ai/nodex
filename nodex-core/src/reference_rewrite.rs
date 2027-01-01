@@ -2494,7 +2494,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             moved.content.as_deref(),
-            Some("---\ncovers:\n  - \"../a/sibling.md\"\n---\n")
+            Some("---\ncovers: [../a/sibling.md]\n---\n")
         );
     }
 

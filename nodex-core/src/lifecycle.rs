@@ -84,8 +84,9 @@ pub fn check_supersede_safe(graph: &Graph, old_id: &str, new_id: &str) -> Result
     crate::builder::validator::validate_supersedes_dag(&edges)
 }
 
-/// Apply a lifecycle transition to a document file. Returns the new
-/// file content. Symlinks are refused (writing through one could escape
+/// Apply a lifecycle transition to a document file. Returns whether the
+/// file changed: one that already says what the action would write is left as
+/// it stands. Symlinks are refused (writing through one could escape
 /// the project root); the scanner still follows them on read.
 ///
 /// The write is gated on the project built with it overlaid: the baseline
@@ -103,10 +104,12 @@ pub fn transition(
     before: &Graph,
     probe: &crate::mutate::BaselineProbe,
     today: Date,
-) -> Result<String> {
+) -> Result<bool> {
     let action_name = action.name();
     let plan = prepare_transition(root, rel_path, action, config, before, probe, today)?;
-    let new_content = &plan.content;
+    if !plan.changes_its_file() {
+        return Ok(false);
+    }
 
     // Symmetric immutability guard, asked of the rules rather than of a
     // hand-picked field list: the terminal guard above already blocks
@@ -118,7 +121,7 @@ pub fn transition(
     // and so is this guard.
     let proposal = [(
         rel_path.to_path_buf(),
-        crate::builder::scanner::Proposed::Content(new_content.clone()),
+        crate::builder::scanner::Proposed::Content(plan.content.clone()),
     )];
     if let Some(refusal) = probe
         .refusals(root, config, &proposal, today)?
@@ -145,7 +148,7 @@ pub fn transition(
     }
 
     crate::mutate::write_plan(root, &plan)?;
-    Ok(plan.content)
+    Ok(true)
 }
 
 /// Prepare a lifecycle change without writing or judging an incomplete batch.
@@ -164,16 +167,13 @@ pub fn prepare_transition(
         return Err(Error::SymlinkTarget(rel_path.to_path_buf()));
     }
 
-    // The action's name, captured before the action is consumed by the match
-    // below.
-
-    let content = std::fs::read_to_string(&abs_path).map_err(|source| Error::Io {
+    let standing = std::fs::read_to_string(&abs_path).map_err(|source| Error::Io {
         path: abs_path.clone(),
         source,
     })?;
-    let revision = crate::hash::sha256_hex(&content);
+    let revision = crate::hash::sha256_hex(&standing);
     crate::mutate::ensure_source_revision(root, before, rel_path, &revision)?;
-    let content = crate::parser::frontmatter::canonicalize(&content);
+    let content = crate::parser::frontmatter::canonicalize(&standing);
 
     let (yaml_opt, body) = split_frontmatter(&content).map_err(|source| Error::Parse {
         path: abs_path.clone(),
@@ -292,6 +292,10 @@ pub fn prepare_transition(
                 editor.set("updated", &today_field);
             }
         }
+        // A status the document already states is no move, and nothing of it
+        // was updated.
+        Action::SetStatus { status }
+            if editor.scalar("status") == Scalar::Value(status.as_str().into()) => {}
         Action::SetStatus { status } => {
             editor.set("status", &status);
             if stamps_updated {
@@ -321,11 +325,20 @@ pub fn prepare_transition(
         }
     }
 
-    let new_content = format!("---\n{}---\n{body}", editor.render());
+    let rendered = editor.render();
+    if rendered == yaml_str {
+        let content = standing.clone();
+        return Ok(crate::mutate::Planned::verbatim(
+            rel_path.to_path_buf(),
+            content,
+            &standing,
+        ));
+    }
+    let new_content = format!("---\n{rendered}---\n{body}");
     Ok(crate::mutate::Planned::replacing(
         rel_path.to_path_buf(),
         new_content,
-        revision,
+        &standing,
     ))
 }
 

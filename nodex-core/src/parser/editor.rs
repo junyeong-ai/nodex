@@ -142,11 +142,15 @@ impl FrontmatterEditor {
     }
 
     /// Rewrite the list under `key`, given each value it holds and what that
-    /// value becomes, `None` dropping it. In a block list with an item to a
-    /// line only the lines of those values change, each in the style it is
-    /// spelled in, and a comment beside one stays; any other list is written anew by [`Self::set_list`].
+    /// value becomes, `None` dropping it. In a list with an item to a line, or
+    /// one whole on its key's line, only those values change, each in the style
+    /// it is spelled in, and a comment beside one stays; any other list is
+    /// written anew by [`Self::set_list`].
     pub fn edit_list(&mut self, key: &str, items: &[(&str, Option<&str>)]) {
         let kept: Vec<&str> = items.iter().filter_map(|(_, becomes)| *becomes).collect();
+        if !kept.is_empty() && self.edit_inline_list(key, items) {
+            return;
+        }
         let spelled = self.item_lines(key, items.iter().map(|(held, _)| *held));
         let Some(spelled) = spelled.filter(|_| !kept.is_empty()) else {
             return self.set_list(key, &kept);
@@ -164,6 +168,49 @@ impl FrontmatterEditor {
             }
         }
         self.rebuild_key_index();
+    }
+
+    /// [`Self::edit_list`] of a list whole on its key's line, `false` where the
+    /// line spells no list of exactly these values.
+    fn edit_inline_list(&mut self, key: &str, items: &[(&str, Option<&str>)]) -> bool {
+        let Some(&at) = self.key_index.get(key) else {
+            return false;
+        };
+        let Some(spelled) = yaml_text::parse_inline_list(&self.lines[at]) else {
+            return false;
+        };
+        let held = spelled.iter().map(|(_, value)| value.as_ref());
+        if !held.eq(items.iter().map(|(held, _)| *held)) {
+            return false;
+        }
+        let places: Vec<Range<usize>> = spelled.into_iter().map(|(place, _)| place).collect();
+        let line = &mut self.lines[at];
+        // Where the value after the one in hand starts, so a dropped one goes
+        // with the comma that parts them; the last goes with the one before.
+        let mut next = None;
+        for (index, (held, becomes)) in items.iter().enumerate().rev() {
+            let place = places[index].clone();
+            match (becomes, next) {
+                (Some(value), _) => {
+                    if value != held {
+                        let written = yaml_text::respell_inline(&line[place.clone()], value);
+                        line.replace_range(place.clone(), &written);
+                    }
+                    next = Some(place.start);
+                }
+                (None, Some(after)) => {
+                    line.replace_range(place.start..after, "");
+                    next = Some(place.start);
+                }
+                (None, None) => {
+                    let from = index
+                        .checked_sub(1)
+                        .map_or(place.start, |at| places[at].end);
+                    line.replace_range(from..place.end, "");
+                }
+            }
+        }
+        true
     }
 
     /// The line each of `values` stands on and where on it, or `None` when the
@@ -647,6 +694,24 @@ mod tests {
             e.render(),
             "covers:\n  # the entry point\n  - src/b.rs   # why\n\n  - \"its.md\" # b\n  - \"d.md\"#c\ntags: [x]\n"
         );
+
+        let mut inline = editor("related: [other, 'old', \"gone\", x] # why: pricing\nid: a\n");
+        inline.edit_list(
+            "related",
+            &[
+                ("other", Some("one, two")),
+                ("old", Some("new")),
+                ("gone", None),
+                ("x", None),
+            ],
+        );
+        assert_eq!(
+            inline.render(),
+            "related: [\"one, two\", \"new\"] # why: pricing\nid: a\n"
+        );
+        let mut inline = editor("related: [a, b, c]\n");
+        inline.edit_list("related", &[("a", None), ("b", None), ("c", Some("c"))]);
+        assert_eq!(inline.render(), "related: [c]\n");
 
         // An item on more than its own line leaves no line to edit alone.
         let mut folded = editor("covers:\n  - a b\n    c\n  - d\n");
