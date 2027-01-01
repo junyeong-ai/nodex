@@ -170,11 +170,12 @@ pub enum Error {
         second: PathBuf,
     },
 
-    #[error("invalid transition for {node_id:?}: {from:?} → {to:?}")]
+    #[error("invalid transition for {node_id:?}: {from:?} → {to:?} — {because}")]
     Transition {
         node_id: String,
         from: String,
         to: String,
+        because: String,
     },
 
     #[error("missing node: {asked}{corpus}")]

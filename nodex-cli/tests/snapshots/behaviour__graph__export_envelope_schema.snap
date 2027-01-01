@@ -120,6 +120,25 @@ exit: 0
               "additionalProperties": false,
               "properties": {
                 "code": {
+                  "enum": [
+                    "IO_ERROR",
+                    "PARSE_ERROR",
+                    "CONFIG_ERROR",
+                    "INVALID_ARGUMENT",
+                    "LOCKED",
+                    "INTERNAL_ERROR",
+                    "CYCLE_DETECTED",
+                    "DUPLICATE_ID",
+                    "INVALID_TRANSITION",
+                    "NOT_FOUND",
+                    "WRITE_CONFLICT",
+                    "ALREADY_EXISTS",
+                    "PATH_ESCAPES_ROOT",
+                    "SYMLINK_TARGET",
+                    "CONTENT_VIOLATIONS",
+                    "VERSION_MISMATCH",
+                    "GIT_ERROR"
+                  ],
                   "type": "string"
                 },
                 "message": {
@@ -1976,6 +1995,16 @@ exit: 0
                 },
                 "type": "array"
               },
+              "one_of": {
+                "description": "Each list names arguments of which an invocation gives exactly one: a\npositional by its name, a flag as `--long`.",
+                "items": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
               "path": {
                 "description": "Invocation tokens, e.g. `[\"query\", \"search\"]`.",
                 "items": {
@@ -2003,6 +2032,13 @@ exit: 0
           "FlagEntry": {
             "description": "One flag: how it is spelled and what it takes.",
             "properties": {
+              "default": {
+                "description": "What an invocation without it is read as giving. Absent where leaving\nit out is a meaning of its own, which its `--help` tells.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "long": {
                 "description": "The long spelling without `--`, when it has one.",
                 "type": [
@@ -2027,6 +2063,13 @@ exit: 0
               "takes_value": {
                 "description": "Whether the flag is followed by a value rather than standing alone.",
                 "type": "boolean"
+              },
+              "values": {
+                "description": "The values it takes; absent where any is taken, or the config names them.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               }
             },
             "required": [
@@ -2667,6 +2710,10 @@ exit: 0
         "additionalProperties": true,
         "description": "JSON Schema (draft 2020-12) for the project's frontmatter, composed\nas a `oneOf` of per-kind branches (global `[schema]` merged with each\n`[[schema.overrides]]`).\n\nThe schema describes *authorable* frontmatter — the shape a user\nwrites in the `---` block — and is the *structural* half of the\ncontract: it encodes the per-field constraints JSON Schema expresses\ncleanly — a field's value being there (`required`) or its key being absent\n(`forbidden`), JSON type (`types`), closed vocabularies (`enums`, plus the\n`kind`/`status` allowed sets), and, in strict mode, rejection of undeclared\nfields (`additionalProperties: false`).\n\n`required` lists only the fields a document must author — by\nloader guarantee: `Config::validate` rejects a `required` entry\nnaming a parser-inferred built-in\n(`id`/`kind`/`status`/`title`/`orphan_ok`, see\n`INFERRED_FRONTMATTER_FIELDS`), so the schema emits the configured\nlists verbatim while the inferred fields' `type`/`enum` constraints\nstay in `properties` (applied when the field is present).\n\nTwo facets of `check` deliberately live elsewhere, because forcing\nthem into the schema would either mislead a code generator or couple\nthe schema to `check`'s internal field typing:\n- *an empty value where none is required*: `check` reads `field: \"\"` and\n  `field: []` as the field left out, so an optional or a forbidden field\n  may be written empty. The schema judges a present key by its declared\n  `type` / `enum`, and rejects a forbidden one by the key alone.\n- *relations*: `cross_field` predicates (`when X require Y`), which\n  JSON Schema cannot express without a conditional explosion, are\n  carried by the rules manifest (`export_rules`, the `cross_field`\n  params) and enforced by `check`.\n\nA field a document must author, by `required` or by `require_explicit`,\nholds a value under both: the schema refuses an empty one there.",
         "properties": {
+          "$comment": {
+            "description": "What `nodex check` judges that this schema does not.",
+            "type": "string"
+          },
           "$schema": {
             "description": "`https://json-schema.org/draft/2020-12/schema`.",
             "type": "string"
@@ -2677,7 +2724,8 @@ exit: 0
         },
         "required": [
           "$schema",
-          "title"
+          "title",
+          "$comment"
         ],
         "title": "SchemaManifest",
         "type": "object"

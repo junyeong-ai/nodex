@@ -26,9 +26,10 @@ exclude = []
 # Files that are not documents and cite them: code, agent instructions,
 # workflows. A citation is a document's id, or its path from the project root
 # or, opening `./` or `../`, from the file itself, standing as a whole word. A
-# bare file name is none: name a document at the root `./NAME.md`.
-# As in [scope], `**` passes over dot-prefixed paths, and a file git ignores is
-# not read.
+# bare file name is none: a document at the root is `./NAME.md` from a file
+# there and `../NAME.md` from one in `src/`.
+# As in [scope], `**` passes over dot-prefixed paths. Unlike a document, a file
+# git ignores is not read.
 # `query backlinks` and `query node` list them, one keeps a document from being
 # an orphan, and `removed_citation` reports those a removal or a move breaks.
 # Of a document read here too, the paths it writes as text are listed and count

@@ -435,14 +435,21 @@ pub fn run(
     )
     .context("the project this rename would produce could not be checked")?;
     if let Some(refusal) = introduced.refusal(format!("rename of {old_path:?} to {new_path:?}")) {
-        let refusal = anyhow::Error::from(refusal);
-        return Err(match locked.is_empty() {
-            true => refusal,
-            false => refusal.context(format!(
+        let mut refusal = anyhow::Error::from(refusal);
+        if !locked.is_empty() {
+            refusal = refusal.context(format!(
                 "a lock kept the rename from rewriting {}",
                 locked.join(", ")
-            )),
-        });
+            ));
+        }
+        if let Some(change) = id_change {
+            refusal = refusal.context(format!(
+                "{old_path} has no frontmatter, so the move takes its id from {:?} to {:?}; \
+                 `nodex migrate --apply <path>` first writes the block that keeps it",
+                change.from, change.to
+            ));
+        }
+        return Err(refusal);
     }
 
     let destination_plan = writable.iter().find(|plan| plan.rel_path == new_rel);

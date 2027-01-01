@@ -13,8 +13,8 @@
 | 이 결정을 무엇이 대체했나? | `nodex query chain <id>` |
 | 이 문서를 어디서 인용하나? | `nodex query backlinks <id>` |
 | 저장하기 전에, 이 초안은 유효한가? | `nodex check --content docs/x.md=-` |
-| 이 브랜치가 무엇을 깨뜨리나? | `nodex impact main HEAD` |
-| 링크를 깨지 않고 파일을 옮기려면? | `nodex rename <old> <new>` |
+| 이 브랜치가 어떤 참조를 깨뜨리나? | `nodex impact main HEAD` |
+| 링크를 깨지 않고 이 파일을 옮길 수 있나? | `nodex rename <old> <new> --dry-run` |
 | 지운 문서에 뭐라고 적혀 있었나? | `nodex history <id>` |
 
 - **로컬 바이너리 하나.** 서버도 네트워크도 필요 없습니다.
@@ -177,7 +177,7 @@ flowchart LR
 
 - **CI:** `fetch-depth: 0`으로 체크아웃합니다. `<base>`에는 [이벤트의 기준 커밋](.claude/skills/nodex/reference/config.md#naming-the-baseline-for-one-run)을 넣습니다.
 - **더 엄격한 규칙을 도입할 때:** `--since <ref> --introduced`는 `<ref>` 이후에 새로 생긴 문제만 보고합니다.
-- **쓰기 명령**도 같은 검사를 먼저 하고, 문제가 있으면 쓰지 않습니다. `scaffold`, `rename`, `retarget`은 `--dry-run`을 지원합니다.
+- **쓰기 명령**도 같은 검사를 먼저 하고, 문제가 있으면 쓰지 않습니다. 채울 필드가 남은 `scaffold` 문서만 경고와 함께 씁니다. `scaffold`, `rename`, `retarget`은 `--dry-run`을 지원합니다.
 
 ## 명령
 
@@ -190,7 +190,7 @@ flowchart LR
 | `nodex classify <path>...` | 경로가 받게 될 kind, id, status |
 | `nodex migrate [<path>...]` | frontmatter 없는 파일(전체 또는 지정한 것)에 넣을 내용 계획, `--apply`로 쓰기 |
 | **찾기** | |
-| `nodex query search <keyword>` | id, 제목, 태그 검색 |
+| `nodex query search <word>...` | 모든 단어가 id, 제목, 태그에 들어 있는 문서 |
 | `nodex query nodes` | kind, status, 태그, 필드, 본문으로 거르기 |
 | `nodex query node <id>` | 문서 하나와 그 간선 |
 | `nodex query recent` | 날짜가 기간 안에 드는 문서 |
@@ -243,9 +243,9 @@ flowchart LR
 | `nodex export schema` | 프로젝트 frontmatter의 JSON Schema |
 | `nodex export enums` | kind, status, 필드의 허용 값 |
 | `nodex export rules` | 적용 중인 규칙 |
-| `nodex export config` | 해석이 끝난 설정 |
+| `nodex export config` | 문서를 읽는 위치와 id, kind를 정하는 방식 |
 | `nodex export envelope-schema` | 모든 명령 출력의 JSON Schema |
-| `nodex export commands` | 모든 명령과 플래그 |
+| `nodex export commands` | 모든 명령과 플래그, 기본값, 허용 값 |
 | `nodex export diagnostics` | 모든 오류, 경고, 종료 코드 |
 
 </details>
@@ -264,11 +264,11 @@ flowchart LR
 | `DUPLICATE_ID` | 두 문서의 id가 같음 | 한쪽에 고유한 `id` 지정 |
 | `GIT_ERROR` | git 실패: 저장소가 아님, 없는 ref, 충돌이 남은 index, shallow clone | 저장소 상태를 수정 |
 | `INTERNAL_ERROR` | nodex의 결함 | 이슈로 신고 |
-| `INVALID_ARGUMENT` | 인자의 형식이 틀렸거나, 범위 밖이거나, 설정에 선언되지 않음 | 메시지가 알려 주는 허용 값을 사용 |
-| `INVALID_TRANSITION` | 문서의 현재 상태에서 할 수 없는 `lifecycle` 변경 | 그 kind의 상태 흐름을 확인 |
+| `INVALID_ARGUMENT` | 인자의 형식이 틀렸거나, 범위 밖이거나, 설정에 선언되지 않았거나, git이 찾지 못하는 `--baseline`임 | 메시지가 알려 주는 허용 값을 사용 |
+| `INVALID_TRANSITION` | 문서의 현재 상태에서 할 수 없는 `lifecycle` 변경 | 종료 상태는 바꿀 수 없음. 그 밖에는 그 kind의 상태 흐름을 확인 |
 | `IO_ERROR` | 파일을 읽거나 쓰지 못함 | 경로와 권한을 확인 |
 | `LOCKED` | 잠긴 부분을 바꾸는 쓰기이거나, 문서가 이미 기준선과 달라짐 | 달라진 부분을 되돌리거나, 새 문서로 대체 |
-| `NOT_FOUND` | 그 id나 경로의 문서가 없음 | `nodex query search`로 찾기. 읽지 못한 파일은 `nodex check`가 표시 |
+| `NOT_FOUND` | 그 id나 경로의 문서가 없음 | `nodex query search`로 찾기. 해석하지 못한 파일은 메시지가 알려 줌 |
 | `PARSE_ERROR` | 문서의 frontmatter가 없거나 해석되지 않음 | frontmatter 수정 |
 | `PATH_ESCAPES_ROOT` | 경로가 프로젝트를 벗어남 | 프로젝트 안의 경로를 사용 |
 | `SYMLINK_TARGET` | 쓰려는 파일이 심볼릭 링크임 | 실제 파일에 쓰기 |

@@ -13,8 +13,8 @@
 | What replaced this decision? | `nodex query chain <id>` |
 | What cites this document? | `nodex query backlinks <id>` |
 | Is my draft valid, before I save it? | `nodex check --content docs/x.md=-` |
-| What does this branch break? | `nodex impact main HEAD` |
-| Can I move this file without breaking links? | `nodex rename <old> <new>` |
+| Which references does this branch break? | `nodex impact main HEAD` |
+| Can I move this file without breaking links? | `nodex rename <old> <new> --dry-run` |
 | What did that deleted document say? | `nodex history <id>` |
 
 - **One local binary.** No server, no network.
@@ -178,7 +178,7 @@ flowchart LR
 
 - **CI:** check out with `fetch-depth: 0`. `<base>` is [the commit your event is measured from](.claude/skills/nodex/reference/config.md#naming-the-baseline-for-one-run).
 - **Adopting a stricter rule:** `--since <ref> --introduced` reports only what is new since `<ref>`.
-- **Writing commands** ask the same question first and refuse a bad write. `scaffold`, `rename` and `retarget` take `--dry-run`.
+- **Writing commands** ask the same question first and refuse a bad write. Only a document `scaffold` leaves with fields to fill in is written, with a warning. `scaffold`, `rename` and `retarget` take `--dry-run`.
 
 ## Commands
 
@@ -191,7 +191,7 @@ flowchart LR
 | `nodex classify <path>...` | The kind, id and status a path would get |
 | `nodex migrate [<path>...]` | Plan frontmatter for bare files, all or those named; `--apply` writes it |
 | **Find** | |
-| `nodex query search <keyword>` | Match id, title and tags |
+| `nodex query search <word>...` | Find documents whose id, title and tags hold every word |
 | `nodex query nodes` | Filter by kind, status, tag, field or body text |
 | `nodex query node <id>` | One document and its edges |
 | `nodex query recent` | Documents dated within a window |
@@ -244,9 +244,9 @@ Branch on `code` and `details`, not on `message`. `warnings` is absent when ther
 | `nodex export schema` | JSON Schema of your frontmatter |
 | `nodex export enums` | Your kinds, statuses and field values |
 | `nodex export rules` | The rules in force |
-| `nodex export config` | The resolved configuration |
+| `nodex export config` | Where documents are read, and how ids and kinds are inferred |
 | `nodex export envelope-schema` | JSON Schema of every command's output |
-| `nodex export commands` | Every command and flag |
+| `nodex export commands` | Every command, flag, default and accepted value |
 | `nodex export diagnostics` | Every error, warning and exit code |
 
 </details>
@@ -265,11 +265,11 @@ Branch on `code` and `details`, not on `message`. `warnings` is absent when ther
 | `DUPLICATE_ID` | Two documents have one id | Give one its own `id` |
 | `GIT_ERROR` | git failed: no repository, an unknown ref, an unmerged index, a shallow clone | Fix the repository state |
 | `INTERNAL_ERROR` | A defect in nodex | Report it |
-| `INVALID_ARGUMENT` | An argument is malformed, out of scope or not declared in the config | Use what the message says is accepted |
-| `INVALID_TRANSITION` | The document's status does not allow this `lifecycle` move | Check its kind's status flow |
+| `INVALID_ARGUMENT` | An argument is malformed, out of scope or not declared in the config, or is a `--baseline` git cannot resolve | Use what the message says is accepted |
+| `INVALID_TRANSITION` | The document's status does not allow this `lifecycle` move | A terminal status is final; for another, check its kind's status flow |
 | `IO_ERROR` | A file could not be read or written | Check the path and its permissions |
 | `LOCKED` | The write changes what a lock holds, or the document already drifted from its baseline | Revert the drift, or supersede the document |
-| `NOT_FOUND` | No document has this id or path | `nodex query search`; `nodex check` lists files that did not parse |
+| `NOT_FOUND` | No document has this id or path | `nodex query search`; the message names files that did not parse |
 | `PARSE_ERROR` | A document's frontmatter is missing or does not parse | Fix the frontmatter |
 | `PATH_ESCAPES_ROOT` | The path leaves the project | Use a path inside it |
 | `SYMLINK_TARGET` | The file to write is a symlink | Write to the real file |

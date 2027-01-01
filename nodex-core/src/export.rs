@@ -8,7 +8,7 @@
 //! Pure transformation of [`crate::config::Config`] into
 //! `serde_json::Value`. No file I/O, no validation side effects.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -60,6 +60,9 @@ pub struct SchemaManifest {
     #[serde(rename = "$schema")]
     pub draft: &'static str,
     pub title: &'static str,
+    /// What `nodex check` judges that this schema does not.
+    #[serde(rename = "$comment")]
+    pub comment: &'static str,
     /// The composed schema — `oneOf` per-kind branches when overrides
     /// exist, otherwise a flat object.
     #[serde(flatten)]
@@ -73,7 +76,7 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
     // must exclude these or oneOf disambiguation breaks — an instance
     // whose `kind` is in an override would otherwise match both
     // branches and violate "exactly one of".
-    let override_kinds: std::collections::BTreeSet<&str> = config
+    let override_kinds: BTreeSet<&str> = config
         .schema
         .overrides
         .iter()
@@ -115,6 +118,10 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
     SchemaManifest {
         draft: JSON_SCHEMA_DRAFT,
         title: "nodex frontmatter",
+        comment: "`nodex check` decides where the two differ. It also judges the `cross_field` \
+                  rules `nodex export rules` lists, and reads an empty value of a field that is \
+                  not required as the field left out, and a value by the type it is declared \
+                  with: `3.0` as an integer, an unquoted `1` as the string a list of values names.",
         body,
     }
 }
@@ -300,7 +307,7 @@ fn constrain_enum(existing: &mut Value, candidates: &[Value]) {
             obj.insert("enum".into(), Value::Array(candidates.to_vec()));
         }
         Some(arr) => {
-            let candidate_strings: std::collections::BTreeSet<&str> =
+            let candidate_strings: BTreeSet<&str> =
                 candidates.iter().filter_map(Value::as_str).collect();
             arr.retain(|v| {
                 v.as_str()
@@ -580,6 +587,10 @@ pub struct CommandManifestEntry {
     pub positionals: Vec<PositionalEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flags: Vec<FlagEntry>,
+    /// Each list names arguments of which an invocation gives exactly one: a
+    /// positional by its name, a flag as `--long`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub one_of: Vec<Vec<String>>,
 }
 
 /// One positional argument of a CLI leaf.
@@ -605,6 +616,13 @@ pub struct FlagEntry {
     /// Whether it may be given more than once.
     pub repeatable: bool,
     pub required: bool,
+    /// What an invocation without it is read as giving. Absent where leaving
+    /// it out is a meaning of its own, which its `--help` tells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// The values it takes; absent where any is taken, or the config names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<String>,
 }
 
 // ─── diagnostics manifest (error / exit codes) ─────────────────────────
@@ -849,10 +867,12 @@ pub fn compute_envelope_schema_diff(baseline: &Value, head: &Value) -> ContractD
 /// two `nodex export commands` runs) by whether an invocation the baseline
 /// accepted still parses. Breaking: a leaf, positional, flag or short
 /// spelling removed; a positional or flag that became required, or one added
-/// as required; a flag that changed whether it takes a value; a positional or
-/// flag that stopped repeating. Additive: a leaf, an optional positional or
-/// flag, a requirement relaxed, a positional or flag that may now repeat. A
-/// positional's repetition is compared only where both manifests record it. A
+/// as required; a flag that changed whether it takes a value, or what leaving
+/// it out means; a value it no longer takes; a positional or flag that stopped
+/// repeating. Additive: a leaf, an optional positional or flag, a requirement
+/// relaxed, a value more, a positional or flag that may now repeat. A
+/// positional's repetition and a flag's default and values are compared only
+/// where both manifests record them. A
 /// leaf flag that became global is not removed. As
 /// `compute_envelope_schema_diff` fails closed, a payload whose
 /// `commands` list is absent or malformed is breaking, and so is one that
@@ -1012,6 +1032,34 @@ fn diff_flag(
             .push(change(command, location, "flag no longer required")),
         _ => {}
     }
+    let default = |flag: &Value| (flag.get("default")?.as_str()).map(str::to_string);
+    if let (Some(was), Some(now)) = (default(before), default(after))
+        && was != now
+    {
+        diff.breaking.push(change(
+            command,
+            location,
+            format!("default {was:?} is now {now:?}"),
+        ));
+    }
+    let values = |flag: &Value| -> Option<BTreeSet<String>> {
+        let listed = flag.get("values")?.as_array()?;
+        Some(
+            (listed.iter().filter_map(Value::as_str))
+                .map(str::to_string)
+                .collect(),
+        )
+    };
+    if let (Some(was), Some(now)) = (values(before), values(after)) {
+        diff.breaking.extend(
+            was.difference(&now)
+                .map(|value| change(command, location, format!("value {value:?} removed"))),
+        );
+        diff.additive.extend(
+            now.difference(&was)
+                .map(|value| change(command, location, format!("value {value:?} added"))),
+        );
+    }
     let short = |flag: &Value| {
         flag.get("short")
             .and_then(Value::as_str)
@@ -1120,8 +1168,7 @@ fn diff_schema(
             .push(change(command, location, "schema shape changed"));
         return;
     };
-    let keys: std::collections::BTreeSet<&str> =
-        b.keys().chain(a.keys()).map(String::as_str).collect();
+    let keys: BTreeSet<&str> = b.keys().chain(a.keys()).map(String::as_str).collect();
     for key in keys {
         if METADATA_KEYWORDS.contains(&key) {
             continue;
@@ -1491,7 +1538,7 @@ fn envelope_shape() -> Value {
                         "type": "object",
                         "required": ["code", "message"],
                         "properties": {
-                            "code": { "type": "string" },
+                            "code": { "type": "string", "enum": ERROR_CODES },
                             "message": { "type": "string" }
                         },
                         "additionalProperties": false
@@ -1990,7 +2037,7 @@ mod tests {
         let ids = |config: &str| {
             let config: Config = toml::from_str(config).expect("a config that parses");
             config.validate().expect("a config load accepts");
-            let listed: std::collections::BTreeSet<String> = (export_rules(&config).rules)
+            let listed: BTreeSet<String> = (export_rules(&config).rules)
                 .into_iter()
                 .map(|rule| rule.id)
                 .collect();
@@ -2392,6 +2439,7 @@ mod tests {
                 node_id: "x".into(),
                 from: "a".into(),
                 to: "b".into(),
+                because: "terminal".into(),
             },
             Error::MissingNode {
                 asked: crate::error::Lookup::Id("x".into()),
@@ -3233,6 +3281,37 @@ mod tests {
                 at("global", "flags/--pretty", "flag removed"),
                 at("query.search", "leaf", "command removed"),
             ]
+        );
+    }
+
+    #[test]
+    fn commands_diff_reads_a_default_and_the_values_where_both_record_them() {
+        let with = |default: &str, values: &[&str]| {
+            let mut leaf = search_leaf();
+            leaf["flags"][1]["default"] = default.into();
+            leaf["flags"][1]["values"] = serde_json::json!(values);
+            commands_of(leaf)
+        };
+        let unrecorded = compute_commands_diff(&commands_of(search_leaf()), &with("20", &["any"]));
+        assert!(
+            unrecorded.breaking.is_empty() && unrecorded.additive.is_empty(),
+            "{unrecorded:?}"
+        );
+        let changed = compute_commands_diff(
+            &with("20", &["any", "created"]),
+            &with("10", &["any", "updated"]),
+        );
+        let limit = |message: &str| at("query.search", "flags/--limit", message);
+        assert_eq!(
+            located(&changed.breaking),
+            [
+                limit("default \"20\" is now \"10\""),
+                limit("value \"created\" removed")
+            ]
+        );
+        assert_eq!(
+            located(&changed.additive),
+            [limit("value \"updated\" added")]
         );
     }
 

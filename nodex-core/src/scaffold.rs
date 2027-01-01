@@ -323,6 +323,10 @@ pub fn scaffold(
                 node_id: id.clone(),
                 from,
                 to: entry.to_string(),
+                because: format!(
+                    "[[statuses.flow]] of kind {:?} declares no such move",
+                    spec.kind.as_str()
+                ),
             });
         }
     }

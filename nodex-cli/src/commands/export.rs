@@ -14,13 +14,14 @@ pub enum ExportCommand {
     Schema,
     /// Emit closed-enum manifest (kinds, statuses, per-field enums)
     Enums,
-    /// Emit the active-rules manifest (built-in + config-driven rules)
+    /// Emit the active-rules manifest (built-in + config-driven rules). A
+    /// policy row at `info` is no rule: `query issues` counts what it claims
     Rules,
     /// Emit the JSON Schema of every CLI envelope shape (for codegen)
     EnvelopeSchema,
     /// Emit the resolved document-locating surface (scope, output, parser, identity, initial status)
     Config,
-    /// Emit the authoritative CLI invocation grammar (leaf paths, positionals, flags, payload-schema keys)
+    /// Emit the authoritative CLI invocation grammar (leaf paths, positionals, flags with their defaults and values, payload-schema keys)
     Commands,
     /// Emit the error-code, warning-code and exit-code vocabularies (closed sets, for codegen)
     Diagnostics,
@@ -142,23 +143,50 @@ fn leaf_entry(
         })
         .map(flag_entry)
         .collect();
+    let one_of = leaf
+        .get_groups()
+        .filter(|group| group.is_required_set() && !(*group).clone().is_multiple())
+        .map(|group| {
+            group
+                .get_args()
+                .filter_map(|id| leaf.get_arguments().find(|arg| arg.get_id() == id))
+                .map(|arg| match arg.get_long() {
+                    Some(long) => format!("--{long}"),
+                    None => arg.get_id().to_string(),
+                })
+                .collect()
+        })
+        .collect();
     CommandManifestEntry {
         path: path.to_vec(),
         schema,
         positionals,
         flags,
+        one_of,
     }
 }
 
 fn flag_entry(arg: &clap::Arg) -> FlagEntry {
+    let takes_value = arg.get_action().takes_values();
+    let default = (arg.get_default_values().first())
+        .filter(|_| takes_value)
+        .map(|value| value.to_string_lossy().into_owned());
+    let values = match takes_value {
+        true => (arg.get_possible_values().iter())
+            .map(|value| value.get_name().to_string())
+            .collect(),
+        false => Vec::new(),
+    };
     FlagEntry {
         long: arg.get_long().map(str::to_string),
         short: arg.get_short().map(String::from),
-        takes_value: arg.get_action().takes_values(),
+        takes_value,
         repeatable: matches!(
             arg.get_action(),
             clap::ArgAction::Append | clap::ArgAction::Count
         ),
         required: arg.is_required_set(),
+        default,
+        values,
     }
 }

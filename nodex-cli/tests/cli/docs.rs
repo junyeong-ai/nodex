@@ -1,7 +1,7 @@
 //! Documented examples behave as documented: the READMEs, configuration
 //! examples and the init template.
 
-use crate::support::{nodex, run_json, scratch, write_doc};
+use crate::support::{git_runner, nodex, run_envelope, run_json, scratch, write_doc};
 use serde_json::Value;
 use std::fs;
 
@@ -29,22 +29,11 @@ fn every_commented_init_template_example_loads_when_enabled() {
 /// commented example enabled.
 #[test]
 fn every_readme_configuration_loads_as_written_and_uncommented() {
-    // Line endings belong to the checkout rather than to the document: a
-    // Windows checkout carries CRLF, which no heading or fence below spells.
-    let read = |path: &str| {
-        let text = fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("..")
-                .join(path),
-        )
-        .unwrap();
-        nodex_core::parser::frontmatter::canonicalize(&text).into_owned()
-    };
     for (readme, heading) in [
         ("README.md", "## Configuration"),
         ("README.ko.md", "## 설정"),
     ] {
-        let text = read(readme);
+        let text = repository_text(readme);
         let section = text
             .split_once(&format!("\n{heading}\n"))
             .unwrap_or_else(|| panic!("{readme} has a {heading} section"))
@@ -61,6 +50,82 @@ fn every_readme_configuration_loads_as_written_and_uncommented() {
         let tmp = scratch();
         assert_each_commented_family_loads(tmp.path(), &format!("{cfg}\n"), readme);
     }
+}
+
+/// The command beside each question a README opens with answers it: it runs as
+/// written, each placeholder filled in, and finds what it asks about.
+#[test]
+fn every_question_a_readme_opens_with_is_answered() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n",
+    );
+    write_doc(root, "docs/old.md", "---\nid: old\n---\n# Old\n");
+    write_doc(root, "docs/gone.md", "---\nid: gone\n---\n# Gone\n");
+    let git = git_runner(root);
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "main"]);
+    git(&["switch", "-qc", "branch"]);
+    write_doc(
+        root,
+        "docs/new.md",
+        "---\nid: new\nsupersedes: old\n---\n[old](old.md)\n",
+    );
+    fs::remove_file(root.join("docs/gone.md")).unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "branch"]);
+
+    for readme in ["README.md", "README.ko.md"] {
+        let text = repository_text(readme);
+        let table = (text.lines())
+            .skip_while(|line| !line.starts_with("|---"))
+            .skip(1)
+            .take_while(|line| line.starts_with('|'));
+        let mut asked = 0;
+        for row in table {
+            let command = row
+                .split('`')
+                .nth(1)
+                .expect("a command in the second column");
+            let id = if command.contains("history") {
+                "gone"
+            } else {
+                "old"
+            };
+            let filled = command
+                .replace("<id>", id)
+                .replace("<old>", "docs/old.md")
+                .replace("<new>", "docs/moved.md");
+            let env = run_envelope(
+                nodex(root)
+                    .args(filled.split_whitespace().skip(1))
+                    .write_stdin("# A draft\n"),
+            );
+            assert_eq!(env["ok"], true, "{readme}: {filled}: {env}");
+            assert!(
+                !env.to_string().contains("unmatched_term"),
+                "{readme}: {filled}: {env}"
+            );
+            asked += 1;
+        }
+        assert!(asked >= 6, "{readme} opens with its questions");
+    }
+}
+
+/// A file of this repository. Its line endings belong to the checkout rather
+/// than to the document: a Windows checkout carries CRLF.
+fn repository_text(path: &str) -> String {
+    let text = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(path),
+    )
+    .unwrap();
+    nodex_core::parser::frontmatter::canonicalize(&text).into_owned()
 }
 
 /// Every `[[family]]` a config documents only as a commented example.

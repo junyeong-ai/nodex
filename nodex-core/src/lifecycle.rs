@@ -221,6 +221,7 @@ pub fn prepare_transition(
             .expect("non-Review action always has a target status");
         return Err(Error::Transition {
             node_id,
+            because: format!("{current_status:?} is terminal, and no command leaves one"),
             from: current_status,
             to: to.to_string(),
         });
@@ -273,6 +274,10 @@ pub fn prepare_transition(
             node_id,
             from,
             to: target.to_string(),
+            because: format!(
+                "[[statuses.flow]] of kind {:?} declares no such move",
+                node.kind.as_str()
+            ),
         });
     }
 
@@ -319,6 +324,8 @@ pub fn prepare_transition(
                     node_id,
                     from: existing.to_string(),
                     to: today_field,
+                    because: "`reviewed` is later than today, and a review does not move it back"
+                        .into(),
                 });
             }
             editor.set("reviewed", &today_field);

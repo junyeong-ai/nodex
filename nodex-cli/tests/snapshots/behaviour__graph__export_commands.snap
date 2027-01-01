@@ -66,6 +66,7 @@ exit: 0
       {
         "flags": [
           {
+            "default": "1",
             "long": "depth",
             "repeatable": false,
             "required": false,
@@ -300,6 +301,12 @@ exit: 0
             "takes_value": true
           }
         ],
+        "one_of": [
+          [
+            "id",
+            "--path"
+          ]
+        ],
         "path": [
           "query",
           "node"
@@ -399,6 +406,12 @@ exit: 0
             "takes_value": true
           }
         ],
+        "one_of": [
+          [
+            "--id",
+            "--title"
+          ]
+        ],
         "path": [
           "query",
           "similar"
@@ -414,6 +427,7 @@ exit: 0
             "takes_value": true
           },
           {
+            "default": "7",
             "long": "days",
             "repeatable": false,
             "required": false,
@@ -426,12 +440,20 @@ exit: 0
             "takes_value": true
           },
           {
+            "default": "any",
             "long": "field",
             "repeatable": false,
             "required": false,
-            "takes_value": true
+            "takes_value": true,
+            "values": [
+              "created",
+              "updated",
+              "reviewed",
+              "any"
+            ]
           },
           {
+            "default": "20",
             "long": "limit",
             "repeatable": false,
             "required": false,
@@ -468,6 +490,7 @@ exit: 0
       {
         "flags": [
           {
+            "default": "1",
             "long": "depth",
             "repeatable": false,
             "required": false,
@@ -490,6 +513,7 @@ exit: 0
       {
         "flags": [
           {
+            "default": "1",
             "long": "depth",
             "repeatable": false,
             "required": false,
@@ -533,7 +557,11 @@ exit: 0
             "long": "severity",
             "repeatable": false,
             "required": false,
-            "takes_value": true
+            "takes_value": true,
+            "values": [
+              "error",
+              "warning"
+            ]
           },
           {
             "long": "since",

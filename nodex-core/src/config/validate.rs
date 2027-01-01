@@ -941,9 +941,8 @@ impl Config {
                     return Err(Error::Config(format!(
                         "enums.{field} applies to a boolean field (kind {kind:?}): a boolean \
                          field already permits exactly true/false, so an enum on it is \
-                         redundant — drop the enum, or use a cross_field rule to require a \
-                         fixed value (check whether [schema] and a [[schema.overrides]] split \
-                         the type and the enum)"
+                         redundant — drop the enum (check whether [schema] and a \
+                         [[schema.overrides]] split the type and the enum)"
                     )));
                 }
                 if let Some(ty) = types.get(&field)
