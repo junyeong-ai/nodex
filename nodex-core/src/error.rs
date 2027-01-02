@@ -200,7 +200,8 @@ pub enum Error {
         match at_destination {
             Some(to) => format!(
                 ", and there is one at {to:?}. If it was moved by hand and no link has been \
-                 added or repaired since, move it back and run this again, which repoints them"
+                 added or repaired since, move it back (undoing the commit that moved it, \
+                 if there is one) and run this again, which repoints them"
             ),
             None => String::new(),
         }

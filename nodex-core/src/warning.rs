@@ -66,6 +66,10 @@ pub enum WarningCode {
     /// `rename` of a document with no frontmatter to anchor its path-derived
     /// id in; the message names both ids and how to keep the old one.
     IdChanged,
+    /// `rename` took a document to where its path gives it another kind: what
+    /// the config declares for the old one, locks, flow and schema, holds it no
+    /// longer. The message names both kinds and how to keep the old one.
+    KindChanged,
     /// The running binary falls outside the project's pinned
     /// `meta.nodex_version` range.
     BinaryCompat,
@@ -187,6 +191,7 @@ impl WarningCode {
         Self::Cache,
         Self::ViolationsIntroduced,
         Self::IdChanged,
+        Self::KindChanged,
         Self::BinaryCompat,
         Self::GateSuppression,
         Self::BaselineInert,
@@ -268,6 +273,7 @@ mod tests {
                 | WarningCode::Cache
                 | WarningCode::ViolationsIntroduced
                 | WarningCode::IdChanged
+                | WarningCode::KindChanged
                 | WarningCode::BinaryCompat
                 | WarningCode::GateSuppression
                 | WarningCode::BaselineInert
@@ -289,7 +295,7 @@ mod tests {
                 assert_ne!(a, b, "WarningCode::ALL has a duplicate entry");
             }
         }
-        assert_eq!(WarningCode::ALL.len(), 18);
+        assert_eq!(WarningCode::ALL.len(), 19);
     }
 
     #[test]

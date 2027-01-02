@@ -752,6 +752,54 @@ pub fn left_in_documents(
         .collect())
 }
 
+/// The documents a file `[citations]` reads names from its own directory at
+/// `from` and no longer names from `to`, where a move takes it, a line for each
+/// spelling. `before` and `after` are its text on either side: a link is
+/// respelled on the way, and a path in any other words stands as it was.
+pub fn lost_to_a_move(
+    graph: &Graph,
+    (from, before): (&str, &str),
+    (to, after): (&str, &str),
+) -> Result<Vec<String>> {
+    let read = graph.citations().is_some_and(|citations| {
+        let files = citations.files.iter().map(|citing| &citing.path);
+        (files.chain(&citations.documents)).any(|path| path == Path::new(from))
+    });
+    if !read {
+        return Ok(Vec::new());
+    }
+    let finder = Finder::new(Names::of_graph(graph))?;
+    let written: BTreeSet<(&str, String)> = (finder.relative_paths(from, before).into_iter())
+        .filter_map(|standing| match standing.name {
+            Name::Path(named) if named != from => Some((&before[standing.at], named)),
+            _ => None,
+        })
+        .collect();
+    let held = finder.relative_paths(to, after);
+    let mut lost: BTreeMap<(&str, String), Vec<String>> = BTreeMap::new();
+    for standing in finder.relative_paths(from, after) {
+        let still = |kept: &Standing| kept.at == standing.at && kept.name == standing.name;
+        let Name::Path(named) = &standing.name else {
+            continue;
+        };
+        let spelled = (&after[standing.at.clone()], named.clone());
+        if written.contains(&spelled) && !held.iter().any(still) {
+            let line = 1 + after[..standing.at.start].matches('\n').count();
+            lost.entry(spelled).or_default().push(line.to_string());
+        }
+    }
+    Ok(lost
+        .into_iter()
+        .map(|((cites, named), lines)| {
+            format!(
+                "{to} writes {cites:?} at line {}, which named {named} from {from} and does not \
+                 from there: edit it by hand",
+                lines.join(", ")
+            )
+        })
+        .collect())
+}
+
 /// Each citation a rename or a retarget left as it was, by file, with the
 /// lines to edit.
 pub fn left_standing<'a>(citations: impl IntoIterator<Item = &'a Citation>) -> Vec<String> {

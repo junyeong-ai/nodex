@@ -126,6 +126,42 @@ fn a_path_a_document_writes_as_text_cites_the_document_there() {
     assert_eq!(named, ["adr-c", "adr-d"]);
 }
 
+/// A path written from a file's own directory names something else, or nothing,
+/// from where the file is moved.
+#[test]
+fn a_moved_file_says_which_citations_it_loses() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    let text = "// docs/a.md\n// ../docs/b.md and ../docs/a.md\n";
+    write_doc(root, "src/near.rs", text);
+    let moved = |from: &str, to: &str| {
+        let envelope = run_envelope(nodex(root).args(["rename", from, to, "--dry-run"]));
+        let skipped = envelope["warnings"].as_array().into_iter().flatten();
+        skipped
+            .filter(|w| w["code"] == "file_skipped")
+            .map(|w| w["message"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let lost = moved("src/near.rs", "src/deep/near.rs");
+    assert_eq!(lost.len(), 2, "{lost:?}");
+    assert!(lost[0].contains("\"../docs/a.md\" at line 2"), "{lost:?}");
+    assert!(moved("src/near.rs", "src/renamed.rs").is_empty());
+
+    // A link is respelled on the way, and an `id` the document had from its path
+    // is written into it: neither moves a path in other words.
+    let of_documents = CONFIG.replace("\"AGENTS.md\"", "\"docs/**\"");
+    write_doc(root, "nodex.toml", &of_documents);
+    write_doc(
+        root,
+        "docs/d.md",
+        "---\ntitle: D\n---\n[b](b.md) and ./b.md, docs/a.md\n",
+    );
+    let lost = moved("docs/d.md", "docs/deep/d.md");
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    assert!(lost[0].contains("writes \"./b.md\" at line 5"), "{lost:?}");
+}
+
 /// A build's output is no part of the project. A file git tracks, or would
 /// add, is.
 #[test]

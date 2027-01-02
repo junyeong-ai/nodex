@@ -102,8 +102,38 @@ fn a_rename_of_what_was_moved_by_hand_says_how_to_finish_it() {
         assert_eq!(envelope["error"]["code"], "NOT_FOUND", "{envelope}");
         envelope["error"]["message"].as_str().unwrap().to_owned()
     };
-    assert!(refused("docs/sub/a.md").contains("move it back and run this again"));
+    assert!(refused("docs/sub/a.md").contains("if there is one) and run this again"));
     assert_eq!(refused("docs/b.md"), "no file at \"docs/a.md\"");
+}
+
+/// The path of a decision says what it is, and what it is says what holds it.
+#[test]
+fn a_rename_says_what_the_kind_of_the_new_path_lets_go() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n[kinds]\nallowed = [\"adr\", \"generic\"]\n\
+         [[identity.kind_rules]]\nglob = \"docs/adr/**\"\nkind = \"adr\"\n\
+         [[rules.body_immutable]]\nname = \"decided\"\nmode = \"frozen\"\nkinds = [\"adr\"]\n",
+    );
+    write_doc(root, "docs/adr/a.md", "---\nid: a\n---\n# A\n");
+    write_doc(root, "docs/adr/b.md", "---\nid: b\nkind: adr\n---\n# B\n");
+    write_doc(root, "docs/c.md", "---\nid: c\n---\n# C\n");
+    let warned = |from: &str, to: &str| {
+        let envelope = run_envelope(nodex(root).args(["rename", from, to, "--dry-run"]));
+        let warnings = envelope["warnings"].as_array().into_iter().flatten();
+        warnings.filter(|w| w["code"] == "kind_changed").count()
+    };
+    assert_eq!(warned("docs/adr/a.md", "docs/archive/a.md"), 1);
+    assert_eq!(warned("docs/adr/a.md", "docs/adr/c.md"), 0);
+    assert_eq!(warned("docs/adr/b.md", "docs/archive/b.md"), 0, "written");
+    assert_eq!(
+        warned("docs/c.md", "docs/adr/c.md"),
+        0,
+        "nothing holds it less"
+    );
 }
 
 #[test]

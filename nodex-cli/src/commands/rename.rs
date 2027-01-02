@@ -506,6 +506,20 @@ pub fn run(
                 )
             }),
     );
+    if let Some(after) = destination_plan
+        .map(|plan| plan.content.as_str())
+        .or(destination.as_deref())
+    {
+        let before_move = match &moved {
+            Some(moved) => moved.original.as_str(),
+            None => destination.as_deref().unwrap_or(after),
+        };
+        skipped.extend(nodex_core::citations::lost_to_a_move(
+            &before.graph,
+            (&old_forward, before_move),
+            (&nodex_core::path_guard::forward_string(new_rel), after),
+        )?);
+    }
     let mut stability = moved.as_ref().map_or(IdStability::Unchanged, |document| {
         document.stability.clone()
     });
@@ -600,6 +614,21 @@ pub fn run(
                  then anchors the id"
             ),
         ));
+    }
+    if let Some((from, to)) = moved.as_ref().and_then(|moved| moved.kind_change.as_ref()) {
+        let (from, to) = (from.as_str(), to.as_str());
+        let let_go = config.held_only_as(from, to);
+        if !let_go.is_empty() {
+            warnings.push(nodex_core::Warning::new(
+                nodex_core::WarningCode::KindChanged,
+                format!(
+                    "{old_path} takes its kind from its path, and the move takes it from \
+                     {from:?} to {to:?}, out of reach of {}. To keep {from:?}, write `kind: \
+                     {from}` in its frontmatter",
+                    let_go.join(", ")
+                ),
+            ));
+        }
     }
     if let Some(document) = before.graph.node_by_path(old_rel) {
         let id_changed = matches!(stability, IdStability::Changed { .. });
@@ -1073,6 +1102,9 @@ struct RewrittenDocument {
     /// The source's rewritten bytes, when the id had to be anchored into them.
     anchor: Option<String>,
     stability: IdStability,
+    /// The kinds the old path and the new one give a document that writes none,
+    /// where they differ.
+    kind_change: Option<(nodex_core::Kind, nodex_core::Kind)>,
 }
 
 impl RewrittenDocument {
@@ -1346,18 +1378,23 @@ fn plan_moved_document(
         source,
     })?;
 
-    let keep = |raw: String, stability| RewrittenDocument {
+    let keep = |raw: String, stability, kind_change| RewrittenDocument {
         original: raw.clone(),
         destination: destination(raw),
         anchor: None,
         stability,
+        kind_change,
     };
     // The identity the build reads, never the text of a line: `id: ~` declares
     // no id. A document that does not parse has none to keep, and the write
     // gate refuses the parse failure its move would land.
     let Ok((authored, _)) = parse_frontmatter(old_abs, &canonical) else {
-        return Ok(keep(raw, IdStability::Unchanged));
+        return Ok(keep(raw, IdStability::Unchanged, None));
     };
+    let completion = Completion::new(config);
+    let (inferred_old_id, old_kind) = completion.identity_at(&authored, old_rel);
+    let (inferred_new_id, new_kind) = completion.identity_at(&authored, new_rel);
+    let kind_change = (old_kind != new_kind).then_some((old_kind, new_kind));
     // A value the build cannot use reads as absent there, and anchoring over
     // it would overwrite what the author wrote.
     let refuse_unusable = |field: &str| match authored
@@ -1376,19 +1413,12 @@ fn plan_moved_document(
     };
     refuse_unusable("id")?;
     if !authored.id.is_empty() {
-        return Ok(keep(raw, IdStability::AlreadyAnchored));
+        return Ok(keep(raw, IdStability::AlreadyAnchored, kind_change));
     }
     refuse_unusable("kind")?;
 
-    let completion = Completion::new(config);
-    let id_at = |path: &Path| {
-        let mut node = authored.clone();
-        completion.resolve_identity(&mut node, path);
-        node.id
-    };
-    let (inferred_old_id, inferred_new_id) = (id_at(old_rel), id_at(new_rel));
     if inferred_old_id == inferred_new_id {
-        return Ok(keep(raw, IdStability::Unchanged));
+        return Ok(keep(raw, IdStability::Unchanged, kind_change));
     }
     // A path operation invents no frontmatter block, so a bare document's id
     // moves with it and the caller is told what to repoint.
@@ -1399,6 +1429,7 @@ fn plan_moved_document(
                 from: inferred_old_id,
                 to: inferred_new_id,
             },
+            kind_change,
         ));
     };
 
@@ -1428,6 +1459,7 @@ fn plan_moved_document(
         stability: IdStability::Anchored {
             id: inferred_old_id,
         },
+        kind_change,
     })
 }
 

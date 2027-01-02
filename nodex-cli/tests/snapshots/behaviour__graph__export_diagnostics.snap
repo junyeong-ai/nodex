@@ -51,6 +51,7 @@ exit: 0
       "history_rebound",
       "history_unread",
       "id_changed",
+      "kind_changed",
       "outside_range",
       "ranking_unscored",
       "reference_kept",

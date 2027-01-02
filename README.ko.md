@@ -299,6 +299,7 @@ flowchart LR
 | `history_rebound` | 지운 문서를 뜻하던 참조를 새 문서가 넘겨받음 |
 | `history_unread` | 읽지 못한 커밋이 있어 그 커밋의 상태 변경은 검사하지 못함 |
 | `id_changed` | frontmatter 없는 문서를 옮겨 id가 바뀜. 옛 id를 쓰던 참조가 끊김 |
+| `kind_changed` | 문서를 옮겨 새 경로에 따라 kind가 바뀜. 이전 kind의 잠금과 규칙이 더는 적용되지 않음 |
 | `outside_range` | `--since` 범위가 만들지 않은 오류가 남아 있음. `has_errors`에는 들어가지 않음 |
 | `ranking_unscored` | 점수가 없는 후보를 순위에서 제외함 |
 | `reference_kept` | 정책이 있거나, 과거의 기록이거나, 자기 자신을 가리키게 되어 참조를 그대로 둠 |

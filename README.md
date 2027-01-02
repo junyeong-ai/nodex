@@ -300,6 +300,7 @@ A warning says what the answer does not cover. The command still ran.
 | `history_rebound` | A new document took over references that meant a deleted one |
 | `history_unread` | Some commits could not be read, so their status moves are not judged |
 | `id_changed` | A renamed document without frontmatter got a new id; references that use the old id broke |
+| `kind_changed` | A renamed document got another kind from its new path; locks and rules for the old kind no longer hold it |
 | `outside_range` | Errors stand that the `--since` range did not bring; they do not count in `has_errors` |
 | `ranking_unscored` | Candidates without a score were left out of a ranking |
 | `reference_kept` | A reference was left alone: by policy, because it records the past, or because it would point at itself |

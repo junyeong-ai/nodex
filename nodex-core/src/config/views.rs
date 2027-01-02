@@ -149,6 +149,30 @@ impl Config {
             .find(|flow| crate::model::kind_allowed(&flow.kinds, kind))
     }
 
+    /// The declarations that hold a document of kind `from` and not one of
+    /// `to`, as a message names each.
+    pub fn held_only_as(&self, from: &str, to: &str) -> Vec<String> {
+        let only = |kinds: &[String]| {
+            crate::model::kind_allowed(kinds, from) && !crate::model::kind_allowed(kinds, to)
+        };
+        let rules = &self.rules;
+        let locks = (rules
+            .body_immutable
+            .iter()
+            .map(|lock| (&lock.name, &lock.kinds)))
+        .chain((rules.frontmatter_immutable.iter()).map(|lock| (&lock.name, &lock.kinds)))
+        .filter(|(_, kinds)| only(kinds))
+        .map(|(name, _)| format!("the lock {name:?}"));
+        let programs = (rules.external.iter())
+            .filter(|rule| only(&rule.kinds))
+            .map(|rule| format!("the external rule {:?}", rule.name));
+        let flow = (self.status_flows().iter().any(|flow| only(&flow.kinds)))
+            .then(|| "its status flow".to_string());
+        let schema = (self.schema.overrides.iter().any(|block| only(&block.kinds)))
+            .then(|| "its schema override".to_string());
+        locks.chain(flow).chain(schema).chain(programs).collect()
+    }
+
     /// Whether nodes of the given kind are exempt from orphan detection.
     ///
     /// Driven by `detection.orphan_ok_kinds`. Pairs with the per-instance
