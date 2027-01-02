@@ -74,7 +74,7 @@ generic = "{stem}.md"
 # required = ["created", "owner"]
 # nodex infers id, title, kind and status where a document leaves them out.
 # These have to be written.
-# require_explicit = ["id", "kind"]
+# require_explicit = ["id", "kind", "status"]
 # Types and values of the project's own fields: string, integer, bool, date.
 # types = { sprint = "integer" }
 # enums = { priority = ["low", "medium", "high"] }

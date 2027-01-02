@@ -87,6 +87,9 @@ documents alone: code that names the old one is yours to read and repoint.
 - `check --since` covers only what the range touched, and exits 0 beside older errors. Gate
   with `check`; `query issues` exits 0 whatever it lists.
 - `NOT_FOUND` also covers a document out of scope, which `nodex classify <path>` tells.
+- A listing shows a `status` nobody wrote like any other, and `query nodes --missing
+  status` says which those are. After `migrate` that is every document it wrote, so one
+  replaced long ago stands where its kind starts until the succession is recorded.
 - `query search` matches id, title and tags; body text is `query nodes --body-contains`.
 - An empty `query similar` means no shared title word, tag or neighbour, not "no duplicate".
 - `query backlinks` lists every link, and under `citations` the code that names the

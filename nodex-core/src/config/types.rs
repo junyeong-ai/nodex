@@ -437,9 +437,8 @@ pub struct StatusFlowConfig {
     /// entry must be in `kinds.allowed`; `Config::load` enforces.
     #[serde(default)]
     pub kinds: Vec<String>,
-    /// Where a document of a governed kind starts, and what `scaffold`,
-    /// `migrate` and the parse of a document declaring no status write for
-    /// those kinds.
+    /// Where a document of a governed kind starts: what `scaffold` writes
+    /// for those kinds, and what one declaring no status reads as.
     /// Absent falls back to `statuses.initial`.
     ///
     /// The entry point belongs to the lifecycle rather than to the kind:

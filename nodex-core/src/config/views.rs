@@ -335,8 +335,8 @@ impl Config {
     /// Where a document of `kind` starts: the governing flow's own entry
     /// point when one declares it, else the global [`Self::initial_status`].
     ///
-    /// The single seam for that question. `scaffold`, `migrate` and
-    /// `status_entry` call it; the parser's fallback for a document declaring no
+    /// The single seam for that question. `scaffold` and `status_entry` call
+    /// it; the parser's fallback for a document declaring no
     /// status holds its inputs in `parser::Completion` and answers through the same
     /// `InitialStatusInputs::initial_for`, so this stays a pure delegation — an
     /// input it starts reading joins `initial_status_inputs`, where the build

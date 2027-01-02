@@ -970,16 +970,16 @@ impl Config {
     ///   a view omitting a kind it governs makes that kind unsatisfiable
     ///   (every document of it fails `check` forever, and the exported
     ///   schema branch would disagree).
-    /// - The effective initial status `scaffold` / `migrate` write must be
-    ///   admitted by every kind's merged `status` enum, or a tool-written
-    ///   document fails the config's own `field_enum`.
+    /// - The effective initial status, which `scaffold` writes and a document
+    ///   declaring none reads as, must be admitted by every kind's merged
+    ///   `status` enum, or such a document fails the config's own `field_enum`.
     fn validate_merged_enum_satisfiability(&self) -> Result<()> {
         for kind in &self.kinds.allowed {
             // The status this kind is actually created at — its flow's entry
             // point where one governs it, else the global. Asked through the
-            // same seam `scaffold`, `migrate` and the parser's fallback write
-            // through, so the guard proves the property those three rely on
-            // rather than a neighbouring one.
+            // same seam `scaffold` and the parser's fallback take it from, so
+            // the guard proves the property those two rely on rather than a
+            // neighbouring one.
             let initial_status = self.initial_status_for(kind);
             let enums = self.enums_for(kind);
             if let Some(kind_enum) = enums.get("kind")

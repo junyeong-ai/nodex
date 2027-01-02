@@ -151,8 +151,8 @@ pub struct Completion<'a> {
     #[serde(serialize_with = "hash_identity_resolution")]
     identity: &'a IdentityConfig,
     /// Where a document starts: the inputs [`Config::initial_status_for`]
-    /// answers from — the seam `scaffold`, `migrate` and `status_entry`
-    /// read — so the fallback writes exactly what `status_entry` requires.
+    /// answers from — the seam `scaffold` and `status_entry` read — so the
+    /// fallback gives exactly what `status_entry` requires.
     initial_status: InitialStatusInputs<'a>,
 }
 

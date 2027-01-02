@@ -77,7 +77,7 @@ enum Command {
     },
     /// Generate reports
     Report,
-    /// Inject missing frontmatter into legacy docs
+    /// Inject missing frontmatter into legacy docs, never a status: a document without one reads as the status its kind starts at
     Migrate(MigrateArgs),
     /// Move a file and rewrite the links to it and in it, and a document's path in the files `[citations]` reads
     Rename(RenameArgs),
