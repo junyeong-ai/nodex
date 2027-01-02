@@ -250,7 +250,7 @@ pub fn run(
     // where it will stand. That it is graphable at all is a question of
     // its own, not a side effect of asking about locks, which a project
     // with no baseline never asks.
-    let proposed = nodex_core::builder::build_with_overlay(root, &config, &move_overlay)
+    let proposed = nodex_core::builder::build_documents_with_overlay(root, &config, &move_overlay)
         .context("the project this move would produce does not build")?;
 
     {

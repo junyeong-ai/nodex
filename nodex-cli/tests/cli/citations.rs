@@ -306,6 +306,20 @@ fn a_rename_repoints_the_files_that_cite_the_path() {
     );
 }
 
+/// A write reads the citing files for the rules that can refuse it, so one
+/// that can has to be told what it would otherwise take for an orphan.
+#[test]
+fn a_write_that_orphans_can_refuse_knows_what_code_cites() {
+    let tmp = scratch();
+    let root = tmp.path();
+    project(root);
+    let config = format!("{CONFIG}severity = {{ orphan = \"error\" }}\n");
+    write_doc(root, "nodex.toml", &config);
+    commit_all(root);
+    let reviewed = run_json(nodex(root).args(["lifecycle", "review", "adr-c"]));
+    assert_eq!(reviewed["changed"], true, "{reviewed}");
+}
+
 /// The id stays, so only a citation the repoint cannot reach is left to name.
 #[test]
 fn a_retarget_names_the_citations_it_cannot_rewrite() {

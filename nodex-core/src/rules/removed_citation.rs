@@ -40,6 +40,10 @@ impl Rule for RemovedCitationRule {
         true
     }
 
+    fn reads_citations(&self) -> bool {
+        true
+    }
+
     fn is_applicable(&self, ctx: &RuleContext<'_>) -> bool {
         ctx.broken_citations.is_some()
     }

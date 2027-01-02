@@ -171,8 +171,11 @@ enum BuildMode<'a> {
     /// Read-only: graph the working tree with each `(rel_path, content)`
     /// substituted for that file's bytes (or injected, for an in-scope
     /// path not yet on disk). Never persists the cache. An empty overlay
-    /// is the read-only working-tree build.
-    Overlay(&'a [(PathBuf, Proposed)]),
+    /// is the read-only working-tree build. `cited` as for [`Self::Read`].
+    Overlay {
+        overlay: &'a [(PathBuf, Proposed)],
+        cited: bool,
+    },
     /// Read-only: graph the working tree to answer a question about its
     /// documents. States what the answer cannot hold, what an include pattern
     /// that matched nothing was to bring in among it, and leaves the rest of
@@ -210,7 +213,13 @@ impl BuildSession {
         config: &Config,
         overlay: &[(PathBuf, Proposed)],
     ) -> Result<BuildOutcome> {
-        build_inner(root, config, BuildMode::Overlay(overlay), Some(self))
+        let cited = true;
+        build_inner(
+            root,
+            config,
+            BuildMode::Overlay { overlay, cited },
+            Some(self),
+        )
     }
 
     pub fn build_of_ref(
@@ -301,7 +310,20 @@ pub fn build_with_overlay(
     config: &Config,
     overlay: &[(PathBuf, Proposed)],
 ) -> Result<BuildOutcome> {
-    build_inner(root, config, BuildMode::Overlay(overlay), None)
+    let cited = true;
+    build_inner(root, config, BuildMode::Overlay { overlay, cited }, None)
+}
+
+/// [`build_with_overlay`] without the files `[citations]` names, which are
+/// most of what a large project has to open: for a question about its
+/// documents alone.
+pub fn build_documents_with_overlay(
+    root: &Path,
+    config: &Config,
+    overlay: &[(PathBuf, Proposed)],
+) -> Result<BuildOutcome> {
+    let cited = false;
+    build_inner(root, config, BuildMode::Overlay { overlay, cited }, None)
 }
 
 fn build_inner(
@@ -312,7 +334,7 @@ fn build_inner(
 ) -> Result<BuildOutcome> {
     let full_rebuild = matches!(mode, BuildMode::WorkingTree { full_rebuild: true });
     let overlay: &[(PathBuf, Proposed)] = match mode {
-        BuildMode::Overlay(overlay) => overlay,
+        BuildMode::Overlay { overlay, .. } => overlay,
         BuildMode::WorkingTree { .. } | BuildMode::Read { .. } | BuildMode::Ref { .. } => &[],
     };
     let persist_cache = matches!(mode, BuildMode::WorkingTree { .. });
@@ -369,11 +391,11 @@ fn build_inner(
     let config_hash = parse_config.cache_key();
     let mut local_cache;
     let (cache, cache_warning, previous) = if let Some(session) = session {
-        let overlay_root = matches!(mode, BuildMode::Overlay(_)).then(|| root.to_path_buf());
+        let overlay_root = matches!(mode, BuildMode::Overlay { .. }).then(|| root.to_path_buf());
         if session.cache.config_hash != config_hash || session.overlay_root != overlay_root {
             *session = BuildSession::default();
             session.overlay_root = overlay_root;
-            if matches!(mode, BuildMode::Overlay(_)) {
+            if matches!(mode, BuildMode::Overlay { .. }) {
                 (session.cache, session.cache_warning) =
                     BuildCache::load(&cache_path, &config_hash);
             }
@@ -841,7 +863,9 @@ fn build_inner(
     );
     if !matches!(
         mode,
-        BuildMode::Ref { .. } | BuildMode::Read { cited: false }
+        BuildMode::Ref { .. }
+            | BuildMode::Read { cited: false }
+            | BuildMode::Overlay { cited: false, .. }
     ) {
         let judges_config = !answers_only;
         let files = ProjectFiles::proposed(root, overlay);

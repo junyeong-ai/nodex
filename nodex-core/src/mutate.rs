@@ -680,11 +680,13 @@ impl BaselineProbe {
             return Ok(Refusals::default());
         }
 
-        let fed = |rule: &dyn crate::rules::Rule| rule.diff_aware() || rule.judges_steps(config);
-        let gated: Vec<Box<dyn crate::rules::Rule>> = crate::rules::registered_rules(config)
-            .into_iter()
-            .filter(|rule| fed(rule.as_ref()))
-            .collect();
+        let fed_rules = || -> Vec<Box<dyn crate::rules::Rule>> {
+            gate_rules(config)
+                .into_iter()
+                .filter(|rule| rule.diff_aware() || rule.judges_steps(config))
+                .collect()
+        };
+        let gated = fed_rules();
         if gated.is_empty() {
             return Ok(Refusals::default());
         }
@@ -699,10 +701,7 @@ impl BaselineProbe {
             let baseline = self.compare(graph);
             let steps = self.steps(graph);
             crate::rules::run_rules(
-                crate::rules::registered_rules(config)
-                    .into_iter()
-                    .filter(|rule| fed(rule.as_ref()))
-                    .collect(),
+                fed_rules(),
                 graph,
                 config,
                 files,
@@ -713,16 +712,10 @@ impl BaselineProbe {
                 steps.as_deref(),
                 today,
             )
-            .map(|report| {
-                report
-                    .violations
-                    .into_iter()
-                    .filter(|v| v.severity == crate::rules::Severity::Error)
-                    .collect::<Vec<_>>()
-            })
+            .map(|report| report.violations)
         };
 
-        let proposed = crate::builder::build_with_overlay(root, config, proposal)?;
+        let proposed = build_for(&gated, root, config, proposal)?;
         let (absolute, delta): (Vec<_>, Vec<_>) =
             judge(&proposed.graph, ProjectFiles::proposed(root, proposal))?
                 .into_iter()
@@ -734,7 +727,7 @@ impl BaselineProbe {
         let standing = match absolute.is_empty() && delta.is_empty() {
             true => Vec::new(),
             false => {
-                let standing = crate::builder::build_with_overlay(root, config, &[])?;
+                let standing = build_for(&gated, root, config, &[])?;
                 judge(&standing.graph, ProjectFiles::working_tree(root))?
             }
         };
@@ -1651,7 +1644,7 @@ pub fn introduced(
     probe: &BaselineProbe,
     today: jiff::civil::Date,
 ) -> Result<Introduced> {
-    let after = crate::builder::build_with_overlay(root, config, proposal)?;
+    let after = build_for(&gate_rules(config), root, config, proposal)?;
     let working =
         matches!(diff, ProposalDiff::OverWorkingTree) && config.rules.immutable_baseline.is_none();
     let (since, standing) = if working {
@@ -1720,14 +1713,26 @@ pub fn introduced(
     })
 }
 
+/// The project `proposal` makes, as far as `rules` read it.
+fn build_for(
+    rules: &[Box<dyn crate::rules::Rule>],
+    root: &Path,
+    config: &Config,
+    proposal: &[(PathBuf, Proposed)],
+) -> Result<crate::builder::BuildOutcome> {
+    match rules.iter().any(|rule| rule.reads_citations()) {
+        true => crate::builder::build_with_overlay(root, config, proposal),
+        false => crate::builder::build_documents_with_overlay(root, config, proposal),
+    }
+}
+
 /// The rules a proposal gate runs: every Error-severity rule, and only
 /// those.
 ///
 /// Error is the line `check`'s exit code draws, so a Warning-severity rule
 /// can never refuse a write — and `git_drift` walks the repository's history,
 /// a price no write should pay for an answer it discards.
-/// `BaselineProbe::refusals` narrows its registry for the same reason; the
-/// difference is only which family each needs.
+/// `BaselineProbe::refusals` asks those of them that read a before-state.
 fn gate_rules(config: &Config) -> Vec<Box<dyn crate::rules::Rule>> {
     crate::rules::registered_rules(config)
         .into_iter()

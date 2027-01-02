@@ -353,7 +353,7 @@ pub fn scaffold(
     // against is the *proposed* one — with the before-graph, a `--force`
     // overwrite that changes the document's id would find the record still
     // standing at the very path it is about to destroy.
-    let proposed = crate::builder::build_with_overlay(root, config, &proposal)?;
+    let proposed = crate::builder::build_documents_with_overlay(root, config, &proposal)?;
     let refusals = probe.refusals(root, config, &proposal, today)?;
     let target = crate::path_guard::forward_string(&rel_path);
     if let Some(refusal) = refusals.refusing(&rel_path) {

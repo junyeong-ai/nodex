@@ -66,6 +66,10 @@ impl Rule for OrphanRule {
         SubjectUnit::Nodes
     }
 
+    fn reads_citations(&self) -> bool {
+        true
+    }
+
     /// A diff answers for an orphan finding when it reached the document
     /// either way: its own record moved, or who points at it did.
     fn touched_by(&self, _ctx: &RuleContext<'_>, since: &Touched, violation: &Violation) -> bool {

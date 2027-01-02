@@ -795,6 +795,11 @@ pub trait Rule: Send + Sync {
     fn reads_a_baseline(&self) -> bool {
         self.diff_aware()
     }
+    /// Whether what this rule finds depends on [`Graph::citations`]. A gate
+    /// reads them only for a rule that answers `true`.
+    fn reads_citations(&self) -> bool {
+        false
+    }
     /// Whether this rule is a *lock*: it freezes a named part of a
     /// document against the baseline, so a record already drifted from
     /// that baseline is grounds to refuse any further write to it.
@@ -1193,6 +1198,13 @@ pub(crate) fn run_rules(
     let mut coverage: Vec<RuleCoverage> = Vec::new();
     for rule in &rules {
         if rule.is_applicable(&ctx) {
+            debug_assert!(
+                !rule.reads_citations()
+                    || graph.citations().is_some()
+                    || config.citations.include.is_empty(),
+                "{} was handed a graph without the citations it reads",
+                rule.id()
+            );
             let run = rule.evaluate(&ctx);
             // A rule that found something looked at something. The reach and
             // the verdict are two readings of one pass, so a rule reporting
