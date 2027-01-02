@@ -3070,10 +3070,13 @@ fn a_repository_git_will_not_open_is_refused_rather_than_read_as_none() {
     .unwrap();
     for args in [&["check"][..], &["check", "--baseline", "HEAD"]] {
         nodex(root).args(args).assert().success();
+        // A hosted runner's own git configuration trusts every directory.
         let refused = error_code(
             nodex(root)
                 .args(args)
-                .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1"),
+                .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", root.join("trusts-none")),
         );
         assert_eq!(refused, "CONFIG_ERROR", "{args:?}");
     }
