@@ -181,6 +181,27 @@ fn answer(cleared: &'static [String], dir: &Path, question: &str) -> io::Result<
     Ok(Some(answered_path(output.stdout)?))
 }
 
+/// What git's finding no repository at `root` means while `dir` holds one.
+/// Git exits the same for one it refuses, for an owner it does not trust most
+/// often, as in a CI container, and for one the operator bounds discovery away
+/// from. Asked without those bounds it opens the second, and the project is
+/// under none.
+fn refused(cleared: &'static [String], root: &Path, dir: &Path) -> io::Result<Option<Repository>> {
+    let output = scoped(cleared, root)
+        .env_remove("GIT_CEILING_DIRECTORIES")
+        .env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1")
+        .args(["rev-parse", "--absolute-git-dir"])
+        .output()?;
+    if output.status.success() {
+        return Ok(None);
+    }
+    Err(io::Error::other(format!(
+        "git does not open the repository at {}: {}",
+        dir.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
 /// The one path a single-answer `rev-parse` wrote: its stdout less the
 /// newline that terminates it, byte-exact.
 fn answered_path(mut bytes: Vec<u8>) -> io::Result<PathBuf> {
@@ -308,8 +329,9 @@ pub struct Repository {
 impl Repository {
     /// Resolve the repository containing `root`, or `Ok(None)` when
     /// `root` is not inside a git work tree (including a bare
-    /// repository, which has none). `Err` when git cannot be invoked, or
-    /// when what it reports does not describe `root` — so callers can
+    /// repository, which has none). `Err` when git cannot be invoked, when it
+    /// refuses the repository that is there, or when what it reports does not
+    /// describe `root` — so callers can
     /// distinguish "this project has no git history to measure" from
     /// "this environment cannot answer for it", and a binding that exists
     /// is a binding that was checked.
@@ -324,9 +346,33 @@ impl Repository {
     /// concurrent `git init` mid-resolution therefore fails loudly
     /// instead of binding to a repository that is not the project's.
     pub fn discover(root: &Path) -> io::Result<Option<Self>> {
-        let cleared = overriding_variables()?;
+        let holds_one = |dir: &&Path| {
+            let entry = dir.join(".git");
+            entry.is_file() || entry.join("HEAD").is_file()
+        };
+        let real = root.canonicalize()?;
+        let holder = || real.ancestors().find(holds_one);
+        let cleared = match overriding_variables() {
+            Ok(cleared) => cleared,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return match holder() {
+                    Some(dir) => Err(io::Error::new(
+                        error.kind(),
+                        format!(
+                            "{} holds a repository and git is not installed",
+                            dir.display()
+                        ),
+                    )),
+                    None => Ok(None),
+                };
+            }
+            Err(error) => return Err(error),
+        };
         let Some(git_dir) = answer(cleared, root, "--absolute-git-dir")? else {
-            return Ok(None);
+            return match holder() {
+                Some(dir) => refused(cleared, root, dir),
+                None => Ok(None),
+            };
         };
         let Some(work_tree) = answer(cleared, root, "--show-toplevel")? else {
             return Ok(None);

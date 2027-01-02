@@ -2,8 +2,9 @@
 //! same way by `check` and by the write seams.
 
 use crate::support::{
-    LOCKED_PROJECT_CONFIG, creation_locked_config, git_runner, init_project, nodex, reported,
-    run_envelope, run_json, scratch, snapshot_lock_project, walk_entries, warning_msg, write_doc,
+    LOCKED_PROJECT_CONFIG, creation_locked_config, error_code, git_runner, init_project, nodex,
+    reported, run_envelope, run_json, scratch, snapshot_lock_project, walk_entries, warning_msg,
+    write_doc,
 };
 #[cfg(unix)]
 use crate::support::{adr, envelope_of, flow_project};
@@ -3051,6 +3052,56 @@ fn the_null_id_of_a_push_that_creates_a_branch_is_answered_with_where_it_forked(
             );
         }
     }
+}
+
+/// A CI container often runs as another user than the checkout's owner, and git
+/// opens no repository there. That is not a project outside git: locks it
+/// declares would pass unread.
+#[test]
+fn a_repository_git_will_not_open_is_refused_rather_than_read_as_none() {
+    let tmp = scratch();
+    let root = tmp.path();
+    snapshot_lock_project(root, "ref");
+    let set = fs::read_to_string(root.join("nodex.toml")).unwrap();
+    fs::write(
+        root.join("nodex.toml"),
+        set.replace("immutable_history = \"snapshot\"", ""),
+    )
+    .unwrap();
+    for args in [&["check"][..], &["check", "--baseline", "HEAD"]] {
+        nodex(root).args(args).assert().success();
+        let refused = error_code(
+            nodex(root)
+                .args(args)
+                .env("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1"),
+        );
+        assert_eq!(refused, "CONFIG_ERROR", "{args:?}");
+    }
+
+    let without_git = |project: &std::path::Path| {
+        let mut check = nodex(project);
+        check.arg("check").env("PATH", "");
+        check
+    };
+    assert_eq!(error_code(&mut without_git(root)), "CONFIG_ERROR");
+
+    // Outside git, git installed or not, the configured baseline waits; one
+    // named for the run is asked for. A repository the operator keeps git from
+    // finding is none of the project's.
+    let inside = root.join("inside");
+    write_doc(
+        &inside,
+        "nodex.toml",
+        &fs::read_to_string(root.join("nodex.toml")).unwrap(),
+    );
+    let mut bounded = nodex(&inside);
+    bounded.env("GIT_CEILING_DIRECTORIES", root.canonicalize().unwrap());
+    bounded.arg("check").assert().success();
+    fs::remove_dir_all(root.join(".git")).unwrap();
+    nodex(root).arg("check").assert().success();
+    without_git(root).assert().success();
+    let refused = error_code(nodex(root).args(["check", "--baseline", "HEAD"]));
+    assert_eq!(refused, "CONFIG_ERROR");
 }
 
 #[test]

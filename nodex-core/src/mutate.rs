@@ -199,30 +199,16 @@ impl BaselineBinding {
         let repository = match crate::git::Repository::discover(root) {
             Ok(Some(repository)) => repository,
             Ok(None) => {
-                if requires_history {
-                    return Err(unmet("the lock policy requires a Git work tree".into()));
+                let reason = format!("no git work tree was found for {}", root.display());
+                // The config's baseline is there for when the project is under
+                // git. One this run named was asked for.
+                let asked = matches!(named_by, crate::config::BaselineNamedBy::Invocation);
+                if requires_history || asked {
+                    return Err(unmet(reason));
                 }
-                return Ok(Self::inert(
-                    key,
-                    baseline,
-                    format!("no git work tree was found for {}", root.display()),
-                ));
+                return Ok(Self::inert(key, baseline, reason));
             }
-            Err(e) => {
-                if requires_history {
-                    return Err(unmet(format!(
-                        "its Git repository could not be resolved: {e}"
-                    )));
-                }
-                return Ok(Self::inert(
-                    key,
-                    baseline,
-                    format!(
-                        "the repository holding {} could not be resolved ({e})",
-                        root.display()
-                    ),
-                ));
-            }
+            Err(e) => return Err(unmet(e.to_string())),
         };
         let (source, source_carries) = match repository
             .ref_state(&baseline)
