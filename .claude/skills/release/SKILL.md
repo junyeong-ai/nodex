@@ -11,7 +11,9 @@ Push to `main` and push the tag only when the person releasing has approved this
 1. **Review.** Someone who wrote none of it, a fresh agent included, reads the diff since
    the last tag and runs each changed command on a practice project with the checks it
    touches switched on, asking what wrong state now passes in silence: the tests expect
-   what the author expected. A fix made to a finding goes back to them.
+   what the author expected. They also follow every published instruction about a changed
+   command, old ones too, with the fault it guards against in place. A fix made to a
+   finding goes back to them.
 2. **Version.** `cargo build --release --bin contract-gate`, then run it on four
    files in this order: the previous release's `nodex-envelope-schema-v<previous>.json`,
    this tree's `nodex export envelope-schema`, the previous

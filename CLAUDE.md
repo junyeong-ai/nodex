@@ -17,6 +17,10 @@ such place, and nothing fails when one is missed:
 - `.claude/skills/nodex` ships to agents that have the binary, so it says only what
   `--help`, an error and the published schemas do not. Check it against the binary built
   here; the one on `PATH` may be another release.
+- An instruction we publish, in the README, the skill, `--help`, a config comment or the
+  advice of an error, is checked by following it with the fault it guards against in
+  place, and again on a healthy project. That it runs shows nothing: a gate with nothing
+  to refuse passes too.
 - `README.md` and `README.ko.md` say the same.
 
 A review finding is fixed in the change when a realistic history or a CI default
