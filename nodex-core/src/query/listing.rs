@@ -61,8 +61,8 @@ pub struct NodeFilter {
     /// `cross_field` refuses equals/in on one at load — equality on a
     /// collection compares against a comma-joined string.
     pub field_equals: Vec<(String, String)>,
-    /// Fields the document does not write, one whose value the build inferred
-    /// included.
+    /// Fields the document does not write, or writes as nothing nodex could
+    /// read, one whose value the build inferred included.
     pub missing_fields: Vec<String>,
 }
 
@@ -109,6 +109,7 @@ impl NodeFilter {
         }
         for field in &self.missing_fields {
             if node.inferred_fields.contains(field)
+                || node.parse_issues.iter().any(|issue| issue.field == *field)
                 || crate::rules::schema::predicate_matches_node(
                     &crate::config::WhenPredicate::NotExists {
                         field: field.clone(),

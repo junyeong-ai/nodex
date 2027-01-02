@@ -372,3 +372,34 @@ fn ai_missing_fields_agree_with_schema_presence_for_collections() {
     let paths = run_json(nodex(root).args(["query", "nodes", "--missing", "path"]));
     assert_eq!(paths["total"], 0);
 }
+
+#[test]
+fn ai_finds_every_document_whose_status_nobody_wrote() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_project(root);
+    write_doc(root, "bare.md", "# Bare\n");
+    nodex(root).args(["migrate", "--apply"]).assert().success();
+    for (id, status) in [
+        ("empty", "status:\n"),
+        ("unread", "status: [active, superseded]\n"),
+        ("written", "status: active\n"),
+    ] {
+        write_doc(
+            root,
+            &format!("{id}.md"),
+            &format!("---\nid: {id}\n{status}---\n"),
+        );
+    }
+    let unwritten =
+        run_json(nodex(root).args(["query", "nodes", "--missing", "status", "--fields", "path"]));
+    assert_eq!(
+        unwritten["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["path"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["empty.md", "bare.md", "unread.md"]
+    );
+}
