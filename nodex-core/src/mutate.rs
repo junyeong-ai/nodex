@@ -338,6 +338,7 @@ impl BaselineBinding {
             baseline,
             documents: Arc::new(documents),
             ancestry,
+            history: Default::default(),
             advisories,
         })
     }
@@ -453,6 +454,7 @@ pub struct BaselineProbe {
     /// What the baseline holds of the documents external rules judge.
     documents: Arc<crate::rules::external::PriorDocuments>,
     ancestry: Option<crate::ancestry::Ancestry>,
+    history: std::sync::OnceLock<crate::history::ProjectHistory>,
     advisories: Vec<Warning>,
 }
 
@@ -557,6 +559,17 @@ impl BaselineProbe {
         };
         let from = priors.first()?;
         (!priors.iter().any(|prior| declared(prior))).then(|| from.to_string())
+    }
+
+    /// The project's history, read once for the whole command: a write is no
+    /// commit until after it, and where nothing keeps a reading from an earlier
+    /// run each one walks every commit.
+    pub fn history(&self, root: &Path, config: &Config) -> Result<&crate::history::ProjectHistory> {
+        if let Some(read) = self.history.get() {
+            return Ok(read);
+        }
+        let read = crate::history::ProjectHistory::of(config, root)?;
+        Ok(self.history.get_or_init(|| read))
     }
 
     /// Everything about this run's baseline that a caller must surface: the
@@ -681,7 +694,7 @@ impl BaselineProbe {
             .map(|rule| rule.id().to_string())
             .collect();
 
-        let history = crate::history::ProjectHistory::of(config, root)?;
+        let history = self.history(root, config)?;
         let judge = |graph: &crate::model::Graph, files: ProjectFiles<'_>| {
             let baseline = self.compare(graph);
             let steps = self.steps(graph);
@@ -693,7 +706,7 @@ impl BaselineProbe {
                 graph,
                 config,
                 files,
-                &history,
+                history,
                 baseline
                     .as_ref()
                     .map_or(crate::rules::Since::None, crate::rules::Since::Baseline),
@@ -1656,15 +1669,13 @@ pub fn introduced(
     let unchanged = crate::diff::compute_diff(before, before);
     let after_steps = probe.steps(&after.graph);
     let before_steps = probe.steps(before);
-    // One reading of git for both passes: the proposal is unwritten
-    // bytes, and no unwritten byte is a commit.
-    let history = crate::history::ProjectHistory::of(config, root)?;
+    let history = probe.history(root, config)?;
     let mut carried = crate::rules::run_rules(
         gate_rules(config),
         before,
         config,
         ProjectFiles::working_tree(root),
-        &history,
+        history,
         crate::rules::Since::Introduced {
             baseline: standing.as_ref(),
             changes: &unchanged,
@@ -1695,7 +1706,7 @@ pub fn introduced(
                 &after.graph,
                 config,
                 ProjectFiles::proposed(root, proposal),
-                &history,
+                history,
                 crate::rules::Since::Introduced {
                     baseline: since.as_ref(),
                     changes: &changes,
@@ -2255,6 +2266,7 @@ mod tests {
             baseline: None,
             documents: Default::default(),
             ancestry: None,
+            history: Default::default(),
             advisories: Vec::new(),
         };
         (config, probe)
@@ -2428,6 +2440,7 @@ mod tests {
             }),
             documents: Default::default(),
             ancestry: None,
+            history: Default::default(),
             advisories: Vec::new(),
         };
         (dir, config, probe)

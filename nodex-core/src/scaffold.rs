@@ -431,6 +431,7 @@ pub fn scaffold(
     warnings.extend(history_rebound(
         root,
         config,
+        probe,
         &before.graph,
         &proposed.graph,
         &id,
@@ -732,11 +733,12 @@ fn detect_id_collision(id: &str, rel_path: &Path, graph: &Graph) -> Result<()> {
 fn history_rebound(
     root: &Path,
     config: &Config,
+    probe: &crate::mutate::BaselineProbe,
     before: &Graph,
     after: &Graph,
     id: &str,
 ) -> Result<Vec<Warning>> {
-    let history = crate::history::ProjectHistory::of(config, root)?;
+    let history = probe.history(root, config)?;
     if history.recorded().is_none() {
         return Ok(Vec::new());
     }
@@ -749,7 +751,7 @@ fn history_rebound(
         before,
         config,
         crate::builder::scanner::ProjectFiles::working_tree(root),
-        &history,
+        history,
         None,
         None,
     );

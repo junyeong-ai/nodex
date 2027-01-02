@@ -311,9 +311,9 @@ pub fn run(
     let mut policies = config.detection.unresolved_policy.iter();
     let history = policies
         .any(|row| row.rename == nodex_core::RepointPolicy::Keep)
-        .then(|| nodex_core::ProjectHistory::of(&config, root))
+        .then(|| probe.history(root, &config))
         .transpose()?;
-    let kept_references = history.as_ref().map(|history| {
+    let kept_references = history.map(|history| {
         nodex_core::query::issues::KeptReferences::new(
             &config,
             history,
