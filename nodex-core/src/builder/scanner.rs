@@ -1497,6 +1497,21 @@ pub(crate) fn entry_of(base: &Path, rel: &Path) -> PathBuf {
         .map_or_else(|| full.clone(), |(dir, name)| dir.join(name))
 }
 
+/// Compile a glob of `key` that is matched against paths from the project
+/// root. One written from somewhere else, `../src/**`, `./docs/**` or `/docs/**`,
+/// is refused: no such path opens that way, so it would load and hold nothing.
+pub(crate) fn project_glob(pattern: &str, key: &str) -> Result<Glob> {
+    if pattern.starts_with('/') || pattern.split('/').any(|name| matches!(name, "." | "..")) {
+        return Err(Error::Config(format!(
+            "{key} {pattern:?} can match nothing: a pattern is matched against the path from the \
+             project root, which opens with no `/` and holds no `.` or `..`. Write it from the \
+             root; what lies outside the project cannot be read"
+        )));
+    }
+    Glob::new(pattern)
+        .map_err(|e| Error::Config(format!("{key} {pattern:?} is not a valid glob: {e}")))
+}
+
 /// Compile a glob list into one matcher set, labelling errors with the
 /// config surface (`key`) the patterns came from. The single compile
 /// path shared by the scanner and `Config::validate_scope` — load-time
@@ -1505,13 +1520,7 @@ pub(crate) fn entry_of(base: &Path, rel: &Path) -> PathBuf {
 pub(crate) fn build_globset(patterns: &[impl AsRef<str>], key: &str) -> Result<GlobSet> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        let pattern = pattern.as_ref();
-        let glob = Glob::new(pattern).map_err(|e| {
-            Error::Config(format!(
-                "{key} pattern {pattern:?} is not a valid glob: {e}"
-            ))
-        })?;
-        builder.add(glob);
+        builder.add(project_glob(pattern.as_ref(), &format!("{key} pattern"))?);
     }
     builder
         .build()

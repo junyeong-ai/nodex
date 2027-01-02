@@ -888,6 +888,38 @@ fn validate_rejects_schema_override_with_empty_kinds() {
 }
 
 #[test]
+fn a_glob_no_project_path_can_match_is_refused_at_load() {
+    for glob in ["../src/**", "./docs/**", "/docs/**", "docs/../src/**"] {
+        for toml in [
+            format!("[scope]\ninclude = [{glob:?}]"),
+            format!("[scope]\nexclude = [{glob:?}]"),
+            format!("[citations]\ninclude = [{glob:?}]"),
+            format!("[[identity.kind_rules]]\nglob = {glob:?}\nkind = \"generic\""),
+            format!(
+                "[[identity.id_rules]]\nglob = {glob:?}\nkind = \"*\"\ntemplate = \"{{path_slug}}\""
+            ),
+            format!("[[rules.naming]]\nglob = {glob:?}\npattern = \"x\""),
+        ] {
+            let config: Config = toml::from_str(&toml).expect("parses");
+            let err = config.validate().expect_err(&toml).to_string();
+            assert!(
+                err.contains(glob) && err.contains("match nothing"),
+                "{toml}: {err}"
+            );
+        }
+    }
+    for toml in [
+        "[scope]\ninclude = [\"docs/v1..v2/**\"]",
+        "[output]\ndir = \"./out\"",
+    ] {
+        toml::from_str::<Config>(toml)
+            .expect("parses")
+            .validate()
+            .expect(toml);
+    }
+}
+
+#[test]
 fn validate_compiles_scope_globs_at_load() {
     // Load-accept implies scan-success: the loader runs the
     // scanner's own glob compile over include AND the effective

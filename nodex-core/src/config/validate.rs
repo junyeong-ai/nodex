@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::predicate::*;
 use super::types::*;
+use crate::builder::scanner::{build_globset, project_glob};
 use crate::error::{Error, Result};
 
 /// Whether two per-kind filters can select the same document. Empty is
@@ -1499,11 +1500,8 @@ impl Config {
             ));
         }
         let scan = crate::builder::scanner::ScanConfig::new(self);
-        crate::builder::scanner::build_globset(&self.scope.include_globs(), "scope.include")?;
-        crate::builder::scanner::build_globset(
-            &scan.effective_exclude_patterns(),
-            "scope.exclude",
-        )?;
+        build_globset(&self.scope.include_globs(), "scope.include")?;
+        build_globset(&scan.effective_exclude_patterns(), "scope.exclude")?;
         // `prune_dirs` are plain directory basenames matched at any depth
         // — the walk-time prune is a cheap segment compare, so an entry
         // must be a single non-empty basename (no path separators, no
@@ -1577,12 +1575,7 @@ impl Config {
                     "rules.naming[{idx}] duplicates an earlier identical block — drop one"
                 )));
             }
-            globset::Glob::new(&nr.glob).map_err(|e| {
-                Error::Config(format!(
-                    "rules.naming[{idx}].glob {:?} is not a valid glob: {e}",
-                    nr.glob
-                ))
-            })?;
+            project_glob(&nr.glob, &format!("rules.naming[{idx}].glob"))?;
             regex::Regex::new(&nr.pattern).map_err(|e| {
                 Error::Config(format!(
                     "rules.naming[{idx}].pattern {:?} is not a valid regex: {e}",
@@ -1592,12 +1585,7 @@ impl Config {
         }
         let mut coverage = super::cover::Coverage::default();
         for (idx, kr) in self.identity.kind_rules.iter().enumerate() {
-            globset::Glob::new(&kr.glob).map_err(|e| {
-                Error::Config(format!(
-                    "identity.kind_rules[{idx}].glob {:?} is not a valid glob: {e}",
-                    kr.glob
-                ))
-            })?;
+            project_glob(&kr.glob, &format!("identity.kind_rules[{idx}].glob"))?;
             if !self.kinds.allowed.iter().any(|a| a == &kr.kind) {
                 return Err(Error::Config(format!(
                     "identity.kind_rules[{idx}].kind {:?} is not in kinds.allowed",
@@ -1638,11 +1626,7 @@ impl Config {
         let mut coverage = super::cover::Coverage::default();
         for (idx, ir) in self.identity.id_rules.iter().enumerate() {
             if let Some(glob) = &ir.glob {
-                globset::Glob::new(glob).map_err(|e| {
-                    Error::Config(format!(
-                        "identity.id_rules[{idx}].glob {glob:?} is not a valid glob: {e}"
-                    ))
-                })?;
+                project_glob(glob, &format!("identity.id_rules[{idx}].glob"))?;
             }
             // `parser::identity::infer_kind` skips id_rules whose `kind`
             // is neither `*` nor the inferred kind. A value outside
