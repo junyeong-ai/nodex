@@ -145,7 +145,7 @@ fn nodes_body_contains_reads_the_governed_bodies() {
     write_doc(
         root,
         "docs/live.md",
-        "---\nid: live\nstatus: active\n---\nTraces go to LANGFUSE.\n",
+        "---\nid: live\nstatus: active\n---\nTraces go to LANGFUSE,\nself-hosted.\n\n> At a rate\n> limit.\n",
     );
     write_doc(
         root,
@@ -177,6 +177,12 @@ fn nodes_body_contains_reads_the_governed_bodies() {
         "body text of governed documents only"
     );
     assert_eq!(ids(&["--status", "active"]), ["live"]);
+
+    for wrapped in ["langfuse, self-hosted", "at a rate limit"] {
+        let asked = ["query", "nodes", "--body-contains", wrapped];
+        let found = run_json(nodex(root).args(asked));
+        assert_eq!(found["items"][0]["id"], "live", "{found}");
+    }
 
     assert_eq!(
         error_code(nodex(root).args(["query", "nodes", "--body-contains", ""])),

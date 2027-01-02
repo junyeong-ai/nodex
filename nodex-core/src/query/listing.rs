@@ -173,7 +173,8 @@ pub fn find_nodes_projected(
 }
 
 /// [`find_nodes_projected`] narrowed to the documents whose canonical body
-/// contains `text`, compared case-insensitively.
+/// contains `text`, compared case-insensitively and across the line breaks of
+/// a paragraph.
 pub fn find_nodes_containing(
     graph: &Graph,
     root: &std::path::Path,
@@ -183,11 +184,15 @@ pub fn find_nodes_containing(
     extra_fields: &[String],
 ) -> crate::Result<Vec<NodeListingEntry>> {
     use rayon::prelude::*;
-    let needle = super::folded(text);
+    let written = super::folded(text);
+    let needle = one_line(&written);
     let candidates = matching(graph, filter);
     let contains: Vec<bool> = candidates
         .par_iter()
-        .map(|node| super::read_body(root, node).map(|body| super::folded(&body).contains(&needle)))
+        .map(|node| {
+            let body = super::folded(&super::read_body(root, node)?);
+            Ok(body.contains(&*written) || one_line(&body).contains(&needle))
+        })
         .collect::<crate::Result<_>>()?;
     Ok(candidates
         .into_iter()
@@ -195,6 +200,31 @@ pub fn find_nodes_containing(
         .filter(|(_, contains)| *contains)
         .map(|(node, _)| NodeListingEntry::project(node, spine_fields, extra_fields))
         .collect())
+}
+
+/// `text` with each run of whitespace as one space, a blank line kept as a
+/// line break: where a paragraph wraps is no part of what it says, nor is the
+/// `>` a quoted one opens each line with.
+fn one_line(text: &str) -> String {
+    let mut lines = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(char::is_whitespace) {
+        let (words, gap) = rest.split_at(start);
+        let mut wrapped = false;
+        let ends = |c: char| {
+            wrapped |= c == '\n';
+            !(c.is_whitespace() || wrapped && c == '>')
+        };
+        let end = gap.find(ends).unwrap_or(gap.len());
+        lines.push_str(words);
+        lines.push(match gap[..end].matches('\n').count() {
+            0 | 1 => ' ',
+            _ => '\n',
+        });
+        rest = &gap[end..];
+    }
+    lines.push_str(rest);
+    lines
 }
 
 /// Every node `filter` selects, sorted by id.
