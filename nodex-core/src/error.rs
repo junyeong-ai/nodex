@@ -35,6 +35,8 @@ pub enum Corpus {
     Documents,
     /// Documents, and these files, which did not parse and may hold the id.
     Unparsed(Vec<String>),
+    /// What was asked for as an id is the path of the document of this id.
+    PathOf(String),
     /// The very file asked for, which did not parse, and why.
     AskedUnparsed(String),
     /// No node, and every document the build attempted failed to parse.
@@ -53,6 +55,7 @@ impl std::fmt::Display for Corpus {
                 paths.len(),
                 paths.join(", ")
             ),
+            Self::PathOf(id) => write!(f, " — that is the path of the document {id:?}"),
             Self::AskedUnparsed(why) => write!(f, " — the file is there and did not parse: {why}"),
             Self::OnlyParseFailures => write!(
                 f,

@@ -468,6 +468,13 @@ mod tests {
             populated.require_node("nope").unwrap_err().to_string(),
             "missing node: id \"nope\""
         );
+        assert_eq!(
+            populated
+                .require_node("./docs/a.md")
+                .unwrap_err()
+                .to_string(),
+            "missing node: id \"./docs/a.md\" — that is the path of the document \"doc-a\""
+        );
 
         config.scope.include = vec!["nowhere/**/*.md".into()];
         let empty = crate::builder::build(dir.path(), &config, true)

@@ -122,15 +122,22 @@ impl Graph {
         self.node(id)
             .ok_or_else(|| crate::error::Error::MissingNode {
                 asked: crate::error::Lookup::Id(id.to_string()),
-                corpus: match self.corpus() {
-                    crate::error::Corpus::Documents if !self.parse_failures.is_empty() => {
-                        crate::error::Corpus::Unparsed(
-                            self.parse_failures.iter().map(|f| f.path.clone()).collect(),
-                        )
-                    }
-                    corpus => corpus,
-                },
+                corpus: self.corpus_without(id),
             })
+    }
+
+    /// [`Self::corpus`], for an id it does not hold.
+    fn corpus_without(&self, id: &str) -> crate::error::Corpus {
+        use crate::error::Corpus;
+        let at_path = crate::path_guard::normalize_relative(std::path::Path::new(id))
+            .and_then(|path| self.node_by_path(std::path::Path::new(&path)));
+        match (at_path, self.corpus()) {
+            (Some(node), _) => Corpus::PathOf(node.id.clone()),
+            (None, Corpus::Documents) if !self.parse_failures.is_empty() => {
+                Corpus::Unparsed(self.parse_failures.iter().map(|f| f.path.clone()).collect())
+            }
+            (None, corpus) => corpus,
+        }
     }
 
     /// What this graph held, for a lookup that missed it. Derived here because
