@@ -1022,6 +1022,7 @@ fn unnamed(env: &Value) -> Vec<&'static str> {
         .filter(|entry| !said.iter().any(|message| message.contains(entry)))
         .collect()
 }
+
 /// `CLAUDE.md` linked to `AGENTS.md` is one file under two names: one document,
 /// which an `id` may be written in, and a link by either name is a link to it.
 #[cfg(unix)]
@@ -1237,3 +1238,26 @@ fn documents_beside_the_output_files_are_read() {
     );
 }
 
+/// A document whose extension no link target may have is one no answer about
+/// links is right about.
+#[test]
+fn a_document_no_link_can_reach_is_named() {
+    let tmp = scratch();
+    let root = tmp.path();
+    let config = "[scope]\ninclude = [\"docs/**/*.{md,mdx}\"]\n";
+    write_doc(root, "nodex.toml", config);
+    write_doc(root, "docs/a.md", "[b](b.mdx)\n");
+    write_doc(root, "docs/b.mdx", "# B\n");
+    let named = || {
+        let answer = run_envelope(nodex(root).args(["query", "backlinks", "generic-docs-b"]));
+        let warnings = answer["warnings"].as_array().into_iter().flatten();
+        let named = warnings
+            .filter_map(warning_msg)
+            .any(|message| message.contains("\"docs/b.mdx\""));
+        (answer["data"]["total"].as_u64(), named)
+    };
+    assert_eq!(named(), (Some(0), true));
+    let read = format!("{config}[parser]\nextensions = [\".md\", \".mdx\"]\n");
+    write_doc(root, "nodex.toml", &read);
+    assert_eq!(named(), (Some(1), false));
+}

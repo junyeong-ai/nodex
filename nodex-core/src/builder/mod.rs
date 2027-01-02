@@ -824,6 +824,7 @@ fn build_inner(
         .chain(
             config_fit
                 .into_iter()
+                .chain((!prior).then(|| unlinkable(config, &selected)).flatten())
                 .map(|m| Warning::new(WarningCode::ScopeCoverage, m)),
         )
         .collect();
@@ -1108,6 +1109,24 @@ fn idle_excludes(
             )
         })
         .collect()
+}
+
+/// The documents no link in a body can reach, since a target is one where it
+/// ends in a `[parser]` extension.
+fn unlinkable(config: &Config, selected: &[PathBuf]) -> Option<String> {
+    let extensions = &config.parser.extensions;
+    let paths: Vec<String> = (selected
+        .iter()
+        .map(|path| crate::path_guard::forward_string(path)))
+    .filter(|path| !extensions.iter().any(|extension| path.ends_with(extension)))
+    .collect();
+    let first = paths.first()?;
+    Some(format!(
+        "{} document(s) the scope takes, {first:?} the first, end in none of the [parser] \
+         extensions {extensions:?}, so no Markdown or HTML link to one is read: add the \
+         extension, or leave them out of the scope",
+        paths.len()
+    ))
 }
 
 /// Diagnose config declarations that matched nothing this build —
