@@ -59,11 +59,11 @@ enum Command {
     Status,
     /// Report whether the scope admits a document at each path, and the kind, id and status it infers there
     Classify(ClassifyArgs),
-    /// What changed in the documents between two git refs: added and removed documents and links, status moves, fields, paths, and whose text changed
+    /// What changed in the documents between two commits: added and removed documents and links, status moves, fields, paths, and whose text changed
     Diff(DiffArgs),
-    /// What a branch changed since it left another ref, which documents depend on that, and every reference it broke
+    /// What the commits of a branch changed since it left another ref, which documents depend on that, and every reference they broke
     Impact(ImpactArgs),
-    /// List the documents git history holds and the project no longer does, or read one by id or path
+    /// List the documents git history holds under an id the project no longer does, one moved by hand included, or read one by id or path
     History(HistoryArgs),
     /// Search and explore the graph
     #[command(subcommand)]

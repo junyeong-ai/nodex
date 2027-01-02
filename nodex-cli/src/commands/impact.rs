@@ -98,13 +98,20 @@ pub fn run(root: &Path, args: ImpactArgs, pretty: bool, today: Date) -> Result<(
 
     let mut warnings = sides.warnings;
     warnings.extend(started);
-    if before.object() == after.object() && tip != after.object() {
+    if before.object() == after.object() {
+        let as_they_stand = match tip == after.object() {
+            true => String::new(),
+            false => format!(
+                "; `nodex diff {} {}` compares the two as they stand",
+                args.before, args.after
+            ),
+        };
         warnings.push(Warning::new(
             WarningCode::ChangeStart,
             format!(
-                "{} holds nothing {} does not, so there is no change to judge; `nodex diff {} {}` \
-                 compares the two as they stand",
-                args.after, args.before, args.before, args.after
+                "{} holds nothing {} does not, so there is no change to judge. What is not \
+                 committed is in neither: `nodex check` judges it{as_they_stand}",
+                args.after, args.before
             ),
         ));
     }

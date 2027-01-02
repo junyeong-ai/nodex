@@ -55,7 +55,7 @@ flowchart LR
 
 - **A document is a node.** Its `id`, `kind` and `status` come from frontmatter, or from its path.
 - **A link is an edge**, from frontmatter (`supersedes`, `related`, …) or from the body. A broken one stays visible as an unresolved reference.
-- **Every command reads the files as they are now.** There is no index to refresh. `nodex build` writes the graph to `graph.json` for other tools, and a cache that spares later commands parsing unchanged documents. Both go to `_index/`, which git ignores.
+- **Every command reads the files as they are now.** There is no index to refresh. `nodex build` writes the graph to `graph.json` for other tools, and a cache that spares later commands parsing unchanged documents. Both go to `_index/`, which git ignores. Only `diff` and `impact` compare commits alone: what is not committed yet, `nodex check` judges.
 
 ## Example
 
