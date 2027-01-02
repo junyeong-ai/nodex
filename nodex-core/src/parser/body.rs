@@ -232,13 +232,46 @@ struct Link {
     spelled: Spelled,
 }
 
-/// Every link, image and HTML tag of `body` that holds a URL, in the order they
-/// open.
+/// What a body is read as beyond CommonMark: a footnote, whose definition is
+/// text that can hold a link.
+const MARKDOWN: Options = Options::ENABLE_FOOTNOTES;
+
+/// Every link, image and HTML tag of `body` that holds a URL.
+///
+/// A body with footnotes is read both ways, and a link of either is one. With
+/// footnotes, the parser lets go of a link whose text holds a mark,
+/// `[a[^1]](a.md)`, and of a note that is a path alone. As CommonMark,
+/// `[^1]: [a](a.md)` defines a reference to the whole note, which the link in
+/// it stands in place of. What is code is asked of the reading with footnotes
+/// alone, as [`ProtectedSurfaces`] does for a rewrite.
+fn links(body: &str) -> Vec<Link> {
+    let mut found = links_read_as(body, Options::empty());
+    if body.contains("[^") {
+        let noted: Vec<Link> = (links_read_as(body, MARKDOWN).into_iter())
+            .filter(|link| !found.iter().any(|known| known.spelling == link.spelling))
+            .collect();
+        let holds = |note: &Link, link: &Link| {
+            (note.spelling.as_ref().zip(link.spelling.as_ref()))
+                .is_some_and(|(note, link)| note.start <= link.start && link.end <= note.end)
+        };
+        let code = ProtectedSurfaces::of_body(body);
+        found.retain(|known| {
+            let spelling = known.spelling.as_ref();
+            spelling.is_none_or(|at| code.in_prose(at.start, at.end))
+                && !noted.iter().any(|link| holds(known, link))
+        });
+        found.extend(noted);
+        found.sort_by_key(|link| link.range.start);
+    }
+    found
+}
+
+/// The links of `body` as Markdown with `options` reads it.
 ///
 /// An autolink is not one of them. `<foo:old.md>` is a URI by the grammar that
 /// admits it — CommonMark requires the scheme — and it has no destination to
 /// rewrite, only its own text.
-fn links(body: &str) -> Vec<Link> {
+fn links_read_as(body: &str, options: Options) -> Vec<Link> {
     let mut found: Vec<Link> = Vec::new();
     // Every link and image the parser has open, innermost last, carrying for an
     // inline one the running end of its label (the byte just before `]`). A
@@ -247,7 +280,7 @@ fn links(body: &str) -> Vec<Link> {
     // The lines of the HTML block the parser is in. A tag can span them, and
     // what stands between them in a quote or a list is not part of it.
     let mut html: Vec<Range<usize>> = Vec::new();
-    let mut events = Parser::new_ext(body, Options::empty()).into_offset_iter();
+    let mut events = Parser::new_ext(body, options).into_offset_iter();
     while let Some((event, range)) = events.next() {
         match event {
             Event::Start(
@@ -547,7 +580,7 @@ impl ProtectedSurfaces {
     }
 
     fn of_body_at(body: &str, offset: usize) -> Self {
-        let parser = Parser::new_ext(body, Options::empty());
+        let parser = Parser::new_ext(body, MARKDOWN);
         let mut blocks = Vec::new();
         let mut spans = Vec::new();
         let mut open: Option<usize> = None;
@@ -942,6 +975,20 @@ mod tests {
         let edges = extract_links(body, &cfg());
         assert_eq!(edges.len(), 1);
         assert_eq!(edges[0].target_path, "./relative/path.md");
+    }
+
+    /// A footnote's text is the document's, and a mark takes no link away.
+    #[test]
+    fn a_footnote_holds_links_and_hides_none() {
+        let body = "Chosen for cost.[^1] [why[^2] not](a.md)\n\n[^1]: [ADR-1](b.md)\n\
+                    [^2]: See [c](c.md).\n\n    And [d](d.md).\n\nLast.[^3]\n\n[^3]: e.md\n";
+        let mut targets: Vec<String> = (extract_links(body, &cfg()).into_iter())
+            .map(|edge| edge.target_path)
+            .collect();
+        targets.sort();
+        assert_eq!(targets, ["a.md", "b.md", "c.md", "d.md", "e.md"]);
+        let code = "Press ` once.\n[^1]: The ` key, see [B](b.md), or ` twice.\n";
+        assert!(extract_links(code, &cfg()).is_empty(), "code to a rewrite");
     }
 
     #[test]
