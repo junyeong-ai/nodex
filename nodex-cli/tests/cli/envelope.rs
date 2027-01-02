@@ -275,24 +275,6 @@ fn query_node_unknown_emits_not_found_code() {
 }
 
 #[test]
-fn rename_source_missing_emits_io_error_code() {
-    let tmp = scratch();
-    init_project(tmp.path());
-    nodex(tmp.path()).arg("build").assert().success();
-    let output = nodex(tmp.path())
-        .args(["rename", "docs/nope.md", "docs/elsewhere.md"])
-        .output()
-        .expect("ran");
-    assert!(!output.status.success());
-    let parsed: Value =
-        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).expect("JSON");
-    assert_eq!(
-        parsed.pointer("/error/code").and_then(Value::as_str),
-        Some("IO_ERROR")
-    );
-}
-
-#[test]
 fn unknown_subcommand_emits_invalid_argument_envelope() {
     let tmp = scratch();
     let output = nodex(tmp.path()).arg("notacommand").output().expect("ran");

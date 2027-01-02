@@ -32,7 +32,9 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
   tags are gone. After `ALREADY_EXISTS`, edit the file instead.
 - Move a document with `nodex rename`, never `mv` or `git mv`. A path-derived id changes
   with the path, so citations break and a lock lets go: an edited frozen record moved this
-  way passes `check`.
+  way passes `check`. Where one was and no link has been added or repaired since, move it
+  back and rename it. Otherwise repair the rest by hand: `rename` rebases every link in the
+  document from the place it is moved back to.
 - After `rename`, `git add` both paths and each file in `references_updated`, which may be
   code. `git commit -am` records the deletion and leaves the new file out.
 - On `LOCKED`, revert the drift the message names; for a changed decision, write a

@@ -64,10 +64,22 @@ pub fn run(
     let old_abs = root.join(old_path);
     let new_abs = root.join(new_path);
 
+    // `reject_traversal` above is the lexical half of the guard; this
+    // is the filesystem half, applied to BOTH ends of the move
+    // (symmetric guards): a lexically clean path can still escape root
+    // through a symlinked ancestor directory. An escaping *source*
+    // would pull an out-of-root file into the project (exfiltration
+    // via `fs::rename`); an escaping *destination* would push a
+    // project file out. Checked before any directory creation or the
+    // move itself, so a refused rename leaves no trace — not even an
+    // empty directory chain.
+    nodex_core::path_guard::reject_outside_root(root, &old_abs)?;
+    nodex_core::path_guard::reject_outside_root(root, &new_abs)?;
+
     if !old_abs.exists() {
-        return Err(CoreError::Io {
-            path: old_abs,
-            source: std::io::Error::from(std::io::ErrorKind::NotFound),
+        return Err(CoreError::MissingSource {
+            from: old_norm,
+            at_destination: new_abs.is_file().then_some(new_norm),
         }
         .into());
     }
@@ -96,18 +108,6 @@ pub fn run(
     if std::fs::symlink_metadata(&new_abs).is_ok() {
         return Err(CoreError::Exists(new_abs).into());
     }
-
-    // `reject_traversal` above is the lexical half of the guard; this
-    // is the filesystem half, applied to BOTH ends of the move
-    // (symmetric guards): a lexically clean path can still escape root
-    // through a symlinked ancestor directory. An escaping *source*
-    // would pull an out-of-root file into the project (exfiltration
-    // via `fs::rename`); an escaping *destination* would push a
-    // project file out. Checked before any directory creation or the
-    // move itself, so a refused rename leaves no trace — not even an
-    // empty directory chain.
-    nodex_core::path_guard::reject_outside_root(root, &old_abs)?;
-    nodex_core::path_guard::reject_outside_root(root, &new_abs)?;
 
     // The scope as it really is *before* the move, scanned while the
     // file still lives at `old_path`. It decides whether the source is

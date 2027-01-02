@@ -184,6 +184,23 @@ pub enum Error {
     #[error("missing node: {asked}{corpus}")]
     MissingNode { asked: Lookup, corpus: Corpus },
 
+    /// The file a `rename` was to move is not there. `at_destination` is where
+    /// it was to go, when a file stands there.
+    #[error(
+        "no file at {from:?}{}",
+        match at_destination {
+            Some(to) => format!(
+                ", and there is one at {to:?}. If it was moved by hand and no link has been \
+                 added or repaired since, move it back and run this again, which repoints them"
+            ),
+            None => String::new(),
+        }
+    )]
+    MissingSource {
+        from: String,
+        at_destination: Option<String>,
+    },
+
     /// [`crate::find_history`] has nothing to print of what was asked for.
     /// `unparsed` are the paths a revision that does not parse left, one of
     /// which may have held it.
@@ -279,7 +296,9 @@ impl Error {
             Self::Cycle { .. } => "CYCLE_DETECTED",
             Self::DuplicateId { .. } => "DUPLICATE_ID",
             Self::Transition { .. } => "INVALID_TRANSITION",
-            Self::MissingNode { .. } | Self::NeverRemoved { .. } => "NOT_FOUND",
+            Self::MissingNode { .. } | Self::MissingSource { .. } | Self::NeverRemoved { .. } => {
+                "NOT_FOUND"
+            }
             Self::WriteConflict(_) => "WRITE_CONFLICT",
             Self::Exists(_) => "ALREADY_EXISTS",
             Self::OutsideRoot(_) => "PATH_ESCAPES_ROOT",

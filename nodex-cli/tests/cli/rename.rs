@@ -1,8 +1,8 @@
 //! `rename`: the move, its destination guards and the identity it anchors.
 
 use crate::support::{
-    LOCKED_PROJECT_CONFIG, git_runner, init_project, nodex, run_envelope, run_json, scratch,
-    walk_entries, warning_msg, write_doc,
+    LOCKED_PROJECT_CONFIG, envelope_of, git_runner, init_project, nodex, run_envelope, run_json,
+    scratch, walk_entries, warning_msg, write_doc,
 };
 use serde_json::Value;
 use std::fs;
@@ -87,6 +87,23 @@ fn a_rename_that_cannot_prepare_its_destination_does_not_anchor_the_source() {
         reference
     );
     assert_eq!(fs::read_dir(destination).unwrap().count(), 0);
+}
+
+/// A document moved by hand leaves every link to it broken, and `rename` is
+/// what the author reaches for next.
+#[test]
+fn a_rename_of_what_was_moved_by_hand_says_how_to_finish_it() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_project(root);
+    write_doc(root, "docs/sub/a.md", "---\nid: a\n---\n# A\n");
+    let refused = |to: &str| {
+        let envelope = envelope_of(nodex(root).args(["rename", "docs/a.md", to]));
+        assert_eq!(envelope["error"]["code"], "NOT_FOUND", "{envelope}");
+        envelope["error"]["message"].as_str().unwrap().to_owned()
+    };
+    assert!(refused("docs/sub/a.md").contains("move it back and run this again"));
+    assert_eq!(refused("docs/b.md"), "no file at \"docs/a.md\"");
 }
 
 #[test]

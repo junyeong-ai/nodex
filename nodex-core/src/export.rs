@@ -2397,6 +2397,7 @@ mod tests {
                 | Error::DuplicateId { .. }
                 | Error::Transition { .. }
                 | Error::MissingNode { .. }
+                | Error::MissingSource { .. }
                 | Error::NeverRemoved { .. }
                 | Error::WriteConflict(_)
                 | Error::Exists(_)
@@ -2447,6 +2448,10 @@ mod tests {
             Error::MissingNode {
                 asked: crate::error::Lookup::Id("x".into()),
                 corpus: crate::error::Corpus::Documents,
+            },
+            Error::MissingSource {
+                from: "x".into(),
+                at_destination: None,
             },
             Error::NeverRemoved {
                 asked: crate::error::Lookup::Id("x".into()),
