@@ -311,7 +311,7 @@ pub fn scaffold(
         .find(|node| node.id == id && node.path == rel_path)
     {
         let entry = config.initial_status_for(spec.kind.as_str());
-        if let Some(from) = probe.undeclared_move(
+        if let Some(refused) = probe.undeclared_move(
             config,
             &id,
             &rel_path,
@@ -319,15 +319,7 @@ pub fn scaffold(
             existing.status.as_str(),
             entry,
         ) {
-            return Err(Error::Transition {
-                node_id: id.clone(),
-                from,
-                to: entry.to_string(),
-                because: format!(
-                    "[[statuses.flow]] of kind {:?} declares no such move",
-                    spec.kind.as_str()
-                ),
-            });
+            return Err(refused);
         }
     }
 

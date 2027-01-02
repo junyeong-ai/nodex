@@ -45,7 +45,7 @@ use std::sync::Arc;
 
 use crate::builder::scanner::{ProjectFiles, Proposed};
 use crate::config::Config;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::git::RefState;
 use crate::parser::frontmatter::Notation;
 use crate::path_guard;
@@ -75,7 +75,7 @@ impl ProjectLock {
         let path = dir.join("write.lock");
         path_guard::reject_outside_root(root, &path)?;
         if path_guard::is_symlink(&path) {
-            return Err(crate::error::Error::SymlinkTarget(path));
+            return Err(Error::SymlinkTarget(path));
         }
         let held = std::fs::File::options()
             .read(true)
@@ -83,12 +83,11 @@ impl ProjectLock {
             .create(true)
             .truncate(false)
             .open(&path)
-            .map_err(|source| crate::error::Error::Io {
+            .map_err(|source| Error::Io {
                 path: path.clone(),
                 source,
             })?;
-        held.lock()
-            .map_err(|source| crate::error::Error::Io { path, source })?;
+        held.lock().map_err(|source| Error::Io { path, source })?;
         Ok(Self { _held: held })
     }
 }
@@ -192,7 +191,7 @@ impl BaselineBinding {
         // What the configured policy needs of the repository, whoever named
         // the ref: the remedy lies in the environment, never in the ref.
         let unmet = |reason: String| {
-            crate::error::Error::Config(format!(
+            Error::Config(format!(
                 "{key} {baseline:?} cannot be read ({reason}), so the immutability rules can \
                  neither fire nor be enforced"
             ))
@@ -432,7 +431,7 @@ fn selected_merge_base(
             format!("HEAD and {baseline} share no commit"),
             "name one HEAD shares history with".to_string(),
         ))),
-        MergeBase::Cut => Err(crate::error::Error::Config(refused(
+        MergeBase::Cut => Err(Error::Config(refused(
             format!("this shallow clone holds no commit HEAD and {baseline} share"),
             format!("fetch the history back to where HEAD and {baseline} meet"),
         ))),
@@ -494,7 +493,7 @@ impl BaselineProbe {
             .map(|ancestry| ancestry.through(graph))
     }
 
-    /// The status a write moving record `id` to `to` makes a move from that
+    /// The refusal of a write that moves record `id` to `to` by a step
     /// `statuses.flow` does not declare, if it makes one.
     ///
     /// Judged where `status_transition` judges it: the step the write would
@@ -516,7 +515,7 @@ impl BaselineProbe {
         kind: &str,
         current: &str,
         to: &str,
-    ) -> Option<String> {
+    ) -> Option<Error> {
         let flow = config.status_flow_for(kind)?;
         // Where no commit can hold the record — outside a work tree, or a
         // document git ignores — the document's own status is the whole of
@@ -550,15 +549,32 @@ impl BaselineProbe {
         // answering for the file's own bytes would sanction it. Where the
         // write lands on a status a prior already holds, the priors say so
         // themselves — `from == to` needs no transition.
-        let declared = |from: &str| {
+        let declared = |from: &str, to: &str| {
             from == to
                 || flow
                     .transitions
                     .get(from)
                     .is_some_and(|targets| targets.iter().any(|target| target == to))
         };
-        let from = priors.first()?;
-        (!priors.iter().any(|prior| declared(prior))).then(|| from.to_string())
+        let from = *priors.first()?;
+        if priors.iter().any(|prior| declared(prior, to)) {
+            return None;
+        }
+        let mut because = format!("[[statuses.flow]] of kind {kind:?} declares no such move");
+        if from != current {
+            because.push_str(&format!(
+                "; it is judged from the committed {from:?}, not the file's {current:?}"
+            ));
+            if priors.iter().any(|prior| declared(prior, current)) && declared(current, to) {
+                because.push_str(&format!(": commit the move to {current:?} first"));
+            }
+        }
+        Some(Error::Transition {
+            node_id: id.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+            because,
+        })
     }
 
     /// The project's history, read once for the whole command: a write is no
@@ -997,7 +1013,7 @@ impl Planned {
     fn framed<'a>(&self, content: &'a str) -> Result<Framed<'a>> {
         let (yaml, body) =
             crate::parser::frontmatter::split_frontmatter(content).map_err(|source| {
-                crate::error::Error::Parse {
+                Error::Parse {
                     path: self.rel_path.clone(),
                     source,
                 }
@@ -1170,21 +1186,18 @@ impl Refusal {
     /// whose remedy is never different content; any other rule's is the
     /// [`Error::ContentViolations`] an introduced finding raises at every
     /// seam.
-    ///
-    /// [`Error::Locked`]: crate::error::Error::Locked
-    /// [`Error::ContentViolations`]: crate::error::Error::ContentViolations
-    pub fn error(&self, subject: impl Into<String>) -> crate::error::Error {
+    pub fn error(&self, subject: impl Into<String>) -> Error {
         let subject = subject.into();
         match self
             .parts
             .values()
             .any(|refused| refused.cause != Cause::Introduced)
         {
-            true => crate::error::Error::Locked {
+            true => Error::Locked {
                 subject,
                 reason: self.explain(),
             },
-            false => crate::error::Error::ContentViolations {
+            false => Error::ContentViolations {
                 subject,
                 findings: self.findings.clone(),
             },
@@ -1194,8 +1207,8 @@ impl Refusal {
     /// The refusal for a write that would land over a record the baseline froze
     /// at that path ([`BaselineProbe::frozen_record_lost`]): no rule reads a
     /// replacement, so the baseline answers it, in a lock's voice.
-    pub fn replacing_frozen(subject: impl Into<String>, lock: &str) -> crate::error::Error {
-        crate::error::Error::Locked {
+    pub fn replacing_frozen(subject: impl Into<String>, lock: &str) -> Error {
+        Error::Locked {
             subject: subject.into(),
             reason: format!(
                 "it would write over a record the baseline froze there ({lock}); supersede the \
@@ -1541,7 +1554,7 @@ impl Introduced {
     /// A lock's finding here is a part this write changes — the standing
     /// project does not carry it — so it is refused in a lock's voice, as
     /// [`Refusal::error`] words every refusal.
-    pub fn refusal(&self, subject: impl Into<String>) -> Option<crate::error::Error> {
+    pub fn refusal(&self, subject: impl Into<String>) -> Option<Error> {
         let mut refusal = Refusal::default();
         for violation in self
             .violations

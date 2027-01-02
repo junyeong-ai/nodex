@@ -1529,6 +1529,11 @@ fn a_write_seam_judges_the_step_its_write_commits_even_where_no_byte_changes() {
         envelope["error"]["code"], "INVALID_TRANSITION",
         "the step is `active` → `proposed` whatever the file says: {envelope}"
     );
+    let message = envelope["error"]["message"].as_str().expect("a message");
+    assert!(
+        !message.contains("commit the move"),
+        "no commit makes this move a declared one: {message}"
+    );
 
     // A write that lands where `HEAD` already has it is no move at all.
     adr(root, "adr-a", "active", "a");
@@ -2400,6 +2405,11 @@ fn a_write_seam_judges_the_move_from_head_without_a_baseline() {
     assert_eq!(
         envelope["error"]["code"], "INVALID_TRANSITION",
         "{envelope}"
+    );
+    let message = envelope["error"]["message"].as_str().expect("a message");
+    assert!(
+        message.ends_with("commit the move to \"active\" first"),
+        "the file already says `active`, so the refusal says what is missing: {message}"
     );
 
     // A draft scaffolded and moved before it is ever committed would enter the

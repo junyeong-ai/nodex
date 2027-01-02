@@ -261,7 +261,7 @@ pub fn prepare_transition(
     // finding; refusing here answers it with the transition refused rather
     // than a rule's prose, the code a caller dispatches on.
     if let Some(target) = action.target_status()
-        && let Some(from) = probe.undeclared_move(
+        && let Some(refused) = probe.undeclared_move(
             config,
             &node_id,
             rel_path,
@@ -270,15 +270,7 @@ pub fn prepare_transition(
             target,
         )
     {
-        return Err(Error::Transition {
-            node_id,
-            from,
-            to: target.to_string(),
-            because: format!(
-                "[[statuses.flow]] of kind {:?} declares no such move",
-                node.kind.as_str()
-            ),
-        });
+        return Err(refused);
     }
 
     let today_field = today.to_string();
