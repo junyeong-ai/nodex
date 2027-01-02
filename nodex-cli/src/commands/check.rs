@@ -39,9 +39,9 @@ impl From<CheckSeverity> for Severity {
 #[derive(Args)]
 pub struct CheckArgs {
     /// Validate proposed content before it is written. `PATH` is the file it
-    /// would become; `SOURCE` is a file read from the invoking directory (not
-    /// `-C DIR`), or `-` for stdin, which one pair may take. Repeatable: every
-    /// pair is judged as one change
+    /// would become, from the project root; `SOURCE` is a file read from the
+    /// invoking directory (not `-C DIR`), or `-` for stdin, which one pair may
+    /// take. Repeatable: every pair is judged as one change
     #[arg(long, value_name = "PATH=SOURCE", conflicts_with = "since")]
     pub content: Vec<String>,
     /// Validate removing the file at `PATH` before it is removed, as one change
@@ -623,6 +623,42 @@ fn resolve_content_target(
     })
 }
 
+/// Refuse a `PATH` more of which stands from the invoking directory, inside the
+/// project, than from the project root: its file, or the directory a draft not
+/// written yet goes in. Under `-C DIR` the two readings differ, and judged
+/// where no document stands it would pass whatever holds the one it means.
+fn refuse_a_path_from_elsewhere(root: &Path, written: &str, path: &str) -> Result<()> {
+    // The part of `path` that stands from `base`, and how much is missing.
+    let standing = |base: &Path, path: &Path| {
+        (path.ancestors().enumerate())
+            .map(|(missing, part)| (missing, base.join(part)))
+            .find(|(_, part)| part.exists())
+    };
+    let written_path = Path::new(written);
+    let (Some((from_root, _)), Some((from_here, part)), Ok(root)) = (
+        standing(root, Path::new(path)),
+        standing(Path::new("."), written_path),
+        root.canonicalize(),
+    ) else {
+        return Ok(());
+    };
+    let (Ok(part), true) = (part.canonicalize(), from_here < from_root) else {
+        return Ok(());
+    };
+    let names: Vec<_> = written_path.components().collect();
+    let rest = names[names.len() - from_here.min(names.len())..].iter();
+    let meant = rest.fold(part, |meant, name| meant.join(name));
+    match meant.strip_prefix(&root) {
+        Ok(inside) if !meant.is_dir() => Err(nodex_core::error::Error::InvalidArgument(format!(
+            "--content reads PATH from the project root, which holds no {path:?}; from the \
+             invoking directory {written:?} is the project's {:?}, so pass that",
+            nodex_core::path_guard::forward_string(inside)
+        ))
+        .into()),
+        _ => Ok(()),
+    }
+}
+
 /// Parse `--content PATH=SOURCE` pairs and `--remove PATH` paths into a
 /// normalized overlay. Splits each pair on the first `=`; normalizes each
 /// PATH through the one canonical document-path normalization (symmetric
@@ -655,6 +691,7 @@ fn parse_proposals(
             .into());
         }
         let path = nodex_core::path_guard::normalize_doc_path(root, raw_path)?;
+        refuse_a_path_from_elsewhere(root, raw_path, &path)?;
         if !seen.insert(path.clone()) {
             return Err(nodex_core::error::Error::InvalidArgument(format!(
                 "{path:?} is proposed more than once; a path may appear once across --content \

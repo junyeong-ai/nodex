@@ -1,6 +1,8 @@
 //! `check --content`: proposed content judged as the write it would be.
 
-use crate::support::{nodex, run_envelope, run_json, scratch, warning_msg, write_doc};
+use crate::support::{
+    envelope_of, init_project, nodex, run_envelope, run_json, scratch, warning_msg, write_doc,
+};
 use serde_json::Value;
 use std::fs;
 
@@ -1009,5 +1011,31 @@ fn check_remove_judges_a_removal_with_the_edits_that_repoint_its_citations() {
             Some("INVALID_ARGUMENT"),
             "{args:?}: {env}"
         );
+    }
+}
+
+/// Under `-C DIR` a path written from the invoking directory names a file of
+/// the project by the wrong route, and read as a new document would pass
+/// whatever rule holds the real one.
+#[test]
+fn a_proposed_path_written_from_the_invoking_directory_is_refused() {
+    let tmp = scratch();
+    let root = tmp.path().join("handbook");
+    init_project(&root);
+    write_doc(&root, "docs/a.md", "---\nid: a\n---\n# A\n");
+    let propose = |path: &str| {
+        let mut command = nodex(&root);
+        command.current_dir(tmp.path()).write_stdin("# New\n");
+        command.args(["check", "--content", &format!("{path}=-")]);
+        envelope_of(&mut command)
+    };
+    for name in ["docs/a.md", "docs/new.md", "notes/first.md"] {
+        let refused = propose(&format!("handbook/{name}"));
+        assert_eq!(refused["error"]["code"], "INVALID_ARGUMENT", "{refused}");
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains(&format!("{name:?}, so pass")), "{message}");
+    }
+    for path in ["docs/a.md", "docs/new.md", "notes/new.md"] {
+        assert_eq!(propose(path)["ok"], true, "{path}");
     }
 }
