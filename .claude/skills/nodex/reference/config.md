@@ -79,7 +79,11 @@ except = ["status", "superseded_by", "updated", "reviewed"]   # what `lifecycle`
 trigger = "creation"
 ```
 
+Before adding such a lock, merge what `required` asks of the documents already there, in a pull request of its own: the lock refuses a field added later.
+
 `snapshot` leaves a record created or accepted on the branch editable until it is merged. `steps` holds it, but only `check --since <ref>` reads the commits.
+
+A violation that reached the baseline is what the lock holds from then on: the pull request that restores the record is refused as well, and someone who may bypass the gate has to compare its text with the commit before the violation and merge it.
 
 None of these is reported as a lock violation:
 
@@ -88,7 +92,7 @@ None of these is reported as a lock violation:
 - The same change edits `nodex.toml`: the baseline is read under the new config, so removing a lock or reclassifying a kind passes. `check --since` warns `config_changed` then, and a `check` with `--baseline` alone does not.
 - `trigger` was omitted: it defaults to `terminal`, so a live record stays editable.
 - The edit that moves a record into an armed status also rewrites what the lock covers.
-- `trigger = "status"` on a kind no `[[statuses.flow]]` governs: an edit of `status` disarms it.
+- A trigger of `terminal` or `status` on a kind no `[[statuses.flow]]` governs: one commit edits `status` and disarms the lock, a later one rewrites the record.
 - An earlier commit changed the record's `kind`: the lock, the flow and the kind's schema no longer govern it, and that commit passes too. Lock `kind` with `trigger = "creation"`.
 
 ### Naming the baseline for one run

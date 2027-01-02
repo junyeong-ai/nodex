@@ -1082,10 +1082,15 @@ fn quoted(ids: &[String]) -> Vec<String> {
 }
 
 /// Where in history a flow finding's step was taken, as the message says it:
-/// a commit by its abbreviated id, or the uncommitted change.
+/// a commit by its abbreviated id, or the uncommitted change. A later commit
+/// that restores the record is one more step and clears no earlier one.
 fn step_of(commit: Option<&str>) -> String {
     match commit {
-        Some(commit) => format!("at commit {}", commit.get(..12).unwrap_or(commit)),
+        Some(commit) => format!(
+            "at commit {} (a later commit does not clear this: on a branch not merged yet, \
+             rewrite that commit without the change)",
+            commit.get(..12).unwrap_or(commit)
+        ),
         None => "in the uncommitted change".to_string(),
     }
 }

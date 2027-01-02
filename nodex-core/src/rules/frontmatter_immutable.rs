@@ -88,8 +88,8 @@ impl Rule for FrontmatterImmutableRule {
     fn description(&self) -> &str {
         "Selected frontmatter fields are immutable once the block's trigger engages — \
          `terminal` locks at terminal status, `status` at the statuses the block names, \
-         `creation` at every status in the before snapshot; needs a diff context \
-         from `--since <ref>` or `rules.immutable_baseline`"
+         `creation` at every status in the before snapshot; compares with \
+         `rules.immutable_baseline`, or where none is set with `--since <ref>`"
     }
 
     fn source(&self) -> RuleSource {

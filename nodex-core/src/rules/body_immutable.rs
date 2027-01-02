@@ -74,8 +74,8 @@ impl Rule for BodyImmutableRule {
         "Document bodies are locked once the block's trigger engages — \
          `terminal` locks at terminal status, `status` at the statuses the \
          block names, `creation` at every status in the before snapshot; `frozen` rejects any change, \
-         `append_only` rejects non-prefix changes. Needs a diff \
-         context from `--since <ref>` or `rules.immutable_baseline`"
+         `append_only` rejects non-prefix changes. Compares with \
+         `rules.immutable_baseline`, or where none is set with `--since <ref>`"
     }
 
     fn source(&self) -> RuleSource {

@@ -268,7 +268,7 @@ Branch on `code` and `details`, not on `message`. `warnings` is absent when ther
 | `INVALID_ARGUMENT` | An argument is malformed, out of scope or not declared in the config, or is a `--baseline` git cannot resolve | Use what the message says is accepted |
 | `INVALID_TRANSITION` | The document's status does not allow this `lifecycle` move | A terminal status is final; for another, check its kind's status flow |
 | `IO_ERROR` | A file could not be read or written | Check the path and its permissions |
-| `LOCKED` | The write changes what a lock holds, or the document already drifted from its baseline | Revert the drift, or supersede the document |
+| `LOCKED` | The write changes what a lock holds, or an earlier change already did | Undo that change, in the commit `check --since <ref>` names where one made it, or supersede the document |
 | `NOT_FOUND` | No document has this id or path, or `rename` was given a file that is not there | `nodex query search`; the message names files that did not parse |
 | `PARSE_ERROR` | A document's frontmatter is missing or does not parse | Fix the frontmatter |
 | `PATH_ESCAPES_ROOT` | The path leaves the project | Use a path inside it |

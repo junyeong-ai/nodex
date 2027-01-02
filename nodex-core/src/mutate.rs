@@ -1155,10 +1155,10 @@ impl Refusal {
         let drifted = named(Cause::Drifted);
         if !drifted.is_empty() {
             return format!(
-                "the document already differs from its baseline in {drifted}, and a lock \
-                 refuses every write to a record that does not match its baseline, this one \
-                 included. `nodex check` reports the difference: revert it, and put a changed \
-                 decision in a successor that supersedes this record"
+                "a change that stands already departs from the baseline in {drifted}, and a lock \
+                 refuses every write to such a record, this one included. Undo that change, in \
+                 the commit that made it where one did: `nodex check --since <ref>` names it. A \
+                 changed decision goes in a successor that supersedes this record"
             );
         }
         let changed = named(Cause::Changed);

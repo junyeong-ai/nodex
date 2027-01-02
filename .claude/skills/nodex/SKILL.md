@@ -39,7 +39,8 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
   code. `git commit -am` records the deletion and leaves the new file out.
 - On `LOCKED`, revert the drift the message names; for a changed decision, write a
   successor and supersede. `--baseline`, a `nodex.toml` edit and a move each make the
-  refusal go away and hide the change.
+  refusal go away and hide the change. Undo a committed one after `git reset --soft
+  <commit>^`: an amend is judged against the commit it replaces.
 - No lock refuses a deletion. Before one, run `nodex check --remove <path>` with a
   `--content` pair for each citation you repair, and read `violations`: what a deletion
   breaks is a warning by default, which leaves the exit code at 0. It is silent on a

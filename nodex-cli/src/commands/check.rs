@@ -54,7 +54,8 @@ pub struct CheckArgs {
     pub severity: Option<CheckSeverity>,
     /// Narrow the report to the violations the change since the project left
     /// the given git ref answers for, as each rule decides, and activate the
-    /// diff-aware rules
+    /// diff-aware rules. A lock still compares with the baseline where one is
+    /// set
     #[arg(long, value_name = "REF")]
     pub since: Option<String>,
     /// Report only what the project did not carry at the `--since` ref, judged

@@ -1855,7 +1855,7 @@ fn a_lock_that_refuses_only_the_write_does_not_send_the_operator_to_revert() {
         "the refusal says the move is the cause, not a drift: {message}"
     );
     assert!(
-        !message.contains("`nodex check` reports the difference"),
+        !message.contains("Undo that change"),
         "and never claims a `check` finding that does not exist: {message}"
     );
 
@@ -1872,7 +1872,7 @@ fn a_lock_that_refuses_only_the_write_does_not_send_the_operator_to_revert() {
     );
     let message = refusal(&mut moving());
     assert!(
-        message.contains("`nodex check` reports the difference"),
+        message.contains("Undo that change"),
         "so the refusal may send the operator there: {message}"
     );
 }
@@ -1933,7 +1933,7 @@ fn a_lifecycle_write_a_lock_refuses_names_which_of_the_two_refused_it() {
     assert_eq!(judged(nodex(project).arg("check"))["total"], 1);
     let message = refusal();
     assert!(
-        message.contains("`nodex check` reports the difference"),
+        message.contains("Undo that change"),
         "now the drift is the remedy: {message}"
     );
 }
@@ -1977,8 +1977,7 @@ fn a_scaffold_over_a_frozen_record_says_the_scaffold_is_what_would_move_it() {
     assert_eq!(judged(nodex(tmp.path()).arg("check"))["total"], 1);
     let message = refusal();
     assert!(
-        message.contains("`nodex check` reports the difference")
-            && !message.contains("nothing to revert"),
+        message.contains("Undo that change") && !message.contains("nothing to revert"),
         "now the drift is what the operator must clear: {message}"
     );
 }

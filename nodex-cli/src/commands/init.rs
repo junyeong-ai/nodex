@@ -119,7 +119,8 @@ immutable_baseline = "HEAD"
 # `body_immutable/<name>`. `trigger` says when a document is locked: "terminal"
 # (default) once its status is terminal, "status" at the `statuses` the block
 # lists, "creation" once it is committed. The edit that brings a document into
-# the lock may still set what it holds.
+# the lock may still set what it holds. An edit of `status` lifts the first two
+# where no [[statuses.flow]] governs the kind.
 #
 # Every rule for a kind reads `kind`, so a document keeps the one it began with.
 # [[rules.frontmatter_immutable]]
@@ -139,7 +140,8 @@ immutable_baseline = "HEAD"
 # statuses = ["active"]
 #
 # "frozen" refuses any edit of the body, "append_only" any but text added at
-# its end.
+# its end. Two branches that both append are joined by a rebase: a merge puts
+# the text of one before the other's.
 # [[rules.body_immutable]]
 # name = "adr-decisions"
 # mode = "frozen"

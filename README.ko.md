@@ -267,7 +267,7 @@ flowchart LR
 | `INVALID_ARGUMENT` | 인자의 형식이 틀렸거나, 범위 밖이거나, 설정에 선언되지 않았거나, git이 찾지 못하는 `--baseline`임 | 메시지가 알려 주는 허용 값을 사용 |
 | `INVALID_TRANSITION` | 문서의 현재 상태에서 할 수 없는 `lifecycle` 변경 | 종료 상태는 바꿀 수 없음. 그 밖에는 그 kind의 상태 흐름을 확인 |
 | `IO_ERROR` | 파일을 읽거나 쓰지 못함 | 경로와 권한을 확인 |
-| `LOCKED` | 잠긴 부분을 바꾸는 쓰기이거나, 문서가 이미 기준선과 달라짐 | 달라진 부분을 되돌리거나, 새 문서로 대체 |
+| `LOCKED` | 잠긴 부분을 바꾸는 쓰기이거나, 앞선 변경이 이미 바꿔 놓음 | 바꾼 내용을 되돌림. 커밋이 바꿨다면 `check --since <ref>`가 가리키는 커밋을 다시 작성. 바뀐 결정은 새 문서로 대체 |
 | `NOT_FOUND` | 그 id나 경로의 문서가 없거나, `rename`으로 옮길 파일이 없음 | `nodex query search`로 찾기. 해석하지 못한 파일은 메시지가 알려 줌 |
 | `PARSE_ERROR` | 문서의 frontmatter가 없거나 해석되지 않음 | frontmatter 수정 |
 | `PATH_ESCAPES_ROOT` | 경로가 프로젝트를 벗어남 | 프로젝트 안의 경로를 사용 |
