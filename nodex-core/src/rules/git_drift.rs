@@ -420,7 +420,7 @@ impl DriftHistory {
             .map(|_| root.to_path_buf());
         let kept = measured
             .as_ref()
-            .map(|root| KeptFile::new(root, config, "history.json", refresh));
+            .map(|root| KeptFile::new(root, config, crate::output::DRIFT_FILE, refresh));
         Self {
             measured,
             kept,

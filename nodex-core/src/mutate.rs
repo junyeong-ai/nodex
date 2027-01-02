@@ -72,7 +72,7 @@ impl ProjectLock {
         BaselineBinding::resolve(root, &config)?;
         let dir = root.join(&config.output.dir);
         crate::output::create_dir(root, &dir)?;
-        let path = dir.join("write.lock");
+        let path = dir.join(crate::output::LOCK_FILE);
         path_guard::reject_outside_root(root, &path)?;
         if path_guard::is_symlink(&path) {
             return Err(Error::SymlinkTarget(path));

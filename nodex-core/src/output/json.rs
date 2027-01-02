@@ -15,7 +15,7 @@ pub fn render_graph_json(graph: &Graph) -> String {
 /// consumer reads from the single source of truth and computes what it
 /// needs in O(degree).
 pub fn write_json_outputs(root: &Path, graph: &Graph, output_dir: &Path) -> Result<()> {
-    let graph_path = output_dir.join("graph.json");
+    let graph_path = output_dir.join(super::GRAPH_FILE);
     super::write(root, &graph_path, &render_graph_json(graph))
 }
 

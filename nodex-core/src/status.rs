@@ -226,8 +226,14 @@ impl SnapshotHeader {
 /// successful report (the `query issues` precedent) — only a broken
 /// `nodex.toml` or a scope-walk failure is an `Err`.
 pub fn compute_status(root: &Path, config: &Config) -> Result<(StatusReport, Vec<crate::Warning>)> {
-    let rel_path = format!("{}/graph.json", config.output.dir.trim_end_matches('/'));
-    let graph_path = root.join(&config.output.dir).join("graph.json");
+    let rel_path = format!(
+        "{}/{}",
+        config.output.dir.trim_end_matches('/'),
+        crate::output::GRAPH_FILE
+    );
+    let graph_path = root
+        .join(&config.output.dir)
+        .join(crate::output::GRAPH_FILE);
 
     let content = match std::fs::read_to_string(&graph_path) {
         Ok(content) => content,

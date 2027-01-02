@@ -9,6 +9,27 @@ use std::path::Path;
 use crate::error::{Error, Result};
 use crate::path_guard;
 
+/// The report `nodex report` writes, a Markdown file beside the documents.
+pub const REPORT_FILE: &str = "GRAPH.md";
+/// The graph `nodex build` writes.
+pub const GRAPH_FILE: &str = "graph.json";
+pub(crate) const CACHE_FILE: &str = "cache.json";
+pub(crate) const DRIFT_FILE: &str = "history.json";
+pub(crate) const LEDGER_FILE: &str = "recorded.json";
+pub(crate) const LOCK_FILE: &str = "write.lock";
+
+/// Every file nodex writes to the directory. No scan reads one as the
+/// project's; any other file there is, since the directory may be one that
+/// holds documents.
+pub(crate) const FILES: [&str; 6] = [
+    REPORT_FILE,
+    GRAPH_FILE,
+    CACHE_FILE,
+    DRIFT_FILE,
+    LEDGER_FILE,
+    LOCK_FILE,
+];
+
 /// Ignores itself too, so the directory adds nothing to `git status`.
 const GITIGNORE: &str = "\
 # nodex derives these files from the documents. To commit one, `git add -f` it

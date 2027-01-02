@@ -1430,9 +1430,8 @@ impl Config {
     /// symlinked ancestor — is only detectable at write time and is a
     /// property of the write primitive itself
     /// (`path_guard::write_atomic_in_root`), so no handler can opt out.
-    /// An empty value is refused outright, so the traversal guard and
-    /// the scanner's GRAPH.md self-exclusion run unconditionally
-    /// downstream.
+    /// An empty value is refused outright: the files nodex writes would stand
+    /// among the project's own.
     fn validate_output(&self) -> Result<()> {
         crate::path_guard::reject_traversal(std::path::Path::new(&self.output.dir)).map_err(
             |_| {
@@ -1444,17 +1443,14 @@ impl Config {
             },
         )?;
 
-        // `.` and `./` name the project root as surely as an empty value
-        // does, and the consequence is worse than a re-scanned GRAPH.md: the
-        // self-exclusion covers the whole project, so the scan yields nothing.
+        // `.` and `./` name the project root as surely as an empty value does.
         if crate::path_guard::normalize_relative(std::path::Path::new(&self.output.dir))
             .is_none_or(|rel| rel.is_empty())
         {
             return Err(Error::Config(format!(
-                "output.dir {:?} names the project root — artefacts would land there, the \
-                 GRAPH.md self-exclusion would cover the whole project, and the scan would \
-                 yield no documents. Omit output.dir to take the \"_index\" default, or name a \
-                 directory",
+                "output.dir {:?} names the project root, where the files nodex writes would \
+                 stand among the project's own. Omit output.dir to take the \"_index\" default, \
+                 or name a directory",
                 self.output.dir
             )));
         }

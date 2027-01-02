@@ -1022,3 +1022,21 @@ fn unnamed(env: &Value) -> Vec<&'static str> {
         .filter(|entry| !said.iter().any(|message| message.contains(entry)))
         .collect()
 }
+/// The directory nodex writes to may be one that holds documents: what it
+/// writes there is no document, and what stands there is.
+#[test]
+fn documents_beside_the_output_files_are_read() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(root, "nodex.toml", "[output]\ndir = \"./docs\"\n");
+    write_doc(root, "docs/a.md", "# A\n");
+    nodex(root).arg("report").assert().success();
+    assert!(root.join("docs/GRAPH.md").exists());
+    let listed = run_json(nodex(root).args(["query", "nodes", "--fields", "path"]));
+    assert_eq!(
+        listed["items"],
+        serde_json::json!([{ "path": "docs/a.md" }]),
+        "{listed}"
+    );
+}
+

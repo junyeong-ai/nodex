@@ -386,7 +386,9 @@ fn build_inner(
     // (`ParseConfig`) plus the binary version — see `ParseConfig::cache_key`.
     // Whitespace/comment edits never perturb it; semantic changes
     // (id_rules reordering, a new link pattern) always do.
-    let cache_path = root.join(&config.output.dir).join("cache.json");
+    let cache_path = root
+        .join(&config.output.dir)
+        .join(crate::output::CACHE_FILE);
     let mut parse_config = parser::ParseConfig::new(config);
     let config_hash = parse_config.cache_key();
     let mut local_cache;

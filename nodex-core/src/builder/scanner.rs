@@ -1,6 +1,7 @@
 use globset::{Glob, GlobMatcher, GlobSet, GlobSetBuilder};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::config::{Config, ScopeConfig, globs};
@@ -83,23 +84,24 @@ impl<'a> ScanConfig<'a> {
     }
 
     /// The exclude patterns a scan actually enforces: the user's
-    /// `scope.exclude` plus nodex's own output directory. Users would
-    /// otherwise have to copy-paste `"_index/**"` into every project,
-    /// and forgetting it silently causes `migrate`, `rename`, and
-    /// `build` to treat GRAPH.md as a user document. The self-exclusion
+    /// `scope.exclude` plus the files nodex writes to its output directory,
+    /// which `migrate`, `rename` and `build` would otherwise treat as the
+    /// user's. The self-exclusion
     /// is unconditional — `Config::validate` refuses an empty
     /// `output.dir`. `Config::validate_scope` compiles exactly this
     /// list at load, so load-accept implies scan-success.
     pub(crate) fn effective_exclude_patterns(&self) -> Vec<String> {
-        with_output_dir(
+        with_output_files(
             self.scope.exclude.iter().map(|g| g.to_string()).collect(),
             self.output_dir,
         )
     }
 }
 
-fn with_output_dir(mut exclude: Vec<String>, output_dir: &str) -> Vec<String> {
-    exclude.push(format!("{}/**", output_dir.trim_end_matches('/')));
+fn with_output_files(mut exclude: Vec<String>, output_dir: &str) -> Vec<String> {
+    let dir = crate::path_guard::normalize_relative(Path::new(output_dir));
+    let dir = dir.as_deref().unwrap_or(output_dir);
+    exclude.extend(crate::output::FILES.map(|file| format!("{dir}/{file}")));
     exclude
 }
 
@@ -476,7 +478,7 @@ impl ScopeSpelling {
     pub(crate) fn citing(config: &Config) -> Result<Self> {
         Self::of(
             &globs(&config.citations.include),
-            &with_output_dir(globs(&config.citations.exclude), &config.output.dir),
+            &with_output_files(globs(&config.citations.exclude), &config.output.dir),
             &config.scope.prune_dirs,
             "citations",
         )
@@ -663,9 +665,12 @@ fn scan(
         match proposed {
             Proposed::Content(_) | Proposed::Opaque => {
                 for candidate in proposal_names(root, rel_path, &dir_names) {
+                    let entry = entry_of(root, &candidate);
                     if !paths.contains(&candidate)
                         && policy.admits(&candidate)
                         && !beneath(&undescended, &candidate)
+                        && !(entry.parent())
+                            .is_some_and(|dir| policy.is_output(dir, entry.file_name()))
                     {
                         paths.push(candidate);
                     }
@@ -779,20 +784,20 @@ struct WalkPolicy<'a> {
     confine: Confinement<'a>,
     /// The real location of `output.dir`, when it exists.
     ///
-    /// `effective_exclude_patterns` excludes it by glob, which names one
-    /// spelling; the exclusion it states is unconditional, and a directory is a
-    /// location rather than a spelling. Without this, a link pointing at the
-    /// output directory admits nodex's own `GRAPH.md` as a project document,
-    /// and `migrate` writes frontmatter into it.
+    /// `effective_exclude_patterns` excludes nodex's own files there by glob,
+    /// which names one spelling; the exclusion it states is unconditional, and
+    /// a directory is a location rather than a spelling. Without this, a link
+    /// pointing at the output directory admits `GRAPH.md` as a project
+    /// document, and `migrate` writes frontmatter into it.
     output: Option<&'a Path>,
 }
 
 impl WalkPolicy<'_> {
-    /// Whether a resolved entry lies inside the output directory.
-    fn leads_to_output(&self, resolved: Option<&Path>) -> bool {
-        self.output
-            .zip(resolved)
-            .is_some_and(|(output, real)| real.starts_with(output))
+    /// Whether the entry `name` of the directory really at `dir` is a file
+    /// nodex writes.
+    fn is_output(&self, dir: &Path, name: Option<&OsStr>) -> bool {
+        self.output == Some(dir)
+            && name.is_some_and(|name| crate::output::FILES.iter().any(|file| name == *file))
     }
 
     /// A descent is unnecessary when no include's literal prefix can reach
@@ -915,8 +920,7 @@ struct WalkFindings {
     /// configuration can clear. Nor does one whose documents the walk reached
     /// where they are.
     unfollowed_in_scope: Vec<PathBuf>,
-    /// Every directory the walk declined to enter because of where it leads —
-    /// an undescended symlink, or the output directory reached under any name.
+    /// Every directory the walk declined to enter because of where it leads.
     ///
     /// A proposed path is in scope only where the walk would have reached it,
     /// and the globs cannot answer that: they judge a path's spelling, while
@@ -1293,23 +1297,10 @@ fn walk_dir(
                 .or_default()
                 .push(dir.trim_prefix(base).to_path_buf());
         }
-        if dir != root
-            && policy
-                .output
-                .is_some_and(|output| identity.starts_with(output))
-        {
-            // The glob in `effective_exclude_patterns` names one spelling of
-            // the output directory; the exclusion it states is unconditional,
-            // and a directory is a location. Reached under another name,
-            // nodex's own `GRAPH.md` would be a project document that
-            // `migrate` writes frontmatter into.
-            found.undescended.push(dir.trim_prefix(base).to_path_buf());
-            continue;
-        }
         let descended: Vec<PathBuf> = ancestors
             .iter()
             .cloned()
-            .chain(std::iter::once(identity))
+            .chain(std::iter::once(identity.clone()))
             .collect();
 
         let entries = match std::fs::read_dir(&dir) {
@@ -1380,13 +1371,7 @@ fn walk_dir(
                     // not graphed, and a drop the operator cannot see is the
                     // one thing the scan must never do.
                     found.unfollowed.push(rel.to_path_buf());
-                    // What bounds the *documents* is narrower: a link leading
-                    // to nodex's own output directory holds none under any
-                    // configuration, and one no include pattern can reach
-                    // below holds none the scan would have admitted.
-                    if !policy.leads_to_output(target.as_deref()) {
-                        found.unfollowed_in_scope.push(rel.to_path_buf());
-                    }
+                    found.unfollowed_in_scope.push(rel.to_path_buf());
                     found.undescended.push(rel.to_path_buf());
                     continue;
                 }
@@ -1395,6 +1380,8 @@ fn walk_dir(
                     resolved: target,
                     ancestors: descended.clone(),
                 });
+            } else if policy.is_output(&identity, path.file_name()) {
+                continue;
             } else if file_type.is_some_and(|file_type| file_type.is_file()) {
                 let judged = policy.judge(rel);
                 if judged.admitted() {

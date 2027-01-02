@@ -18,6 +18,7 @@ use crate::builder::scanner::{ProjectFiles, ScopeSpelling};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::git::{CommitStamp, FileEvent, FileEventKind, Repository};
+use crate::output::LEDGER_FILE;
 use crate::parser::frontmatter::{canonicalize, split_frontmatter};
 use crate::parser::{ParseConfig, parse_document};
 use crate::query::NodeRef;
@@ -475,8 +476,6 @@ impl ProjectHistory {
         warnings
     }
 }
-
-const LEDGER_FILE: &str = "recorded.json";
 
 /// On-disk shape version of `recorded.json`. Bump on any change to [`Ledger`].
 const LEDGER_SCHEMA_VERSION: u32 = 3;

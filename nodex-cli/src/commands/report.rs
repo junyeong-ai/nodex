@@ -19,12 +19,12 @@ pub fn run(root: &Path, pretty: bool, today: Date) -> Result<()> {
         &result.warnings,
         today,
     );
-    nodex_core::output::write(root, &output_dir.join("GRAPH.md"), &md)
+    nodex_core::output::write(root, &output_dir.join(nodex_core::output::REPORT_FILE), &md)
         .context("failed to write Markdown report")?;
 
     emit_read_with(
         ReportResult {
-            generated: vec!["GRAPH.md".into()],
+            generated: vec![nodex_core::output::REPORT_FILE.into()],
             // Forward-slashed like every other path nodex emits: the JSON
             // contract's path language is the same on every platform, and a
             // consumer joining this against a document path must not have to
