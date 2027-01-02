@@ -442,6 +442,12 @@ fn a_document_filed_under_a_decomposed_name_is_known_by_the_composed_one() {
         let path = format!("docs/{spelled}.md");
         let node = run_json(nodex(root).args(["query", "node", "--path", &path]));
         assert_eq!(node["node"]["id"], composed);
+        let named = envelope_of(nodex(root).args(["query", "backlinks", &path]));
+        let message = named["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("document {composed:?}")),
+            "{named}"
+        );
         let classified = run_json(nodex(root).args(["classify", &path]));
         assert_eq!(classified["items"][0]["in_scope"], true, "{classified}");
     }
