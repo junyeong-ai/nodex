@@ -321,6 +321,9 @@ A warning says what the answer does not cover. The command still ran.
 [scope]
 include = ["docs/**/*.md"]
 
+[citations]                    # other files that name documents: a move repoints them
+include = ["README.md", "src/**"]
+
 [kinds]
 allowed = ["generic", "guide", "adr"]
 
@@ -341,7 +344,7 @@ required = ["created"]
 cross_field = [{ when = "status=superseded", require = "superseded_by" }]
 
 [rules]
-severity = { unresolved_reference = "error" }   # a broken link fails `check`
+severity = { unresolved_reference = "error" }   # a document's broken link fails `check`
 immutable_baseline = "HEAD"                     # what locks compare with
 
 [[rules.body_immutable]]       # a decision's text is frozen once committed

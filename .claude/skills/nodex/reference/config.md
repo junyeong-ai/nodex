@@ -24,7 +24,7 @@
 - An unresolved reference is a warning, so `check` exits 0 on a broken link, until `rules.severity.unresolved_reference = "error"`.
 - A document's path written as text or in a code span is no reference there: where `[citations]` reads the document, `query backlinks` lists it under `citations` and `rename` names it without editing it, but no rule reports it when it breaks. Declared as below, it is an edge like a link.
 - A `covers:` path is read from the project root; a leading `./` makes it relative to the document.
-- A reference to an existing file outside the scope is `info`: `query issues --info` lists it, `check` does not.
+- A reference to an existing file the scope leaves out is `info`: `query issues --info` lists it, `check` does not. A `[[detection.unresolved_policy]]` row of yours drops that default, so repeat it (`cause = "excluded_from_scope"`). A file above the project's directory is another cause, `escapes_source`, and as severe as any broken link.
 
 ```toml
 [[parser.link_patterns]]     # `docs/guides/a.md` and `docs/guides/a.md § Setup`

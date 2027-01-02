@@ -30,14 +30,16 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 
 - `scaffold --force` replaces the whole file and keeps only `id`: body, status, dates and
   tags are gone. After `ALREADY_EXISTS`, edit the file instead.
-- Move a document with `nodex rename`, never `mv` or `git mv`. A path-derived id changes
-  with the path, so citations break and a lock lets go: an edited frozen record moved this
-  way passes `check`. Where one was and no link has been added or repaired since, move it
-  back and rename it. Otherwise repair the rest by hand: `rename` rebases every link in the
-  document from the place it is moved back to.
+- Move a document with `nodex rename`, never `mv` or `git mv` unless its refusal says to. A
+  path-derived id changes with the path, so citations break and a lock lets go: an edited
+  frozen record moved this way passes `check`. Where one was and no link has been added or
+  repaired since, move it back, undoing the commit that moved it, and rename it. Otherwise
+  repair the rest by hand: `rename` rebases every link in the document from the place it is
+  moved back to.
 - After `rename`, `git add` both paths and each file in `references_updated`, which may be
-  code. `git commit -am` records the deletion and leaves the new file out.
-- On `LOCKED`, revert the drift the message names; for a changed decision, write a
+  code. `git commit -am` records the deletion and leaves the new file out, as it does the
+  one `scaffold` wrote.
+- On `LOCKED`, undo the change the message names; for a changed decision, write a
   successor and supersede. `--baseline`, a `nodex.toml` edit and a move each make the
   refusal go away and hide the change. Undo a committed one after `git reset --soft
   <commit>^`: an amend is judged against the commit it replaces.
@@ -74,8 +76,8 @@ shapes: `nodex export envelope-schema`. The project's kinds, statuses and rules:
 
 ## A batch that stopped halfway
 
-Exit 2 with `ok: true` is half applied: `failures` did not land, the rest did. Do not
-rerun it. Finish `retarget --supersede` with `nodex retarget <old> <new>`, and a `rename`
+Exit 2 with `ok: true` is half applied: `failures` did not land, the rest did. Rerun only
+`migrate`. Finish `retarget --supersede` with `nodex retarget <old> <new>`, and a `rename`
 by editing the links `failures` names. With exit 0, `completion: partial` means some
 citations still name the old path or id, and `warnings` says where. `retarget` edits
 documents alone: code that names the old one is yours to read and repoint.

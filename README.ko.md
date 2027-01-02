@@ -320,6 +320,9 @@ flowchart LR
 [scope]
 include = ["docs/**/*.md"]
 
+[citations]                    # 문서를 인용하는 다른 파일. 문서를 옮기면 함께 고침
+include = ["README.md", "src/**"]
+
 [kinds]
 allowed = ["generic", "guide", "adr"]
 
@@ -340,7 +343,7 @@ required = ["created"]
 cross_field = [{ when = "status=superseded", require = "superseded_by" }]
 
 [rules]
-severity = { unresolved_reference = "error" }   # 깨진 링크는 `check` 실패
+severity = { unresolved_reference = "error" }   # 문서의 깨진 링크는 `check` 실패
 immutable_baseline = "HEAD"                     # 잠금이 비교하는 기준선
 
 [[rules.body_immutable]]       # 결정의 본문은 커밋한 뒤 고정
