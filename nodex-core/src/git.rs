@@ -261,6 +261,21 @@ pub enum RefState {
     CarriesProject(String),
 }
 
+/// Why the ref `git_ref` is [`RefState::Unresolvable`], and what to do. Git's
+/// null id is no ref a fetch could bring: a push event gives it for the commit
+/// before the push where the push created the branch or tag.
+pub fn unresolvable(git_ref: &str) -> &'static str {
+    let null_id = matches!(git_ref.len(), 40 | 64) && git_ref.bytes().all(|b| b == b'0');
+    if null_id {
+        "a push that creates a branch gives this for the commit before it, and there is none; \
+         name the commit the branch forked from, which `git merge-base origin/main HEAD` prints \
+         where it forked from main"
+    } else {
+        "git resolves no such ref; fetch it (`fetch-depth: 0` in CI, or `git fetch origin <id>` \
+         for a commit a force push replaced), or correct its name"
+    }
+}
+
 /// The repository a project is tracked in, together with where the
 /// project sits inside it.
 ///

@@ -1425,7 +1425,7 @@ impl ResolvedRef {
             RefState::Unresolvable => {
                 return Err(CoreError::Git {
                     context: format!("{name:?} cannot be read"),
-                    stderr: "git resolves no such ref".to_string(),
+                    stderr: nodex_core::git::unresolvable(name).to_string(),
                 }
                 .into());
             }

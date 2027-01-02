@@ -242,9 +242,9 @@ impl BaselineBinding {
             }
             RefState::Unresolvable => {
                 return Err(named_by.refusal(format!(
-                    "{key} {baseline:?} cannot be read (git resolves no such ref), so the \
-                     immutability rules can neither fire nor be enforced; fetch it \
-                     (`fetch-depth: 0` in CI), or correct its name"
+                    "{key} {baseline:?} cannot be read, so the immutability rules can neither \
+                     fire nor be enforced: {}",
+                    crate::git::unresolvable(&baseline)
                 )));
             }
             RefState::WithoutProject(commit) => (commit, false),

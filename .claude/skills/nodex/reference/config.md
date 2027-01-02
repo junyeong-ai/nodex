@@ -97,9 +97,12 @@ None of these is reported as a lock violation:
 |---|---|
 | `pull_request` (merge-ref checkout) | `HEAD^1` |
 | `merge_group` | `${{ github.event.merge_group.base_sha }}` |
-| `push` | `${{ github.event.before }}` |
+| `push` to the default branch | `${{ github.event.before }}` |
+| `push` to another branch | `$(git merge-base origin/${{ github.event.repository.default_branch }} HEAD)` |
 
-A push that creates a branch has `before` all zeros: omit `--baseline`. Fetch a force push's `before` by id first.
+- A long-lived branch beside the default one, such as `develop`, takes `before` too, and a branch cut from it names `origin/develop`. Measured from the default branch, it answers for everything `develop` gained.
+- `before` is all zeros on the first push of a branch: use the last row there.
+- After a force push, `git fetch origin <before>` first.
 
 ## Status flow
 

@@ -3032,6 +3032,28 @@ fn an_invocation_baseline_judges_a_merge_group_by_its_commits_alone() {
 }
 
 #[test]
+fn the_null_id_of_a_push_that_creates_a_branch_is_answered_with_where_it_forked() {
+    let tmp = scratch();
+    let root = tmp.path();
+    snapshot_lock_project(root, "ref");
+    for flag in ["--baseline", "--since"] {
+        for null_id in ["0".repeat(40), "0".repeat(64)] {
+            let output = nodex(root)
+                .args(["check", flag, &null_id])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(2), "{flag}");
+            let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let message = envelope["error"]["message"].as_str().unwrap();
+            assert!(
+                message.contains("git merge-base") && !message.contains("fetch"),
+                "{flag}: no fetch brings a commit that never was: {message}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_invocation_baseline_git_cannot_resolve_is_refused_as_the_invocation() {
     // The remedy is the flag's, not `nodex.toml`'s, so the code is too —
     // on the read plane, the pre-write gate and the write alike.

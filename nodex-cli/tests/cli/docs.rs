@@ -1,7 +1,9 @@
 //! Documented examples behave as documented: the READMEs, configuration
 //! examples and the init template.
 
-use crate::support::{git_runner, nodex, run_envelope, run_json, scratch, write_doc};
+use crate::support::{
+    adr, flow_project, git_runner, judged, nodex, run_envelope, run_json, scratch, write_doc,
+};
 use serde_json::Value;
 use std::fs;
 
@@ -113,6 +115,122 @@ fn every_question_a_readme_opens_with_is_answered() {
             asked += 1;
         }
         assert!(asked >= 6, "{readme} opens with its questions");
+    }
+}
+
+/// The commit the skill has CI name for each event refuses a commit that edits
+/// a locked body or makes a move the flow does not declare, and accuses a
+/// branch of nothing `main` did meanwhile. The rows are read from the table, so
+/// one added there fails until the event it names is staged here.
+#[test]
+fn the_baseline_named_for_each_ci_event_refuses_what_the_event_brings_in() {
+    let config_page = repository_text(".claude/skills/nodex/reference/config.md");
+    let rows: Vec<(&str, &str)> = config_page
+        .split_once("### Naming the baseline for one run\n")
+        .expect("the section the skill and the READMEs link to")
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(|row| {
+            let mut cells = row.trim_matches('|').split(" | ");
+            let event = cells.next().unwrap().trim();
+            let base = cells.next().and_then(|cell| cell.split('`').nth(1));
+            (event, base.expect("a base in the second column"))
+        })
+        .collect();
+    assert!(rows.len() >= 4, "{rows:?}");
+
+    let tmp = scratch();
+    let root = tmp.path();
+    flow_project(
+        root,
+        "[rules]\nimmutable_baseline = \"HEAD\"\n\
+         [[rules.body_immutable]]\nname = \"body\"\nmode = \"frozen\"\n\
+         trigger = \"status\"\nstatuses = [\"active\", \"superseded\"]\n",
+    );
+    let git = git_runner(root);
+    let commit = |message: &str| {
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", message]);
+        let head = git(&["rev-parse", "HEAD"]).stdout;
+        String::from_utf8(head).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    adr(root, "locked", "active", "as decided");
+    adr(root, "draft", "proposed", "as drafted");
+    adr(root, "accepted-later", "proposed", "as drafted");
+    commit("where the branch leaves main");
+    git(&["switch", "-qc", "topic"]);
+    adr(root, "added", "proposed", "new");
+    let before = commit("an earlier push");
+    adr(root, "added", "proposed", "new and longer");
+    let innocent = commit("nothing a rule refuses");
+    adr(root, "locked", "active", "as rewritten");
+    adr(root, "draft", "superseded", "as drafted");
+    let tampered = commit("a locked body, and a move the flow does not declare");
+    git(&["switch", "-q", "main"]);
+    adr(root, "accepted-later", "active", "as decided");
+    let main = commit("main locks a body the branch holds the draft of");
+    git(&["update-ref", "refs/remotes/origin/main", &main]);
+
+    for (event, base) in rows {
+        let named = base
+            .replace("${{ github.event.merge_group.base_sha }}", &main)
+            .replace("${{ github.event.before }}", &before)
+            .replace("${{ github.event.repository.default_branch }}", "main");
+        for (pushed, standing, in_range) in [
+            (&innocent, "", ""),
+            (
+                &tampered,
+                "body_immutable/body locked",
+                "body_immutable/body locked, status_transition draft",
+            ),
+        ] {
+            match event.split('(').next().unwrap().trim() {
+                "`pull_request`" | "`merge_group`" => {
+                    git(&["switch", "-q", "--detach", "main"]);
+                    git(&["merge", "-q", "--no-edit", pushed]);
+                }
+                "`push` to the default branch" | "`push` to another branch" => {
+                    git(&["switch", "-q", "--detach", pushed]);
+                }
+                unknown => panic!("stage the event {unknown} here"),
+            }
+            let named = match named.strip_prefix("$(git ") {
+                Some(rest) => {
+                    let args: Vec<&str> = rest.trim_end_matches(')').split(' ').collect();
+                    String::from_utf8(git(&args).stdout)
+                        .unwrap()
+                        .trim()
+                        .to_string()
+                }
+                None => named.clone(),
+            };
+            let refused = |args: &[&str]| {
+                let report = judged(nodex(root).arg("check").args(args));
+                let errors = report["violations"].as_array().unwrap().iter();
+                let mut errors: Vec<String> = errors
+                    .filter(|v| v["severity"] == "error")
+                    .map(|v| format!("{} {}", v["rule_id"], v["node_id"]).replace('"', ""))
+                    .collect();
+                errors.sort();
+                errors.dedup();
+                errors.join(", ")
+            };
+            assert_eq!(
+                refused(&["--baseline", &named]),
+                standing,
+                "{event}: {named}"
+            );
+            assert_eq!(
+                refused(&["--baseline", &named, "--since", &named]),
+                in_range,
+                "{event}: {named}"
+            );
+        }
     }
 }
 
