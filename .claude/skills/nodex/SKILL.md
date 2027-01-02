@@ -9,7 +9,7 @@ description: >-
   document frontmatter validation, ADR supersession or broken document links.
 allowed-tools: Bash(nodex *)
 metadata:
-  version: 0.79.0
+  version: 0.79.1
 ---
 
 # nodex
