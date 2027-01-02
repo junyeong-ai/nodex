@@ -21,7 +21,7 @@ use crate::config::{
 use crate::rules::Severity;
 
 /// JSON Schema (draft 2020-12) for the project's frontmatter, composed
-/// as a `oneOf` of per-kind branches (global `[schema]` merged with each
+/// as an `anyOf` of per-kind branches (global `[schema]` merged with each
 /// `[[schema.overrides]]`).
 ///
 /// The schema describes *authorable* frontmatter — the shape a user
@@ -63,7 +63,7 @@ pub struct SchemaManifest {
     /// What `nodex check` judges that this schema does not.
     #[serde(rename = "$comment")]
     pub comment: &'static str,
-    /// The composed schema — `oneOf` per-kind branches when overrides
+    /// The composed schema — `anyOf` per-kind branches when overrides
     /// exist, otherwise a flat object.
     #[serde(flatten)]
     pub body: Value,
@@ -73,9 +73,9 @@ const JSON_SCHEMA_DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
 pub fn export_schema(config: &Config) -> SchemaManifest {
     // Collect every kind covered by an override. The global branch
-    // must exclude these or oneOf disambiguation breaks — an instance
-    // whose `kind` is in an override would otherwise match both
-    // branches and violate "exactly one of".
+    // must exclude these: an instance whose `kind` is in an override would
+    // otherwise pass by it without what the override asks. One that writes no
+    // `kind` is any of them, and passes where it is a document of one.
     let override_kinds: BTreeSet<&str> = config
         .schema
         .overrides
@@ -101,7 +101,7 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
         // Only emit the global branch when residual kinds exist; an
         // empty `enum: []` would match nothing yet still inflate the
         // schema. When residual is empty *and* there is exactly one
-        // override, flatten further to avoid a one-element oneOf.
+        // override, flatten further to avoid a one-element anyOf.
         if !global_residual_kinds.is_empty() {
             branches.push(render_branch(config, &global_residual_kinds, None));
         }
@@ -110,7 +110,7 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
         } else {
             json!({
                 "type": "object",
-                "oneOf": branches,
+                "anyOf": branches,
             })
         }
     };
@@ -118,7 +118,9 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
     SchemaManifest {
         draft: JSON_SCHEMA_DRAFT,
         title: "nodex frontmatter",
-        comment: "`nodex check` decides where the two differ. It also judges the `cross_field` \
+        comment: "`nodex check` decides where the two differ. It reads the kind of a document \
+                  that writes no `kind` from its path, where this takes it as any kind it fits. \
+                  It also judges the `cross_field` \
                   rules `nodex export rules` lists; it takes a field left empty (`owner:`) as \
                   left out unless `[schema] types` declares it, and an unquoted `1` as the \
                   string a list of values names; and it refuses `3.0` for an integer, and a \
@@ -127,7 +129,7 @@ pub fn export_schema(config: &Config) -> SchemaManifest {
     }
 }
 
-/// Render one `oneOf` branch for `branch_kinds`, titled where an override
+/// Render one `anyOf` branch for `branch_kinds`, titled where an override
 /// declares them. Everything the branch
 /// asserts — `required`, `types`, `enums` — is derived from the merged
 /// per-kind views (`required_for` / `types_for` / `enums_for`) via a
@@ -157,7 +159,7 @@ fn render_branch(config: &Config, branch_kinds: &[String], title: Option<String>
     }
 
     // `kind` enum is the *branch's* kind list — never the global
-    // `kinds.allowed` — so oneOf branches are mutually exclusive on
+    // `kinds.allowed` — so the branches are mutually exclusive on
     // the kind discriminator.
     let kind_values: Vec<Value> = branch_kinds
         .iter()
@@ -1711,7 +1713,7 @@ mod tests {
         let m = export_schema(&cfg());
         let v = serde_json::to_value(&m).unwrap();
         assert_eq!(v["$schema"].as_str(), Some(JSON_SCHEMA_DRAFT));
-        assert!(v["oneOf"].as_array().is_some(), "overrides → oneOf");
+        assert!(v["anyOf"].as_array().is_some(), "overrides → anyOf");
     }
 
     #[test]
@@ -1796,7 +1798,7 @@ mod tests {
         c.schema.required = vec!["owner".into()];
         c.schema.overrides[0].required = vec!["decision_date".into()];
         let v = serde_json::to_value(export_schema(&c)).unwrap();
-        let branches = v["oneOf"].as_array().expect("oneOf");
+        let branches = v["anyOf"].as_array().expect("anyOf");
         let adr = branches
             .iter()
             .find(|b| b["properties"]["kind"]["enum"][0] == "adr")
@@ -1813,6 +1815,15 @@ mod tests {
             vec!["decision_date", "owner"],
             "union of the global and override required sets"
         );
+
+        // A document that writes no `kind` is of the one its path gives, which
+        // the schema cannot read: it refuses none that some kind would take.
+        let validator = jsonschema::draft202012::new(&v).unwrap();
+        let both = json!({ "owner": "a", "decision_date": "2026-01-01" });
+        assert!(validator.is_valid(&both));
+        assert!(validator.is_valid(&json!({ "owner": "a" })));
+        assert!(!validator.is_valid(&json!({ "owner": "a", "kind": "adr" })));
+        assert!(!validator.is_valid(&json!({})));
     }
 
     #[test]
@@ -1825,7 +1836,7 @@ mod tests {
         let mut c = cfg();
         c.schema.require_explicit = vec!["status".into()];
         let v = serde_json::to_value(export_schema(&c)).unwrap();
-        let branch = &v["oneOf"][0];
+        let branch = &v["anyOf"][0];
         let required: Vec<&str> = branch["required"]
             .as_array()
             .unwrap()
@@ -1847,7 +1858,7 @@ mod tests {
         let mut c = cfg();
         c.schema.require_explicit = vec!["title".into()];
         let v = serde_json::to_value(export_schema(&c)).unwrap();
-        let branch = &v["oneOf"][0];
+        let branch = &v["anyOf"][0];
         assert_eq!(
             branch["properties"]["title"]["minLength"].as_u64(),
             Some(1),
@@ -1860,7 +1871,7 @@ mod tests {
         let mut c = cfg();
         c.schema.mode = SchemaMode::Strict;
         let v = serde_json::to_value(export_schema(&c)).unwrap();
-        let branch = &v["oneOf"][0];
+        let branch = &v["anyOf"][0];
         assert_eq!(branch["additionalProperties"].as_bool(), Some(false));
     }
 

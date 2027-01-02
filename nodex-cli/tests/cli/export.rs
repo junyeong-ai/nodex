@@ -43,7 +43,7 @@ fn export_schema_constrains_require_explicit_fields_non_empty() {
     .unwrap();
     let schema = run_json(nodex(tmp.path()).args(["export", "schema"]));
     // Find the `title` property's minLength wherever the branch sits
-    // (single-object schema, or a `oneOf` branch).
+    // (single-object schema, or an `anyOf` branch).
     fn title_min_length(v: &Value) -> Option<u64> {
         if let Some(props) = v.get("properties").and_then(Value::as_object)
             && let Some(min) = props
