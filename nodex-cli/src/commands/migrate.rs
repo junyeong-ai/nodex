@@ -182,6 +182,11 @@ pub fn run(
             if let Ok(raw) = std::fs::read_to_string(&abs_path) {
                 let content = frontmatter::canonicalize(&raw);
                 match frontmatter::split_frontmatter(&content) {
+                    // A document at the other end of the link is migrated there.
+                    Ok((None, _))
+                        if !named.contains(rel_path)
+                            && nodex_core::builder::scanner::file_of_link(root, rel_path)
+                                .is_some_and(|file| paths.contains(&file)) => {}
                     Ok((None, _)) => skip(symlink_skip_note(rel_path)),
                     Ok((Some(_), _)) if named.contains(rel_path) => {
                         skip(not_migrated_note(rel_path, &HAS_FRONTMATTER));
@@ -290,12 +295,7 @@ pub fn run(
     }
     for (id, paths) in &by_id {
         if paths.len() > 1 {
-            return Err(CoreError::DuplicateId {
-                id: (*id).to_string(),
-                first: paths[0].to_path_buf(),
-                second: paths[1].to_path_buf(),
-            }
-            .into());
+            return Err(nodex_core::builder::duplicate_id(root, id, paths[0], paths[1]).into());
         }
     }
 
@@ -305,12 +305,9 @@ pub fn run(
         .collect();
     for p in &planned {
         if let Some(existing_path) = existing_by_id.get(p.id.as_str()) {
-            return Err(CoreError::DuplicateId {
-                id: p.id.clone(),
-                first: existing_path.to_path_buf(),
-                second: p.rel_path.clone(),
-            }
-            .into());
+            let duplicate =
+                nodex_core::builder::duplicate_id(root, &p.id, existing_path, &p.rel_path);
+            return Err(duplicate.into());
         }
     }
 

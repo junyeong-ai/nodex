@@ -72,7 +72,7 @@ pub fn classify(
     let items = paths
         .into_iter()
         .map(|path| {
-            let in_scope = scan.admits(Path::new(&path))?;
+            let in_scope = scan.takes(root, Path::new(&path))?;
             let inferred = in_scope
                 .then(|| inferred_fields(Path::new(&path), &parse_config))
                 .transpose()?;

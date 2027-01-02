@@ -763,11 +763,16 @@ impl BaselineProbe {
             // violation elsewhere is one the project already carried and this
             // write neither causes nor compounds; `check` reports it, which is
             // where it belongs.
+            // A document that is a link is written with the file it leads to.
             let Some(rel_path) = violation.path.as_deref().and_then(|p| {
+                let file = crate::builder::scanner::file_of_link(root, Path::new(p));
                 proposal
                     .iter()
                     .map(|(rel_path, _)| rel_path)
-                    .find(|rel_path| crate::path_guard::forward_string(rel_path) == p)
+                    .find(|rel_path| {
+                        crate::path_guard::forward_string(rel_path) == p
+                            || Some(*rel_path) == file.as_ref()
+                    })
             }) else {
                 continue;
             };

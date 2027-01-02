@@ -256,10 +256,12 @@ impl<'a> ProjectFiles<'a> {
             {
                 true
             }
-            None => self.probe.map_or_else(
-                || super::file_probe::FileProbe::default().holds(self.root, rel, admit_dirs),
-                |probe| probe.holds(self.root, rel, admit_dirs),
-            ),
+            None => {
+                self.probe.map_or_else(
+                    || super::file_probe::FileProbe::default().holds(self.root, rel, admit_dirs),
+                    |probe| probe.holds(self.root, rel, admit_dirs),
+                ) && !strands(self.root, self.overlay, rel)
+            }
         }
     }
 }
@@ -299,9 +301,10 @@ pub struct ScopeScan {
     /// on the build result.
     pub unfollowed_in_scope: Vec<PathBuf>,
     /// Names the scan holds a document under but does not use, each paired
-    /// with the one it does, as `(not used, in use)`. Only a followed link
-    /// produces these. Nothing is lost — the document is graphed under the
-    /// name in use — so this is not a decline; it is reported because a path
+    /// with the one it does, as `(not used, in use)`. A directory reached by
+    /// more than one path produces these, and a link to a document that gives
+    /// it the same id and kind. Nothing is lost — the document is graphed under
+    /// the name in use — so this is not a decline; it is reported because a path
     /// the operator can read that the graph does not carry needs an
     /// explanation, and because a write seam naming an unused one has to say
     /// which name to use instead.
@@ -338,6 +341,17 @@ impl ScopeScan {
             )));
         }
         Ok(self.paths.iter().any(|admitted| admitted == path))
+    }
+
+    /// Whether the entry at `path` is one the scope takes: [`Self::admits`],
+    /// and a link to a document besides. It is a file of its own, which a
+    /// removal takes away and git lists, whatever name the graph carries.
+    pub fn takes(&self, root: &Path, path: &Path) -> Result<bool> {
+        let names_a_document = self.aliases.iter().any(|(unused, _)| unused == path);
+        if names_a_document && crate::path_guard::is_symlink(&root.join(path)) {
+            return Ok(true);
+        }
+        self.admits(path)
     }
 }
 
@@ -571,6 +585,8 @@ struct Scanned {
     /// Whether a followed link put a directory under a second name, which
     /// leaves a file below it under each.
     aliased: bool,
+    /// The documents found that are links to a file.
+    linked: Vec<PathBuf>,
     unreadable: Vec<(PathBuf, std::io::Error)>,
 }
 
@@ -583,6 +599,7 @@ fn scan_documents(
     let Scanned {
         mut scan,
         aliased,
+        mut linked,
         unreadable,
     } = scan(
         ProjectFiles::proposed(root, overlay),
@@ -602,8 +619,37 @@ fn scan_documents(
     if aliased {
         scan.paths = documents_by_file(root, scan.paths, &mut scan.aliases);
         scan.paths.sort();
-        scan.aliases.sort();
     }
+    // By name, which is the same everywhere `read_dir` is not.
+    linked.sort();
+    let mut links = Vec::new();
+    for link in linked {
+        // What a proposal writes at a link stands there as a file.
+        if !scan.paths.contains(&link) || overlay.iter().any(|(path, _)| *path == link) {
+            continue;
+        }
+        if strands(root, overlay, &link) {
+            scan.dangling.push(link.clone());
+            scan.dangling_in_scope.push(link.clone());
+        } else if let Some(file) = Linked::of(root, &link) {
+            let Some(document) = file.document(root, config, overlay, &scan.paths, &links) else {
+                links.push(file);
+                continue;
+            };
+            for (_, named) in &mut scan.aliases {
+                if *named == link {
+                    named.clone_from(&document);
+                }
+            }
+            scan.aliases.push((link.clone(), document));
+        } else {
+            continue;
+        }
+        scan.paths.retain(|path| *path != link);
+    }
+    scan.aliases.sort();
+    scan.dangling.sort();
+    scan.dangling_in_scope.sort();
     Ok(scan)
 }
 
@@ -638,6 +684,7 @@ fn scan(
     found.keep_links_hiding_documents(root, &policy, ignored);
     let WalkFindings {
         mut paths,
+        linked,
         mut dangling,
         mut dangling_in_scope,
         mut unfollowed,
@@ -710,6 +757,7 @@ fn scan(
     Scanned {
         scan,
         aliased,
+        linked,
         unreadable,
     }
 }
@@ -905,6 +953,8 @@ impl Judged {
 #[derive(Default)]
 struct WalkFindings {
     paths: Vec<PathBuf>,
+    /// Those of `paths` that are links to a file.
+    linked: Vec<PathBuf>,
     dangling: Vec<PathBuf>,
     /// [`ScopeScan::dangling_in_scope`].
     dangling_in_scope: Vec<PathBuf>,
@@ -1026,18 +1076,28 @@ pub(crate) fn overlay_by_entry<'a>(
 /// of its names the proposal used — the one way an overlay is read, so the
 /// scope pass and the parse pass of a single build cannot resolve the same
 /// proposal differently. See [`overlay_by_entry`] for why the question is
-/// asked of the document rather than of the spelling.
+/// asked of the document rather than of the spelling. A document that is a link
+/// holds what a proposal puts in the file it leads to.
 pub(crate) fn proposed_document_content<'a>(
     root: &Path,
     overlay: &'a [(PathBuf, Proposed)],
     by_entry: Option<&BTreeMap<PathBuf, &'a Proposed>>,
     rel_path: &Path,
 ) -> Option<&'a str> {
-    let proposed = match by_entry {
-        Some(by_entry) => by_entry.get(&entry_of(root, rel_path)).copied()?,
-        None => proposed_for(overlay, rel_path)?,
+    let named = match by_entry {
+        Some(by_entry) => by_entry.get(&entry_of(root, rel_path)).copied(),
+        None => proposed_for(overlay, rel_path),
     };
-    match proposed {
+    let linked = || {
+        if overlay.is_empty() || !crate::path_guard::is_symlink(&root.join(rel_path)) {
+            return None;
+        }
+        let file = file_linked(root, rel_path)?;
+        (overlay.iter())
+            .find(|(path, _)| entry_of(root, path) == file)
+            .map(|(_, proposed)| proposed)
+    };
+    match named.or_else(linked)? {
         Proposed::Content(content) => Some(content.as_str()),
         Proposed::Opaque | Proposed::Absent => None,
     }
@@ -1390,6 +1450,9 @@ fn walk_dir(
                         found.escaping.push(rel.to_path_buf());
                     } else {
                         found.paths.push(rel.to_path_buf());
+                        if linked {
+                            found.linked.push(rel.to_path_buf());
+                        }
                     }
                 } else {
                     found.excluded.extend(judged.excluding);
@@ -1455,16 +1518,16 @@ fn beneath(undescended: &[PathBuf], rel: &Path) -> bool {
 /// The surviving name is the document's, and an `identity.id_rules` template
 /// reading the path (`{parent}`) infers the id from it — so under an aliased
 /// directory the ids the other spellings would have produced are ids the
-/// project does not have. A reference written to one of them does not resolve,
-/// and says so as an unresolved edge. Each name it drops is returned in
+/// project does not have. A reference written to one of those does not resolve,
+/// and says so as an unresolved edge; one written to a path does, by whichever
+/// name. Each name it drops is returned in
 /// `discarded`, paired with the one kept: a path the operator can read that
 /// the graph does not carry is the one decline that would otherwise have no
 /// record, and a write seam naming a dropped one has to say which to use.
 ///
 /// Keyed on the entry, which is the canonical directory holding it plus the
-/// name it is filed under. Deliberately not on what the entry resolves to: a
-/// document that is a symlink to another is a second entry, not a second
-/// spelling of the first, and both are documents with ids of their own.
+/// name it is filed under. A document that is a link to another is a second
+/// entry, and [`Linked::document`] says whether it is a name of the first.
 fn documents_by_file(
     base: &Path,
     admitted: Vec<PathBuf>,
@@ -1483,6 +1546,102 @@ fn documents_by_file(
             kept
         })
         .collect()
+}
+
+/// Whether `overlay` takes away the file the link at `rel` leads to, which
+/// leaves it leading nowhere.
+fn strands(root: &Path, overlay: &[(PathBuf, Proposed)], rel: &Path) -> bool {
+    let leaving = || {
+        (overlay.iter())
+            .filter(|(_, proposed)| matches!(proposed, Proposed::Absent))
+            .map(|(path, _)| path)
+    };
+    // Asked of every file a document names: what is no link leads to itself.
+    if leaving().next().is_none()
+        || !(crate::path_guard::is_symlink(&root.join(rel))
+            || leaving().any(|path| path.file_name() == rel.file_name()))
+    {
+        return false;
+    }
+    file_linked(root, rel).is_some_and(|file| leaving().any(|path| entry_of(root, path) == file))
+}
+
+/// Where the file the link at `rel` leads to is, as [`entry_of`] spells an
+/// entry.
+fn file_linked(root: &Path, rel: &Path) -> Option<PathBuf> {
+    let file = std::fs::canonicalize(root.join(rel)).ok()?;
+    let (directory, name) = (file.parent()?, file.file_name()?);
+    Some(directory.join(crate::path_guard::entry_name(directory, name.to_owned())))
+}
+
+/// The project path of the file the link at `rel` leads to. `None` where
+/// `rel` is no link, or leads out of the project.
+pub fn file_of_link(root: &Path, rel: &Path) -> Option<PathBuf> {
+    if !crate::path_guard::is_symlink(&root.join(rel)) {
+        return None;
+    }
+    let file = file_linked(root, rel)?;
+    let inside = file.strip_prefix(std::fs::canonicalize(root).ok()?).ok()?;
+    Some(inside.to_path_buf())
+}
+
+/// Whether what a write changes in the file the link at `rel` leads to is all
+/// there is to change for the link: the file is a document the write reads for
+/// itself, and from the directory both are in, their links read alike.
+pub fn is_written_with_its_file(
+    root: &Path,
+    rel: &Path,
+    is_document: impl Fn(&Path) -> bool,
+) -> bool {
+    file_of_link(root, rel).is_some_and(|file| file.parent() == rel.parent() && is_document(&file))
+}
+
+/// A document that is a link to a file.
+struct Linked {
+    link: PathBuf,
+    /// Where the file really is.
+    file: PathBuf,
+}
+
+impl Linked {
+    fn of(root: &Path, link: &Path) -> Option<Self> {
+        Some(Self {
+            link: link.to_path_buf(),
+            file: file_linked(root, link)?,
+        })
+    }
+
+    /// The document this one is another name of: the file's own among `paths`,
+    /// `AGENTS.md` for the `CLAUDE.md` linked to it, or one of the `links` read
+    /// before it where the scope leaves the file out.
+    ///
+    /// Only where both paths give the text one id and one kind. As two documents
+    /// they would claim that id twice, and no edit of the file could part them. A
+    /// link whose path says something else, a record collected into the directory
+    /// its kind is locked in, is a document of its own.
+    fn document(
+        &self,
+        root: &Path,
+        config: &Config,
+        overlay: &[(PathBuf, Proposed)],
+        paths: &[PathBuf],
+        links: &[Linked],
+    ) -> Option<PathBuf> {
+        let named = |path: &&PathBuf| {
+            path.file_name() == self.file.file_name() && entry_of(root, path) == self.file
+        };
+        let same_file = links.iter().filter(|other| other.file == self.file);
+        let document = (paths.iter().find(named)).or(same_file.map(|other| &other.link).next())?;
+        let by_entry = overlay_by_entry(root, overlay, config.scope.follow_symlinks);
+        let text = match proposed_document_content(root, overlay, by_entry.as_ref(), document) {
+            Some(proposed) => proposed.to_string(),
+            None => std::fs::read_to_string(&self.file).ok()?,
+        };
+        let (authored, _) = crate::parser::frontmatter::parse_frontmatter(document, &text).ok()?;
+        let completion = crate::parser::Completion::new(config);
+        let identity = |path: &Path| completion.identity_at(&authored, path);
+        (identity(&self.link) == identity(document)).then(|| document.clone())
+    }
 }
 
 /// The directory entry `rel` names: the canonical directory holding it plus the
@@ -2136,25 +2295,63 @@ mod tests {
         assert!(followed.unfollowed.is_empty());
     }
 
-    /// A document that is a symlink to another is a second entry, not a second
-    /// spelling of the first: both are filed under names of their own, infer
-    /// ids of their own, and are two documents.
+    /// A document that is a link to another is one of its own by the id and the
+    /// kind its path gives it, and a name of the other where the paths give both
+    /// the same. Where a proposal takes the file away the link leads nowhere.
     #[test]
     #[cfg(unix)]
-    fn a_document_linking_to_another_is_not_the_same_entry() {
+    fn a_link_to_a_document_is_a_name_of_it_where_both_paths_say_the_same() {
         let dir = TempDir::new().unwrap();
         let root = dir.path();
-        fs::create_dir_all(root.join("a")).unwrap();
         fs::create_dir_all(root.join("z")).unwrap();
         fs::write(root.join("z/y.md"), "# Y").unwrap();
-        std::os::unix::fs::symlink("../z/y.md", root.join("a/x.md")).unwrap();
+        fs::write(root.join("note.txt"), "---\nid: note\n---\n").unwrap();
+        for (target, link) in [
+            ("z/y.md", "x.md"),
+            ("note.txt", "n1.md"),
+            ("note.txt", "n2.md"),
+        ] {
+            std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+        }
 
         let mut config = Config::default();
         config.scope.include = vec!["**/*.md".into()];
-        assert_eq!(
-            scan_scope(root, &config).unwrap().paths,
-            vec![PathBuf::from("a/x.md"), PathBuf::from("z/y.md")]
+        let found = |config: &Config, overlay: &[(PathBuf, Proposed)]| {
+            let scan = scan_scope_with_overlay(root, config, overlay).unwrap();
+            (scan.paths, scan.aliases, scan.dangling_in_scope)
+        };
+        let [link, file, note, other] = ["x.md", "z/y.md", "n1.md", "n2.md"].map(PathBuf::from);
+        let of_the_note = (other, note.clone());
+        let apart = (
+            vec![note.clone(), link.clone(), file.clone()],
+            vec![of_the_note.clone()],
+            vec![],
         );
+        assert_eq!(found(&config, &[]), apart, "ids come from the paths");
+        assert_eq!(
+            found(&config, &[(file.clone(), Proposed::Absent)]),
+            (
+                vec![note.clone()],
+                vec![of_the_note.clone()],
+                vec![link.clone()]
+            )
+        );
+
+        fs::write(root.join("z/y.md"), "---\nid: y\n---\n").unwrap();
+        assert_eq!(
+            found(&config, &[]),
+            (
+                vec![note, file.clone()],
+                vec![of_the_note, (link, file)],
+                vec![]
+            )
+        );
+        config.identity.kind_rules = vec![crate::config::KindRule {
+            glob: "z/**".into(),
+            kind: "other".into(),
+            may_be_empty: false,
+        }];
+        assert_eq!(found(&config, &[]), apart, "the paths give two kinds");
     }
 
     /// A directory that is its own ancestor is a cycle and is not descended.

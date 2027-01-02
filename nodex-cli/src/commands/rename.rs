@@ -302,11 +302,11 @@ pub fn run(
     }
 
     let id_change = moved.as_ref().and_then(RewrittenDocument::id_change);
-    let mut offered_before = nodex_core::builder::resolver::Bindings::of_graph(&before.graph);
+    let mut offered_before = nodex_core::builder::resolver::Bindings::of_build(&before);
     if let Some(change) = id_change {
         offered_before = offered_before.with_id_at(&old_forward, change.to);
     }
-    let offered_after = nodex_core::builder::resolver::Bindings::of_graph(&proposed.graph);
+    let offered_after = nodex_core::builder::resolver::Bindings::of_build(&proposed);
     // History is read only for a project that keeps some references as written.
     let mut policies = config.detection.unresolved_policy.iter();
     let history = policies
@@ -496,6 +496,16 @@ pub fn run(
         }
         !kept.contains_key(&citation.path)
     });
+    skipped.extend(
+        (post_move_scan.dangling_in_scope.iter())
+            .filter(|link| !pre_move_scan.dangling_in_scope.contains(link))
+            .map(|link| {
+                format!(
+                    "{} is a link to {old_path}, which the move takes away: link it to {new_path}",
+                    nodex_core::path_guard::forward_string(link)
+                )
+            }),
+    );
     let mut stability = moved.as_ref().map_or(IdStability::Unchanged, |document| {
         document.stability.clone()
     });
@@ -921,7 +931,14 @@ fn plan_all_references<'a>(
             )
         })? {
             nodex_core::PlanOutcome::Planned(plan) => plans.push((plan, PlanKind::Inbound)),
-            nodex_core::PlanOutcome::Skipped(warning) => skipped.push(warning),
+            nodex_core::PlanOutcome::Skipped(warning) => {
+                let scoped = |file: &Path| {
+                    post_move_scope.contains(&nodex_core::path_guard::forward_string(file))
+                };
+                if !nodex_core::builder::scanner::is_written_with_its_file(root, rel_path, scoped) {
+                    skipped.push(warning);
+                }
+            }
             nodex_core::PlanOutcome::Unchanged => {
                 if let Some(warning) = unread {
                     skipped.push(warning);

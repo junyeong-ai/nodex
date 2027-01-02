@@ -366,30 +366,29 @@ fn lock_population(
         return Default::default();
     };
     let added = diff.added_ids();
-    let removed: std::collections::BTreeMap<_, _> = diff
-        .removed_nodes
-        .iter()
-        .map(|node| (node.path.as_str(), node))
-        .collect();
+    let mut removed: std::collections::BTreeMap<&String, Vec<&crate::NodeRef>> =
+        std::collections::BTreeMap::new();
+    for prior in &diff.removed_nodes {
+        if let Some(node) = ctx.graph.document_named(Path::new(&prior.path)) {
+            removed.entry(&node.id).or_default().push(prior);
+        }
+    }
     let mut guarded = std::collections::BTreeSet::new();
     let mut unknown = std::collections::BTreeSet::new();
     for node in ctx.graph.nodes().values() {
-        let path = crate::path_guard::forward_string(&node.path);
-        let prior = removed.get(path.as_str());
-        let kind = prior.map_or_else(
-            || diff.before_kind(&node.id, node.kind.as_str()),
-            |before| before.kind.as_str(),
-        );
-        let status = prior.map_or_else(
-            || diff.before_status(&node.id, node.status.as_str()),
-            |before| before.status.as_str(),
-        );
-        if lock_holds(ctx.config, lock, kind, status) {
-            if added.contains(node.id.as_str()) && prior.is_none() {
-                unknown.insert(node.id.clone());
-            } else {
+        let holds = |kind: &str, status: &str| lock_holds(ctx.config, lock, kind, status);
+        if let Some(priors) = removed.get(&node.id) {
+            if priors.iter().any(|prior| holds(&prior.kind, &prior.status)) {
                 guarded.insert(node.id.clone());
             }
+        } else if holds(
+            diff.before_kind(&node.id, node.kind.as_str()),
+            diff.before_status(&node.id, node.status.as_str()),
+        ) {
+            match added.contains(node.id.as_str()) {
+                true => unknown.insert(node.id.clone()),
+                false => guarded.insert(node.id.clone()),
+            };
         }
     }
     (guarded, unknown)
@@ -406,7 +405,7 @@ fn identity_refusals(
     diff.removed_nodes
         .iter()
         .filter_map(|before| {
-            let after = ctx.graph.node_by_path(Path::new(&before.path))?;
+            let after = ctx.graph.document_named(Path::new(&before.path))?;
             if !lock_holds(ctx.config, lock, &before.kind, &before.status) {
                 return None;
             }
@@ -442,7 +441,7 @@ pub(crate) fn replaced_records(
     for before in step.parents.iter().flat_map(|parent| parent.documents()) {
         if step.child.document(&before.id).is_empty() {
             replaced
-                .entry(before.path.as_path())
+                .entry(step.child.path_in_use(&before.path))
                 .or_default()
                 .push(&before.id);
         }
@@ -476,7 +475,10 @@ pub(crate) fn lock_priors<'a>(
         for id in replaced.get(node.path.as_path()).into_iter().flatten() {
             let (held, answered) = step.document_priors(id, &equivalent);
             known &= answered;
-            priors.extend(held.into_iter().filter(|before| before.path == node.path));
+            priors.extend(
+                (held.into_iter())
+                    .filter(|before| step.child.path_in_use(&before.path) == node.path),
+            );
         }
     }
     (priors, known)
@@ -520,8 +522,44 @@ fn lock_steps(
                 }
                 continue;
             }
-            let mut findings = Vec::new();
             let mut permitted = false;
+            let broken_since = |before: &crate::model::Node| {
+                // By the name the child has for it, which a link can change.
+                let graph = |node: &crate::model::Node| {
+                    let mut node = node.clone();
+                    node.path = step.child.path_in_use(&node.path).to_path_buf();
+                    Graph::new(
+                        indexmap::IndexMap::from([(node.id.clone(), node)]),
+                        Vec::new(),
+                        Vec::new(),
+                        crate::model::GraphMeta::default(),
+                    )
+                };
+                let prior = graph(before);
+                let child = graph(node);
+                let delta = crate::diff::compute_diff(&prior, &child);
+                let reading = RuleContext {
+                    graph: &child,
+                    config: ctx.config,
+                    files: ctx.files,
+                    history: ctx.history,
+                    since: Some(&delta),
+                    steps: None,
+                    today: ctx.today,
+                    external: ctx.external,
+                    broken_citations: ctx.broken_citations,
+                };
+                let mut verdict = rule.evaluate(&reading).violations;
+                // Found at the path the record had: a link there leads elsewhere.
+                if step.child.path_in_use(&before.path) != before.path {
+                    for finding in &mut verdict {
+                        finding.path = Some(crate::path_guard::forward_string(&before.path));
+                    }
+                }
+                verdict
+            };
+            let mut findings = Vec::new();
+            let has_a_past = priors.iter().any(|before| before.id == node.id);
             if priors.iter().any(|before| armed(before)) {
                 priors.retain(|before| armed(before));
             }
@@ -547,46 +585,41 @@ fn lock_steps(
                     permitted = true;
                     continue;
                 }
-                let graph = |node: &crate::model::Node| {
-                    Graph::new(
-                        indexmap::IndexMap::from([(node.id.clone(), node.clone())]),
-                        Vec::new(),
-                        Vec::new(),
-                        crate::model::GraphMeta::default(),
-                    )
-                };
-                let prior = graph(before);
-                let child = graph(node);
-                let delta = crate::diff::compute_diff(&prior, &child);
-                let reading = RuleContext {
-                    graph: &child,
-                    config: ctx.config,
-                    files: ctx.files,
-                    history: ctx.history,
-                    since: Some(&delta),
-                    steps: None,
-                    today: ctx.today,
-                    external: ctx.external,
-                    broken_citations: ctx.broken_citations,
-                };
-                let verdict = rule.evaluate(&reading).violations;
+                let verdict = broken_since(before);
                 permitted |= verdict.is_empty();
                 findings.extend(verdict);
             }
-            if !permitted
-                || matches!(merge, LockMerge::PreserveEveryRevision) && !findings.is_empty()
-            {
-                for mut finding in findings {
-                    if step.commit.is_some() {
-                        let identity = finding_identity(&finding);
-                        run.violations
-                            .retain(|standing| finding_identity(standing) != identity);
-                        finding.details.set_lock_commit(step.commit.clone());
-                        finding.message = finding.details.render_message();
+            if permitted && !matches!(merge, LockMerge::PreserveEveryRevision) {
+                findings.clear();
+            }
+            // A record whose path became a link to this document went in its
+            // place, whatever this document was before. Where a side of a merge
+            // has the link already, that side's own step answers for it.
+            let linked_before = |path: &Path| {
+                (step.parents.iter()).any(|parent| parent.path_in_use(path) == node.path)
+            };
+            if has_a_past {
+                let ids: std::collections::BTreeSet<_> =
+                    (replaced.get(node.path.as_path()).into_iter().flatten()).collect();
+                for before in (ids.into_iter())
+                    .flat_map(|id| step.parents.iter().flat_map(move |p| p.document(id)))
+                {
+                    if before.path != node.path && !linked_before(&before.path) && armed(before) {
+                        guarded.insert(node.id.clone());
+                        findings.extend(broken_since(before));
                     }
-                    if !run.violations.contains(&finding) {
-                        run.violations.push(finding);
-                    }
+                }
+            }
+            for mut finding in findings {
+                if step.commit.is_some() {
+                    let identity = finding_identity(&finding);
+                    run.violations
+                        .retain(|standing| finding_identity(standing) != identity);
+                    finding.details.set_lock_commit(step.commit.clone());
+                    finding.message = finding.details.render_message();
+                }
+                if !run.violations.contains(&finding) {
+                    run.violations.push(finding);
                 }
             }
         }

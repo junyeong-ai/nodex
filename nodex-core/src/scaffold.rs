@@ -709,6 +709,7 @@ fn detect_id_collision(id: &str, rel_path: &Path, graph: &Graph) -> Result<()> {
                 id: id.to_string(),
                 first: existing.path.clone(),
                 second: rel_path.to_path_buf(),
+                one_file: false,
             });
         }
     }

@@ -211,7 +211,7 @@ exit: 0
         "description": "`build [--full]` envelope. Full superset of\n[`crate::builder::BuildStats`] plus the CLI-measured `duration_ms`\n— the typed struct the envelope-schema entry for `build` derives\nfrom, so the schema can't drift from what the command emits.",
         "properties": {
           "aliased_paths": {
-            "description": "Names the scan holds a document under but does not use, each paired\nwith the one it does. Only `scope.follow_symlinks` produces these.\nNothing is lost — the document is graphed under the name in use — so\nthis is not a decline; it is reported because a path the operator can\nread that the graph does not carry needs an explanation.",
+            "description": "Names the scan holds a document under but does not use, each paired\nwith the one it does: a directory followed under several, or a link to\nthe document that gives it the same `id` and `kind`.\nNothing is lost — the document is graphed under the name in use — so\nthis is not a decline; it is reported because a path the operator can\nread that the graph does not carry needs an explanation.",
             "items": {
               "$ref": "#/$defs/AliasedPath"
             },

@@ -107,6 +107,10 @@ pub fn run(
     // must exist: repointing to or from an unknown id is a typo, not an
     // operation.
     let outcome = nodex_core::builder::build(root, &config, true).context("build failed")?;
+    // What the references are read against, so reference retargeting honours
+    // the resolver's path-first precedence out of the resolver itself: a
+    // `[[old]]` that binds a different document by path is left alone.
+    let bound = nodex_core::builder::resolver::Bindings::of_build(&outcome);
     let graph = outcome.graph;
     graph.require_node(&args.old_id)?;
     graph.require_node(&args.new_id)?;
@@ -160,10 +164,6 @@ pub fn run(
     // attempted and something stood in the way, the other that no write was
     // ever going to happen there.
     let mut kept: Vec<String> = Vec::new();
-    // What the references are read against, so reference retargeting honours
-    // the resolver's path-first precedence out of the resolver itself: a
-    // `[[old]]` that binds a different document by path is left alone.
-    let bound = nodex_core::builder::resolver::Bindings::of_graph(&graph);
     for node in graph.nodes().values() {
         if succession
             .as_ref()
@@ -206,7 +206,14 @@ pub fn run(
             )
         })? {
             nodex_core::mutate::PlanOutcome::Planned(plan) => plans.push(plan),
-            nodex_core::mutate::PlanOutcome::Skipped(warning) => skipped.push(warning),
+            nodex_core::mutate::PlanOutcome::Skipped(warning) => {
+                let graphed = |file: &Path| graph.node_by_path(file).is_some();
+                if !nodex_core::builder::scanner::is_written_with_its_file(
+                    root, &node.path, graphed,
+                ) {
+                    skipped.push(warning);
+                }
+            }
             nodex_core::mutate::PlanOutcome::Unchanged => {}
         }
         kept.extend(

@@ -210,7 +210,8 @@ pub struct BuildResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unfollowed_paths: Vec<String>,
     /// Names the scan holds a document under but does not use, each paired
-    /// with the one it does. Only `scope.follow_symlinks` produces these.
+    /// with the one it does: a directory followed under several, or a link to
+    /// the document that gives it the same `id` and `kind`.
     /// Nothing is lost — the document is graphed under the name in use — so
     /// this is not a decline; it is reported because a path the operator can
     /// read that the graph does not carry needs an explanation.

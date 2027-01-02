@@ -97,12 +97,15 @@ pub fn run(root: &Path, args: CheckArgs, pretty: bool, today: Date) -> Result<()
             .filter(|rule| rule.is_lock())
             .map(|rule| rule.id().to_string())
             .collect();
+        // A document that is a link changes with the file it leads to.
+        let proposed = |path: &String| {
+            let file = nodex_core::builder::scanner::file_of_link(&target.files, Path::new(path));
+            let file = file.map(|file| nodex_core::path_guard::forward_string(&file));
+            (proposals.iter())
+                .any(|(proposed, ..)| proposed == path || Some(proposed) == file.as_ref())
+        };
         check_report.violations.retain(|violation| {
-            !locks.contains(&violation.rule_id)
-                || violation
-                    .path
-                    .as_ref()
-                    .is_some_and(|path| proposals.iter().any(|(proposed, ..)| proposed == path))
+            !locks.contains(&violation.rule_id) || violation.path.as_ref().is_some_and(proposed)
         });
     }
     // Released before a verdict can end the process, which runs no destructor.
@@ -511,11 +514,13 @@ fn resolve_content_target(
         if matches!(proposed, nodex_core::builder::scanner::Proposed::Absent) {
             proposals.push((
                 fwd,
-                standing.admits(path)?,
+                standing.takes(root, path)?,
                 nodex_core::ProposalChange::Removal,
             ));
             continue;
         }
+        // A draft for a link to a document is that document's.
+        standing.admits(path)?;
         let admitted = scan.admits(path)?;
         if !admitted {
             out_of_scope.push(path);
@@ -559,6 +564,13 @@ fn resolve_content_target(
         true => "no rule judged the proposed content",
         false => "no rule judged the proposed content but for what [citations] finds in it",
     };
+    // A document in scope can be a link to it, which is judged as proposed.
+    out_of_scope.retain(|path| {
+        let leads = |link: &PathBuf| {
+            nodex_core::builder::scanner::file_of_link(root, link).as_ref() == Some(*path)
+        };
+        !scan.paths.iter().any(leads)
+    });
     warnings.extend(out_of_scope.into_iter().map(|path| {
         nodex_core::Warning::new(
             nodex_core::WarningCode::ScopeCoverage,

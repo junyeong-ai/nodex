@@ -13,6 +13,9 @@ use crate::model::{Edge, RawEdge, ResolvedTarget, UnresolvedCause};
 #[derive(Debug, Default, Clone)]
 pub struct Bindings {
     path_index: BTreeMap<String, String>,
+    /// The other names a link gives a document, each with the path it stands
+    /// at. A reference may be spelled by one, and no document is written there.
+    aliases: BTreeMap<String, String>,
     id_set: BTreeMap<String, ()>,
     /// Paths the reading read and could not graph: its parse failures.
     unparsed: std::collections::BTreeSet<String>,
@@ -31,9 +34,18 @@ impl Bindings {
         }
         Self {
             path_index,
+            aliases: BTreeMap::new(),
             id_set,
             unparsed: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// These bindings, knowing the other names links give the documents.
+    pub(crate) fn with_aliases(mut self, aliases: &[super::AliasedPath]) -> Self {
+        self.aliases = (aliases.iter())
+            .map(|alias| (alias.path.clone(), alias.named.clone()))
+            .collect();
+        self
     }
 
     /// These bindings, knowing the documents the reading could not graph.
@@ -56,7 +68,18 @@ impl Bindings {
     }
 
     pub(crate) fn id_at(&self, path: &str) -> Option<&str> {
-        self.path_index.get(path).map(String::as_str)
+        self.document_at(path).map(|(_, id)| id)
+    }
+
+    /// The document `path` names, by where it stands and its id.
+    fn document_at(&self, path: &str) -> Option<(&str, &str)> {
+        let (stands_at, id) = self.path_index.get_key_value(self.stands_at(path))?;
+        Some((stands_at, id))
+    }
+
+    /// Where the document `path` names stands, by whichever name.
+    fn stands_at<'a>(&'a self, path: &'a str) -> &'a str {
+        self.aliases.get(path).map_or(path, String::as_str)
     }
 
     pub(crate) fn path_of_id(&self, id: &str) -> Option<&str> {
@@ -65,16 +88,18 @@ impl Bindings {
             .find_map(|(path, bound)| (bound == id).then_some(path.as_str()))
     }
 
-    /// The bindings a built graph carries.
+    /// The bindings a build resolved its references by.
     ///
     /// See [`Worlds`] for the pair a mutation reads against.
-    pub fn of_graph(graph: &crate::model::Graph) -> Self {
+    pub fn of_build(built: &super::BuildOutcome) -> Self {
+        let graph = &built.graph;
         Self::of(
             graph
                 .nodes()
                 .iter()
                 .map(|(id, node)| (node.path.as_path(), id.as_str())),
         )
+        .with_aliases(&built.aliased_paths)
         .with_unparsed(graph.parse_failures().iter().map(|f| f.path.as_str()))
     }
 }
@@ -118,7 +143,7 @@ pub fn resolve_edges(
                 )
                 .paths()
                 .iter()
-                .any(|path| bindings.unparsed.contains(path)) =>
+                .any(|path| bindings.unparsed.contains(bindings.stands_at(path))) =>
                 {
                     ResolvedTarget::unresolved(&unbound, UnresolvedCause::TargetUnparsed)
                 }
@@ -218,8 +243,8 @@ pub(crate) fn path_binding(
         if let Some((path, id)) = reference_path_candidates(syntax, &base, extensions, document_ref)
             .into_iter()
             .find_map(|path| {
-                let id = bindings.path_index.get(&path)?.clone();
-                Some((path, id))
+                let (stands_at, id) = bindings.document_at(&path)?;
+                Some((stands_at.to_string(), id.to_string()))
             })
         {
             return PathBinding::Bound(Binding { id, path, frame });

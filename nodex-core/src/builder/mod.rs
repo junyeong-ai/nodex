@@ -62,10 +62,10 @@ pub struct BuildOutcome {
     /// so the boundary is stated rather than left to be discovered.
     pub unfollowed_paths: Vec<String>,
     /// Names the scan holds a document under but does not use, each paired
-    /// with the one it does. Only `scope.follow_symlinks` produces these, and
-    /// nothing is lost — the document is graphed under the name in use — but a
-    /// path the operator can read that the graph does not carry needs an
-    /// explanation.
+    /// with the one it does: a directory followed under several, or a link to
+    /// the document. Nothing is lost — the document is graphed under the name
+    /// in use — but a path the operator can read that the graph does not carry
+    /// needs an explanation.
     pub aliased_paths: Vec<AliasedPath>,
     /// Each id more than one document claims, in a [`RefRead::PriorOf`]
     /// build, and which of them the graph holds as that id's record. Always
@@ -139,6 +139,17 @@ pub enum RefRead<'a> {
     /// claimant graphed as its record. A supersession cycle there is such a
     /// fact too, and is graphed as it stands, here and under [`Self::Prior`].
     PriorOf(&'a Graph),
+}
+
+/// The refusal of `id` standing at both `first` and `second`.
+pub fn duplicate_id(root: &Path, id: &str, first: &Path, second: &Path) -> Error {
+    let file = |path: &Path| std::fs::canonicalize(root.join(path)).ok();
+    Error::DuplicateId {
+        id: id.to_string(),
+        first: first.to_path_buf(),
+        second: second.to_path_buf(),
+        one_file: file(first).is_some_and(|first| file(second) == Some(first)),
+    }
 }
 
 /// One name the scan holds a document under but does not use, and the one it
@@ -362,7 +373,10 @@ fn build_inner(
         _ => scanner::scan_scope_with_overlay(root, config, overlay)?,
     };
     let empty_scan = scanner::coverage_warning(&scan, "graph");
-    let selected = scan.paths.clone();
+    // By every name the scope takes a document under, which is what its
+    // patterns match.
+    let other_names = scan.aliases.iter().map(|(name, _)| name);
+    let selected: Vec<PathBuf> = scan.paths.iter().chain(other_names).cloned().collect();
     let scanner::ScopeScan {
         paths,
         dangling,
@@ -662,11 +676,7 @@ fn build_inner(
             continue;
         };
         let Some(judged) = prior_of else {
-            return Err(Error::DuplicateId {
-                id: id.clone(),
-                first: first.path.clone(),
-                second: second.path.clone(),
-            });
+            return Err(duplicate_id(root, id, &first.path, &second.path));
         };
         let graphed = match judged.node(id) {
             Some(held) => claim
@@ -716,6 +726,12 @@ fn build_inner(
     }
 
     // 6. Build resolution indices
+    let aliased_paths: Vec<AliasedPath> = (aliases.iter())
+        .map(|(path, named)| AliasedPath {
+            path: crate::path_guard::forward_string(path),
+            named: crate::path_guard::forward_string(named),
+        })
+        .collect();
     let bindings = Bindings::of(
         all_nodes
             .iter()
@@ -726,6 +742,7 @@ fn build_inner(
                     .map(|(path, id)| (path.as_path(), id.as_str())),
             ),
     )
+    .with_aliases(&aliased_paths)
     .with_unparsed(parse_failures.iter().map(|f| f.path.as_str()));
 
     // 7. Resolve edges
@@ -862,7 +879,8 @@ fn build_inner(
             nodex_version: env!("CARGO_PKG_VERSION").to_string(),
             config_hash: graph_config_hash(config),
         },
-    );
+    )
+    .with_aliases(&aliased_paths);
     if !matches!(
         mode,
         BuildMode::Ref { .. }
@@ -890,13 +908,7 @@ fn build_inner(
             .iter()
             .map(|p| crate::path_guard::forward_string(p))
             .collect(),
-        aliased_paths: aliases
-            .iter()
-            .map(|(path, named)| AliasedPath {
-                path: crate::path_guard::forward_string(path),
-                named: crate::path_guard::forward_string(named),
-            })
-            .collect(),
+        aliased_paths,
         duplicate_ids,
     };
     if let (Some(previous), Some(key)) = (previous, snapshot_key) {
@@ -1593,7 +1605,7 @@ mod tests {
         ] {
             assert!(matches!(
                 project,
-                Err(Error::DuplicateId { ref id, ref first, ref second })
+                Err(Error::DuplicateId { ref id, ref first, ref second, .. })
                     if id == "shared"
                         && first == Path::new("docs/b/shared.md")
                         && second == Path::new("docs/shared.md")

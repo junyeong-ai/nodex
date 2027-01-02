@@ -50,6 +50,8 @@ pub struct Positions {
     records: BTreeMap<String, Vec<Position>>,
     documents: BTreeMap<String, Vec<Arc<Node>>>,
     unreadable: BTreeSet<String>,
+    /// The other names links give the documents, each with the path in use.
+    aliases: BTreeMap<std::path::PathBuf, std::path::PathBuf>,
     /// Whether anything at all could be read here. False for a commit whose
     /// tree the build refuses under today's config, which holds records this
     /// walk cannot name — as against a commit that carries no project, which
@@ -147,7 +149,15 @@ impl Positions {
                 .iter()
                 .map(|failure| failure.path.clone())
                 .collect(),
+            aliases: (graph.aliases().iter())
+                .map(|(name, used)| (name.into(), used.into()))
+                .collect(),
         }
+    }
+
+    /// The path in use for what `path` names here.
+    pub fn path_in_use<'a>(&'a self, path: &'a std::path::Path) -> &'a std::path::Path {
+        self.aliases.get(path).map_or(path, |used| used.as_path())
     }
 
     pub fn documents(&self) -> impl Iterator<Item = &Arc<Node>> {

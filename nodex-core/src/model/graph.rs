@@ -49,6 +49,8 @@ pub struct Graph {
     meta: GraphMeta,
     /// The position in `nodes` of the document at each forward-slash path.
     by_path: HashMap<String, usize>,
+    /// The other names links give the documents, each with the path in use.
+    aliases: BTreeMap<String, String>,
     incoming: BTreeMap<String, Vec<usize>>,
     outgoing: BTreeMap<String, Vec<usize>>,
     citations: Option<Citations>,
@@ -73,11 +75,31 @@ impl Graph {
             parse_failures,
             meta,
             by_path,
+            aliases: BTreeMap::new(),
             incoming,
             outgoing,
             citations: None,
             cited: BTreeMap::new(),
         }
+    }
+
+    /// This graph, knowing the other names of its documents.
+    pub(crate) fn with_aliases(mut self, aliases: &[crate::builder::AliasedPath]) -> Self {
+        self.aliases = (aliases.iter())
+            .map(|alias| (alias.path.clone(), alias.named.clone()))
+            .collect();
+        self
+    }
+
+    /// The other names links give the documents, each with the path in use.
+    pub(crate) fn aliases(&self) -> &BTreeMap<String, String> {
+        &self.aliases
+    }
+
+    /// The document `path` names, by whichever of its names.
+    pub fn document_named(&self, path: &std::path::Path) -> Option<&Node> {
+        let named = self.aliases.get(&crate::path_guard::forward_string(path));
+        self.node_by_path(named.map_or(path, std::path::Path::new))
     }
 
     /// This graph, knowing what cites its documents.
@@ -187,13 +209,13 @@ impl Graph {
             )
     }
 
-    /// Like [`Self::node_by_path`] but returns a typed
+    /// Like [`Self::document_named`] but returns a typed
     /// [`crate::error::Error::MissingNode`] for the not-found case —
     /// symmetric with [`Self::require_node`]. CLI handlers consume
     /// this to surface a single canonical error shape regardless of
     /// which lookup key the user supplied.
-    pub fn require_node_by_path(&self, path: &std::path::Path) -> crate::error::Result<&Node> {
-        self.node_by_path(path)
+    pub fn require_node_named(&self, path: &std::path::Path) -> crate::error::Result<&Node> {
+        self.document_named(path)
             .ok_or_else(|| crate::error::Error::MissingNode {
                 asked: crate::error::Lookup::Path(path.to_path_buf()),
                 corpus: {

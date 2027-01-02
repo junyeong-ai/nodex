@@ -182,6 +182,14 @@ impl<'a> Completion<'a> {
             node.status = Status::new(self.initial_status.initial_for(node.kind.as_str()));
         }
     }
+
+    /// The id and the kind a document has at `path`, `authored` being what it
+    /// writes itself.
+    pub fn identity_at(&self, authored: &Node, path: &Path) -> (String, crate::Kind) {
+        let mut node = authored.clone();
+        self.resolve_identity(&mut node, path);
+        (node.id, node.kind)
+    }
 }
 
 impl<'a> ParseConfig<'a> {

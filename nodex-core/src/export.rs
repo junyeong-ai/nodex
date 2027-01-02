@@ -2438,6 +2438,7 @@ mod tests {
                 id: "x".into(),
                 first: p(),
                 second: p(),
+                one_file: false,
             },
             Error::Transition {
                 node_id: "x".into(),

@@ -1022,6 +1022,203 @@ fn unnamed(env: &Value) -> Vec<&'static str> {
         .filter(|entry| !said.iter().any(|message| message.contains(entry)))
         .collect()
 }
+/// `CLAUDE.md` linked to `AGENTS.md` is one file under two names: one document,
+/// which an `id` may be written in, and a link by either name is a link to it.
+#[cfg(unix)]
+#[test]
+fn a_document_reached_by_a_link_to_its_file_is_one_document() {
+    let tmp = scratch();
+    let root = tmp.path();
+    init_project(root);
+    write_doc(root, "AGENTS.md", "# Agents\n\n[a](docs/a.md)\n");
+    write_doc(root, "docs/a.md", "---\nid: a\n---\n");
+    std::os::unix::fs::symlink("AGENTS.md", root.join("CLAUDE.md")).unwrap();
+    write_doc(root, "README.md", "[instructions](CLAUDE.md)\n");
+    // What is written to the file is written to the link, with nothing left to do.
+    for write in [
+        &["rename", "docs/a.md", "docs/b.md"][..],
+        &["migrate", "--apply"],
+    ] {
+        let written = run_envelope(nodex(root).args(write));
+        assert_eq!(written["data"]["completion"], "complete", "{written}");
+    }
+    assert!(
+        fs::read_to_string(root.join("CLAUDE.md"))
+            .unwrap()
+            .contains("(docs/b.md)")
+    );
+    nodex(root).arg("check").assert().success();
+    let by_link = run_json(nodex(root).args(["query", "node", "--path", "CLAUDE.md"]));
+    assert_eq!(by_link["node"]["path"], "AGENTS.md", "{by_link}");
+
+    let built = run_json(nodex(root).arg("build"));
+    assert_eq!(
+        built["aliased_paths"],
+        serde_json::json!([{ "path": "CLAUDE.md", "named": "AGENTS.md" }])
+    );
+    let cited = run_json(nodex(root).args(["query", "backlinks", "generic-agents"]));
+    assert_eq!(cited["items"][0]["path"], "README.md", "{cited}");
+
+    for removed in ["AGENTS.md", "CLAUDE.md"] {
+        let check = envelope_of(nodex(root).args(["check", "--remove", removed]));
+        let violations = check["data"]["violations"].as_array().unwrap();
+        let broken = |v: &Value| v["rule_id"] == "unresolved_reference";
+        assert!(violations.iter().any(broken), "{removed}: {check}");
+    }
+    run_json(nodex(root).args(["classify", "AGENTS.md", "CLAUDE.md"]));
+    let moved =
+        run_envelope(nodex(root).args(["rename", "AGENTS.md", "docs/AGENTS.md", "--dry-run"]));
+    let warnings = moved["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|w| w["code"] == "file_skipped"
+            && warning_msg(w).is_some_and(|m| m.starts_with("CLAUDE.md is a link"))),
+        "{warnings:?}"
+    );
+}
+
+/// A record kept beside the code and linked into the directory that makes it
+/// one is held there, whether the file is changed or a change to it is asked
+/// about.
+#[test]
+#[cfg(unix)]
+fn a_record_collected_by_a_link_is_held_by_the_lock_of_its_kind() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"**/*.md\"]\n[kinds]\nallowed = [\"adr\", \"generic\"]\n\
+         [[identity.kind_rules]]\nglob = \"docs/adr/**\"\nkind = \"adr\"\n\
+         [rules]\nimmutable_baseline = \"HEAD\"\n\
+         [[rules.body_immutable]]\nname = \"decided\"\nmode = \"frozen\"\n\
+         trigger = \"creation\"\nkinds = [\"adr\"]\n",
+    );
+    write_doc(root, "pay/0001.md", "# Cards\n");
+    fs::create_dir_all(root.join("docs/adr")).unwrap();
+    std::os::unix::fs::symlink("../../pay/0001.md", root.join("docs/adr/0001.md")).unwrap();
+    let git = git_runner(root);
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "decide"]);
+    let held = |check: Value| {
+        let violations = check["data"]["violations"].as_array().unwrap();
+        (violations.iter())
+            .any(|v| v["rule_id"] == "body_immutable/decided" && v["path"] == "docs/adr/0001.md")
+    };
+    let mut draft = nodex(root);
+    draft.args(["check", "--content", "pay/0001.md=-"]);
+    assert!(held(envelope_of(draft.write_stdin("# Cash\n"))));
+    write_doc(root, "pay/0001.md", "# Cash\n");
+    assert!(held(envelope_of(nodex(root).arg("check"))));
+
+    // An `id` in the file is one for two documents, until a `kind` beside it
+    // makes the link a name of the file: the record goes, and its lock with it.
+    write_doc(root, "pay/0001.md", "---\nid: pay\n---\n# Cash\n");
+    let refused = envelope_of(nodex(root).arg("check"));
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.contains("They are one file"), "{message}");
+    write_doc(
+        root,
+        "pay/0001.md",
+        "---\nid: pay\nkind: adr\n---\n# Cash\n",
+    );
+    assert!(held(envelope_of(nodex(root).arg("check"))));
+    git(&["commit", "-qam", "rewrite"]);
+    let ranged = envelope_of(nodex(root).args(["check", "--since", "HEAD^1"]));
+    assert_eq!(ranged["data"]["has_errors"], true, "{ranged}");
+}
+
+/// A link put where a record stood takes the record away, as a file put where
+/// a link stood takes the link's place: the lock holds what was there.
+#[test]
+#[cfg(unix)]
+fn a_lock_holds_a_record_a_link_is_exchanged_for() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"docs/**/*.md\"]\n[rules]\nimmutable_baseline = \"HEAD\"\n\
+         [[rules.body_immutable]]\nname = \"decided\"\nmode = \"frozen\"\n\
+         trigger = \"creation\"\n",
+    );
+    let git = git_runner(root);
+    let commit = |message: &str| {
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", message]);
+    };
+    let link = |to: &str, at: &str| {
+        let _ = fs::remove_file(root.join(at));
+        std::os::unix::fs::symlink(to, root.join(at)).unwrap();
+    };
+    git(&["init", "-q"]);
+    write_doc(root, "docs/1.md", "---\nid: one\n---\n# One\n");
+    write_doc(root, "pay/3.md", "# Three\n");
+    link("../pay/3.md", "docs/3.md");
+    commit("base");
+    git(&["branch", "base"]);
+    write_doc(root, "docs/2.md", "---\nid: two\n---\n# Two\n");
+    commit("two");
+    git(&["branch", "two"]);
+    let broken_at = || {
+        let range = ["--baseline", "base", "--since", "base"];
+        let ranged = envelope_of(nodex(root).arg("check").args(range));
+        let violations = ranged["data"]["violations"].as_array().unwrap();
+        let errors = violations.iter().filter(|v| v["severity"] == "error");
+        errors.map(|v| v["path"].clone()).collect::<Vec<_>>()
+    };
+    link("1.md", "docs/2.md");
+    commit("exchange two for a link");
+    assert_eq!(broken_at(), ["docs/2.md"]);
+
+    // In a merge as in a commit of its own, and once where a side did it.
+    git(&["checkout", "-qb", "side", "base"]);
+    write_doc(root, "docs/4.md", "---\nid: four\n---\n# Four\n");
+    commit("four");
+    git(&["merge", "-q", "--no-commit", "--no-ff", "two"]);
+    link("1.md", "docs/2.md");
+    commit("merge, and exchange two for a link");
+    assert_eq!(broken_at(), ["docs/2.md"]);
+    git(&["checkout", "-q", "-"]);
+
+    for (text, broken) in [("# Three\n", false), ("# Four\n", true)] {
+        let mut draft = nodex(root);
+        draft.args(["check", "--remove", "pay/3.md", "--content", "docs/3.md=-"]);
+        let judged = envelope_of(draft.write_stdin(text));
+        assert_eq!(judged["data"]["has_errors"], broken, "{judged}");
+        assert!(judged["warnings"].is_null(), "{judged}");
+    }
+}
+
+/// A link may be written by any name its document has. Moving another document
+/// leaves it as written, and repointing this one reaches it.
+#[test]
+#[cfg(unix)]
+fn a_link_by_another_name_of_its_document_is_read_by_every_write() {
+    let tmp = scratch();
+    let root = tmp.path();
+    write_doc(
+        root,
+        "nodex.toml",
+        "[scope]\ninclude = [\"docs/**/*.md\"]\nfollow_symlinks = true\n",
+    );
+    for (path, id) in [
+        ("docs/v2/a.md", "a"),
+        ("docs/b.md", "b"),
+        ("docs/c.md", "c"),
+    ] {
+        write_doc(root, path, &format!("---\nid: {id}\n---\n"));
+    }
+    std::os::unix::fs::symlink("v2", root.join("docs/latest")).unwrap();
+    write_doc(root, "docs/r.md", "[a](v2/a.md) [a](latest/a.md)\n");
+    let links = || fs::read_to_string(root.join("docs/r.md")).unwrap();
+
+    run_json(nodex(root).args(["rename", "docs/b.md", "docs/d.md"]));
+    assert_eq!(links(), "[a](v2/a.md) [a](latest/a.md)\n");
+    run_json(nodex(root).args(["retarget", "a", "c"]));
+    assert_eq!(links(), "[a](c.md) [a](c.md)\n");
+}
+
 /// The directory nodex writes to may be one that holds documents: what it
 /// writes there is no document, and what stands there is.
 #[test]

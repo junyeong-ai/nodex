@@ -166,11 +166,20 @@ pub enum Error {
     #[error("supersession cycle: {}", supersession(chain))]
     Cycle { chain: Vec<String> },
 
-    #[error("duplicate node id {id:?} at {first} and {second}")]
+    #[error(
+        "duplicate node id {id:?} at {first} and {second}{}",
+        match one_file {
+            true => ". They are one file: write `kind:` in it, which makes the link a name of \
+                     it, or leave one path out of the scope",
+            false => "",
+        }
+    )]
     DuplicateId {
         id: String,
         first: PathBuf,
         second: PathBuf,
+        /// Whether a link makes the two one file, whose `id` no edit can part.
+        one_file: bool,
     },
 
     #[error("invalid transition for {node_id:?}: {from:?} → {to:?} — {because}")]

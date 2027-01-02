@@ -76,7 +76,7 @@ pub(crate) fn run_node(
         (Some(id), None) => graph.require_node(id)?,
         (None, Some(p)) => {
             let normalised = nodex_core::path_guard::normalize_for_lookup(p, root)?;
-            graph.require_node_by_path(Path::new(&normalised))?
+            graph.require_node_named(Path::new(&normalised))?
         }
         _ => unreachable!("clap ArgGroup enforces exactly one of <id> or --path"),
     };
