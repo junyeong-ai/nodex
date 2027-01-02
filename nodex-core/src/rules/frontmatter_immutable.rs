@@ -249,11 +249,15 @@ impl Rule for FrontmatterImmutableRule {
             }
         }
 
+        let departed = (violations.iter())
+            .filter_map(|violation| violation.node_id.clone())
+            .collect();
         super::lock_steps(
             self,
             ctx,
             self.config.arming(),
             RuleRun::new(subjects.len(), violations).unjudged(unjudged.len()),
+            &departed,
             super::LockMerge::ChooseRevision,
             |before, after| {
                 crate::diff::same_frontmatter_fields(before, after, |field| {

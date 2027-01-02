@@ -70,6 +70,58 @@ fn a_creation_lock_holds_the_committed_citation_and_not_the_new_one() {
     assert_eq!(citers, ["adr-0004"], "{check}");
 }
 
+/// A commit that broke a lock is repaired by putting back what the baseline
+/// holds, and the gate every commit passes has to let that through: not where
+/// it takes lines the branch appended, and not where a merge brings another
+/// text.
+#[test]
+fn a_change_that_puts_back_what_the_baseline_holds_is_no_break_of_the_lock() {
+    for (mode, broken) in [("frozen", 0), ("append_only", 1)] {
+        let tmp = scratch();
+        let root = tmp.path();
+        snapshot_lock_project(root, "merge_base");
+        let config = fs::read_to_string(root.join("nodex.toml")).unwrap();
+        let config = config.replace("immutable_history = \"snapshot\"\n", "");
+        write_doc(root, "nodex.toml", &config.replace("append_only", mode));
+        let original = fs::read_to_string(root.join("docs/a.md")).unwrap();
+        let git = git_runner(root);
+        let errors = || {
+            let check = envelope_of(nodex(root).args(["check", "--staged"]));
+            let violations = check["data"]["violations"].as_array().unwrap();
+            let errors = violations.iter().filter(|v| v["severity"] == "error");
+            errors.count()
+        };
+        write_doc(
+            root,
+            "docs/a.md",
+            &original.replace("Original.", "Rewritten."),
+        );
+        git(&["commit", "-qam", "rewrite"]);
+        write_doc(root, "docs/a.md", &original);
+        git(&["add", "-A"]);
+        assert_eq!(errors(), broken, "{mode}");
+
+        // Measured from a branch that broke it, its text is what a merge keeps.
+        git(&["reset", "-q", "--hard"]);
+        write_doc(
+            root,
+            "nodex.toml",
+            &config
+                .replace("\"main\"", "\"HEAD\"")
+                .replace("merge_base", "ref"),
+        );
+        git(&["commit", "-qam", "measure from HEAD"]);
+        git(&["checkout", "-q", "main"]);
+        write_doc(root, "docs/a.md", &format!("{original}More.\n"));
+        git(&["commit", "-qam", "append"]);
+        git(&["checkout", "-q", "topic"]);
+        git(&["merge", "-q", "main"]);
+        git(&["checkout", "-q", "--ours", "docs/a.md"]);
+        git(&["add", "-A"]);
+        assert_eq!(errors(), 1, "{mode}: main's text is lost");
+    }
+}
+
 #[test]
 fn lifecycle_review_refuses_a_frontmatter_immutable_locked_field_on_a_terminal_doc() {
     // `review` is the only lifecycle action that reaches an already-

@@ -224,11 +224,13 @@ impl Rule for BodyImmutableRule {
                 },
             ));
         }
+        let departed = diff.body_changes.iter().map(|change| change.id.clone());
         super::lock_steps(
             self,
             ctx,
             self.config.arming(),
             RuleRun::new(subjects.len(), violations).unjudged(unjudged.len()),
+            &departed.collect(),
             match self.config.mode {
                 BodyImmutableMode::Frozen => super::LockMerge::ChooseRevision,
                 BodyImmutableMode::AppendOnly => super::LockMerge::PreserveEveryRevision,

@@ -484,11 +484,14 @@ pub(crate) fn lock_priors<'a>(
     (priors, known)
 }
 
+/// `run` joined by what each step to the project as it stands broke. `departed`
+/// names the records whose locked part is not as the baseline holds it.
 fn lock_steps(
     rule: &dyn Rule,
     ctx: &RuleContext<'_>,
     lock: crate::config::LockArming<'_>,
     mut run: RuleRun,
+    departed: &std::collections::BTreeSet<String>,
     merge: LockMerge,
     same_payload: impl Fn(&crate::model::Node, &crate::model::Node) -> bool,
 ) -> RuleRun {
@@ -503,7 +506,8 @@ fn lock_steps(
     // changed it: one that left it alone compared it with itself. One a step
     // could not read stays counted however a later step judges it
     // (`unjudged`).
-    let (mut guarded, authored_since) = lock_population(ctx, lock);
+    let (at_baseline, authored_since) = lock_population(ctx, lock);
+    let mut guarded = at_baseline.clone();
     let mut standing = std::collections::BTreeSet::new();
     let armed = |node: &crate::model::Node| {
         lock_holds(ctx.config, lock, node.kind.as_str(), node.status.as_str())
@@ -522,7 +526,15 @@ fn lock_steps(
                 }
                 continue;
             }
-            let mut permitted = false;
+            // The uncommitted change that puts back what the baseline holds is
+            // the repair of the commit that broke the lock, and refusing it
+            // would keep the break. A merge has another side to lose, and an
+            // append-only record lines the branch has added since.
+            let mut permitted = matches!(merge, LockMerge::ChooseRevision)
+                && step.commit.is_none()
+                && step.parents.len() == 1
+                && at_baseline.contains(&node.id)
+                && !departed.contains(&node.id);
             let broken_since = |before: &crate::model::Node| {
                 // By the name the child has for it, which a link can change.
                 let graph = |node: &crate::model::Node| {
