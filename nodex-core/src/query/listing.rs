@@ -121,11 +121,8 @@ impl NodeFilter {
             return false;
         }
         if !self.tags.is_empty() {
-            // Case-insensitive tag comparison: tags authored as
-            // `Auth` and `auth` both match `--tag auth`. Same fold
-            // every other tag-consuming surface uses.
-            let needle: Vec<String> = self.tags.iter().map(|t| t.to_lowercase()).collect();
-            let haystack: Vec<String> = node.tags.iter().map(|t| t.to_lowercase()).collect();
+            let needle: Vec<String> = self.tags.iter().map(|t| super::folded(t)).collect();
+            let haystack: Vec<String> = node.tags.iter().map(|t| super::folded(t)).collect();
             let ok = if self.require_all_tags {
                 needle.iter().all(|t| haystack.contains(t))
             } else {
@@ -185,11 +182,11 @@ pub fn find_nodes_containing(
     extra_fields: &[String],
 ) -> crate::Result<Vec<NodeListingEntry>> {
     use rayon::prelude::*;
-    let needle = text.to_lowercase();
+    let needle = super::folded(text);
     let candidates = matching(graph, filter);
     let contains: Vec<bool> = candidates
         .par_iter()
-        .map(|node| super::read_body(root, node).map(|body| body.to_lowercase().contains(&needle)))
+        .map(|node| super::read_body(root, node).map(|body| super::folded(&body).contains(&needle)))
         .collect::<crate::Result<_>>()?;
     Ok(candidates
         .into_iter()

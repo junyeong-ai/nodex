@@ -4,7 +4,7 @@ use serde::Serialize;
 use crate::config::SearchWeights;
 use crate::model::Graph;
 
-use super::NodeRef;
+use super::{NodeRef, folded};
 
 /// One keyword hit with the matched fields' contributions to its additive score.
 #[derive(Debug, serde::Serialize, JsonSchema)]
@@ -47,7 +47,7 @@ pub fn search(
     text: &str,
     statuses: Option<&[String]>,
 ) -> Vec<SearchEntry> {
-    let text = text.trim().to_lowercase();
+    let text = folded(text.trim());
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut results: Vec<SearchEntry> = graph
         .nodes()
@@ -62,9 +62,9 @@ pub fn search(
             true
         })
         .filter_map(|node| {
-            let id = node.id.to_lowercase();
-            let title = node.title.to_lowercase();
-            let tags: Vec<String> = node.tags.iter().map(|tag| tag.to_lowercase()).collect();
+            let id = folded(&node.id);
+            let title = folded(&node.title);
+            let tags: Vec<String> = node.tags.iter().map(|tag| folded(tag)).collect();
             let in_tags = |word: &str| tags.iter().any(|tag| tag.contains(word));
             let held = |word: &&str| id.contains(*word) || title.contains(*word) || in_tags(word);
             if words.is_empty() || !words.iter().all(held) {

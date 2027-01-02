@@ -40,6 +40,15 @@ impl NodeRef {
     }
 }
 
+/// `text` as a query compares it: without case, and composed (NFC), since the
+/// two Unicode forms of a word look the same wherever one is copied from.
+fn folded(text: &str) -> String {
+    match crate::path_guard::composed(text) {
+        Some(composed) => composed.to_lowercase(),
+        None => text.to_lowercase(),
+    }
+}
+
 /// The five [`NodeRef`] field names, the vocabulary `--fields`
 /// projection accepts. Kept next to the struct so the two cannot
 /// drift.

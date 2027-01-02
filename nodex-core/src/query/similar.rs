@@ -69,10 +69,10 @@ pub fn compute_similarity(
         .similarity
         .title_stop_words
         .iter()
-        .map(String::as_str)
+        .map(|word| super::folded(word))
         .collect();
     let title_tokens = tokenize_title(title, &stop_words);
-    let tag_set = tags.iter().map(|tag| tag.to_lowercase()).collect();
+    let tag_set = tags.iter().map(|tag| super::folded(tag)).collect();
     let neighbours = neighbour_set(graph, exclude_id);
     let weights = &config.similarity.weights;
     let mut entries = Vec::new();
@@ -97,7 +97,7 @@ pub fn compute_similarity(
             title: jaccard(&title_tokens, &tokenize_title(&node.title, &stop_words)),
             tags: jaccard(
                 &tag_set,
-                &node.tags.iter().map(|tag| tag.to_lowercase()).collect(),
+                &node.tags.iter().map(|tag| super::folded(tag)).collect(),
             ),
             linked: jaccard(&neighbours, &neighbour_set(graph, Some(&node.id))),
         };
@@ -128,9 +128,8 @@ fn neighbour_set<'a>(graph: &'a Graph, id: Option<&str>) -> BTreeSet<&'a str> {
     .unwrap_or_default()
 }
 
-fn tokenize_title(title: &str, stop_words: &BTreeSet<&str>) -> BTreeSet<String> {
-    title
-        .to_lowercase()
+fn tokenize_title(title: &str, stop_words: &BTreeSet<String>) -> BTreeSet<String> {
+    super::folded(title)
         .split(|c: char| !c.is_alphanumeric())
         .filter(|token| !token.is_empty() && !stop_words.contains(*token))
         .map(String::from)

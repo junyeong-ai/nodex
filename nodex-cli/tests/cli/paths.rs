@@ -385,6 +385,31 @@ fn a_document_whose_name_holds_a_backslash_is_graphed_where_it_lives() {
     );
 }
 
+/// A word copied from a macOS file listing comes decomposed, one typed comes
+/// composed, and the reader sees no difference between them.
+#[test]
+fn a_query_finds_a_word_in_either_unicode_form() {
+    let forms = ["정책", "\u{110c}\u{1165}\u{11bc}\u{110e}\u{1162}\u{11a8}"];
+    for written in forms {
+        let tmp = scratch();
+        let root = tmp.path();
+        init_project(root);
+        let document = format!("---\nid: a\ntitle: {written}\ntags: [{written}]\n---\n{written}\n");
+        write_doc(root, "docs/a.md", &document);
+        for asked in forms {
+            for query in [
+                ["search", asked].as_slice(),
+                &["nodes", "--tag", asked],
+                &["nodes", "--body-contains", asked],
+                &["similar", "--title", asked],
+            ] {
+                let found = run_json(nodex(root).arg("query").args(query));
+                assert_eq!(found["total"], 1, "{written} by {query:?}: {found}");
+            }
+        }
+    }
+}
+
 /// macOS keeps a file name as the program that created it spelled it, and
 /// Hangul reaches the disk decomposed from many, while git records and a
 /// keyboard types the composed one.
