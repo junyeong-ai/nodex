@@ -776,21 +776,13 @@ pub fn left_standing<'a>(citations: impl IntoIterator<Item = &'a Citation>) -> V
 impl Citations {
     /// The index of each document's citations, by id.
     pub(crate) fn by_document(&self, graph: &Graph) -> BTreeMap<String, Vec<usize>> {
-        let at: std::collections::HashMap<String, &str> = graph
-            .nodes()
-            .values()
-            .map(|node| {
-                (
-                    crate::path_guard::forward_string(&node.path),
-                    node.id.as_str(),
-                )
-            })
-            .collect();
         let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for (position, site) in self.sites.iter().enumerate() {
             let id = match &site.name {
                 Name::Id(id) => Some(id.as_str()),
-                Name::Path(path) => at.get(path).copied(),
+                Name::Path(path) => graph
+                    .node_by_path(Path::new(path))
+                    .map(|node| node.id.as_str()),
             };
             if let Some(id) = id {
                 index.entry(id.to_string()).or_default().push(position);

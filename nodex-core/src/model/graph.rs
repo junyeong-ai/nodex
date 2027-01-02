@@ -2,7 +2,7 @@ use indexmap::IndexMap;
 use schemars::JsonSchema;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::edge::{Edge, Mention};
 use super::node::Node;
@@ -38,7 +38,7 @@ pub struct GraphMeta {
     pub config_hash: String,
 }
 
-/// Immutable document graph with pre-built adjacency indices.
+/// Immutable document graph with pre-built path and adjacency indices.
 /// Indices are derived state — rebuilt by [`Graph::new`] and by the
 /// `Deserialize` impl.
 #[derive(Clone)]
@@ -47,6 +47,8 @@ pub struct Graph {
     edges: Vec<Edge>,
     parse_failures: Vec<ParseFailure>,
     meta: GraphMeta,
+    /// The position in `nodes` of the document at each forward-slash path.
+    by_path: HashMap<String, usize>,
     incoming: BTreeMap<String, Vec<usize>>,
     outgoing: BTreeMap<String, Vec<usize>>,
     citations: Option<Citations>,
@@ -54,7 +56,7 @@ pub struct Graph {
 }
 
 impl Graph {
-    /// Construct from canonical parts, deriving the adjacency indices.
+    /// Construct from canonical parts, deriving the indices.
     pub fn new(
         nodes: IndexMap<String, Node>,
         edges: Vec<Edge>,
@@ -62,11 +64,15 @@ impl Graph {
         meta: GraphMeta,
     ) -> Self {
         let (incoming, outgoing) = build_edge_indices(&edges);
+        let by_path = (nodes.values().enumerate())
+            .map(|(position, node)| (crate::path_guard::forward_string(&node.path), position))
+            .collect();
         Self {
             nodes,
             edges,
             parse_failures,
             meta,
+            by_path,
             incoming,
             outgoing,
             citations: None,
@@ -160,17 +166,9 @@ impl Graph {
     /// `path_guard::normalize_for_lookup`) to handle `./` prefixes
     /// and absolute paths. Returns `None` for any path not in the
     /// scanned set — including paths excluded by `[scope]`.
-    ///
-    /// Linear over `nodes()`. The graph never indexes by path because
-    /// (a) id is the canonical identifier everywhere else in the API
-    /// and (b) the secondary index would have to be rebuilt on every
-    /// rename. Reverse lookup is rare (only at user-input boundaries
-    /// like `query node --path`) so the O(n) scan is acceptable.
     pub fn node_by_path(&self, path: &std::path::Path) -> Option<&Node> {
-        let needle = crate::path_guard::forward_string(path);
-        self.nodes
-            .values()
-            .find(|n| crate::path_guard::forward_string(&n.path) == needle)
+        let position = self.by_path.get(&crate::path_guard::forward_string(path))?;
+        self.nodes.get_index(*position).map(|(_, node)| node)
     }
 
     /// Every file the build took for a document, with the id of the one it
